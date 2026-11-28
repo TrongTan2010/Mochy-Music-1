@@ -43,13 +43,13 @@ private val NavHighlightGap = 4.dp
 // half the gap is the row's padding and half is inside each slot, so the pill sits as far from the ends as from the top and bottom
 internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 
-// the front edge springs to the new tab faster than the back one, so it stretches toward the tab and settles into it instead of sliding over as a block
-private val NavHighlightLead = spring<Float>(dampingRatio = 0.82f, stiffness = 700f)
-private val NavHighlightTrail = spring<Float>(dampingRatio = 0.82f, stiffness = 320f)
+// iOS 26 Liquid Glass droplet springs: front edge shoots ahead with elastic overshoot while back edge stretches smoothly behind
+private val NavHighlightLead = spring<Float>(dampingRatio = 0.68f, stiffness = 540f)
+private val NavHighlightTrail = spring<Float>(dampingRatio = 0.72f, stiffness = 240f)
 
-// rising under a finger overshoots a touch, like a drop being picked up; settling back is softer
-private val PillRise = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
-private val PillSettle = spring<Float>(dampingRatio = 0.7f, stiffness = 300f)
+// rising under a finger overshoots softly like a liquid glass drop being lifted
+private val PillRise = spring<Float>(dampingRatio = 0.50f, stiffness = 460f)
+private val PillSettle = spring<Float>(dampingRatio = 0.62f, stiffness = 320f)
 
 // after a plain tap the tab's own click picks the page; if nothing changes by then, the pill goes back to the lit tab
 private const val TapSettleMs = 450L
@@ -109,21 +109,24 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     return pill
 }
 
-/** Apple Music iOS 18 Liquid Glass pill behind the lit tab, left out while [drawn] says the look's glass draws it; only read while drawing, so it never recomposes the bar */
+/** Apple Music iOS 26 Liquid Glass pill behind the lit tab, left out while [drawn] says the look's glass draws it; only read while drawing, so it never recomposes the bar */
 internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () -> Boolean = { true }): Modifier = drawBehind {
     if (!drawn()) return@drawBehind
     val rect = pill.rect(size, tabCount, this) ?: return@drawBehind
     val lift = pill.lift.value
     val shown = pill.shown.value
-    // lifted, it swells a little past its slot and brightens, as if it rose off the bar
-    val grow = lift * 3.dp.toPx()
-    val topLeft = Offset(rect.left - grow, rect.top - grow)
-    val pillSize = Size(rect.width + grow * 2f, rect.height + grow * 2f)
-    val cr = CornerRadius(rect.height / 2f + grow)
+    // Elastic droplet refraction: swells subtly and brightens its specular glass rim while stretching across tabs
+    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.2f)
+    val energy = (lift + stretch * 0.45f).coerceIn(0f, 1.35f)
+    val growX = (lift * 3.dp.toPx() + stretch * 1.2.dp.toPx())
+    val growY = (lift * 3.dp.toPx() + stretch * 1.6.dp.toPx())
+    val topLeft = Offset(rect.left - growX, rect.top - growY)
+    val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
+    val cr = CornerRadius(pillSize.height / 2f)
 
-    // 1. Soft Apple Music accent ambient glow fill + frosted liquid glass base
+    // 1. Soft accent ambient glow fill + frosted liquid glass base
     drawRoundRect(
-        color = AppleMusicAccent.copy(alpha = 0.13f + 0.08f * lift),
+        color = AppleMusicAccent.copy(alpha = (0.14f + 0.09f * energy).coerceAtMost(0.32f)),
         topLeft = topLeft,
         size = pillSize,
         cornerRadius = cr,
@@ -131,9 +134,9 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.16f + 0.08f * lift),
-            0.55f to Color.White.copy(alpha = 0.08f + 0.04f * lift),
-            1f to Color.White.copy(alpha = 0.11f + 0.05f * lift),
+            0f to Color.White.copy(alpha = (0.17f + 0.09f * energy).coerceAtMost(0.34f)),
+            0.55f to Color.White.copy(alpha = (0.08f + 0.05f * energy).coerceAtMost(0.20f)),
+            1f to Color.White.copy(alpha = (0.11f + 0.05f * energy).coerceAtMost(0.22f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),
@@ -148,9 +151,9 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     val halfStroke = strokePx / 2f
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.32f + 0.12f * lift),
-            0.5f to Color.White.copy(alpha = 0.10f),
-            1f to AppleMusicAccent.copy(alpha = 0.24f + 0.10f * lift),
+            0f to Color.White.copy(alpha = (0.34f + 0.14f * energy).coerceAtMost(0.56f)),
+            0.5f to Color.White.copy(alpha = 0.10f + 0.04f * energy),
+            1f to AppleMusicAccent.copy(alpha = (0.26f + 0.12f * energy).coerceAtMost(0.46f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),

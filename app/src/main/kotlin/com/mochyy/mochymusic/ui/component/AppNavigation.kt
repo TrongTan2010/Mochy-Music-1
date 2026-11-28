@@ -498,7 +498,8 @@ internal fun RowScope.NavTab(
     val lastTap = remember { longArrayOf(0L) }
     val lit = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        // iOS 26 SF-Symbol spring bounce when a tab lights up
+        animationSpec = spring(dampingRatio = 0.54f, stiffness = 440f),
         label = "nav_tab_lit"
     )
 
@@ -521,7 +522,7 @@ internal fun RowScope.NavTab(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .pressBounce(interactionSource, pressedScale = 0.86f)
+            .pressBounce(interactionSource, pressedScale = 0.88f)
             .clickable(
                 interactionSource = interactionSource,
                 indication = RemoteFocus,
@@ -539,11 +540,11 @@ internal fun RowScope.NavTab(
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
-                    val t = lit.value.coerceIn(0f, 1.15f)
-                    val s = 1f + 0.06f * t
+                    val t = lit.value.coerceIn(0f, 1.25f)
+                    val s = 1f + 0.08f * t
                     scaleX = s
                     scaleY = s
-                    translationY = -1.dp.toPx() * t
+                    translationY = -1.5.dp.toPx() * t
                 }
         ) {
             if (screen == Screens.Library) {

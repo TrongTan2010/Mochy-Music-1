@@ -1313,10 +1313,31 @@ class MainActivity : ComponentActivity() {
                                     val settingsPane = isWideLayout() &&
                                         com.mochyy.mochymusic.ui.screens.settings.showsSettingsPane(backStack, currentRoute)
                                     // one glass capture for both panes so the bar frosts what's under it (including any app-wide module background)
+                                    val sheetRecedeShape = remember { RoundedCornerShape(28.dp) }
                                     Box(
                                         Modifier
                                             .fillMaxSize()
                                             .windowInsetsPadding(WindowInsets.stableSystemBars.only(WindowInsetsSides.Horizontal))
+                                            .graphicsLayer {
+                                                val p = playerBottomSheetState.progress.coerceIn(0f, 1f)
+                                                if (p > 0.002f && com.mochyy.mochymusic.ui.utils.AppMotion.enabled) {
+                                                    // iOS 26 sheet recede: underlying page scales gently into depth & rounds its corners behind the rising player
+                                                    val eased = p * p * (3f - 2f * p)
+                                                    val s = 1f - 0.065f * eased
+                                                    scaleX = s
+                                                    scaleY = s
+                                                    translationY = 10.dp.toPx() * eased
+                                                    alpha = 1f - 0.28f * eased
+                                                    shape = sheetRecedeShape
+                                                    clip = true
+                                                } else {
+                                                    scaleX = 1f
+                                                    scaleY = 1f
+                                                    translationY = 0f
+                                                    alpha = 1f
+                                                    clip = false
+                                                }
+                                            }
                                             .glassRoot(glassState, isActive = { launchIntro.done && playerBottomSheetState.progress < 0.999f })
                                     ) {
                                     com.mochyy.mochymusic.ui.screens.settings.modules.ModuleAppBackground(
@@ -1357,18 +1378,25 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // each page slides by the tab it belongs to, not by its own route: an
-                                        // album open in the Library moves like the Library when you switch tabs
+                                        // iOS 26 fluid spring navigation: deeper pages glide in from the right while the underlying page
+                                        // recedes into depth (scale + soft dim); switching bottom tabs glides with brisk elastic parallax.
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(targetState, stack)
                                                 val previousRouteIndex = tabOwnership.indexOf(initialState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
-                                                if (currentRouteIndex == -1 || currentRouteIndex >= previousRouteIndex)
-                                                    slideInHorizontally { it / 8 } + fadeIn(tween(200))
-                                                else
-                                                    slideInHorizontally { -it / 8 } + fadeIn(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (currentRouteIndex > previousRouteIndex) 1 else -1
+                                                    slideInHorizontally(Ios26TabOffsetSpring) { dir * it / 9 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.972f) +
+                                                        fadeIn(tween(180))
+                                                } else {
+                                                    slideInHorizontally(Ios26PushOffsetSpring) { it / 3 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.96f) +
+                                                        fadeIn(tween(220))
+                                                }
                                             }
                                         },
 
@@ -1377,11 +1405,18 @@ class MainActivity : ComponentActivity() {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(initialState, stack)
                                                 val targetRouteIndex = tabOwnership.indexOf(targetState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
-                                                if (targetRouteIndex == -1 || targetRouteIndex >= currentRouteIndex)
-                                                    slideOutHorizontally { -it / 8 } + fadeOut(tween(200))
-                                                else
-                                                    slideOutHorizontally { it / 8 } + fadeOut(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (targetRouteIndex > currentRouteIndex) -1 else 1
+                                                    slideOutHorizontally(Ios26TabOffsetSpring) { dir * it / 12 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.978f) +
+                                                        fadeOut(tween(150))
+                                                } else {
+                                                    slideOutHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.935f) +
+                                                        fadeOut(tween(220), targetAlpha = 0.52f)
+                                                }
                                             }
                                         },
 
@@ -1390,11 +1425,18 @@ class MainActivity : ComponentActivity() {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(targetState, stack)
                                                 val previousRouteIndex = tabOwnership.indexOf(initialState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
-                                                if (previousRouteIndex != -1 && previousRouteIndex < currentRouteIndex)
-                                                    slideInHorizontally { it / 8 } + fadeIn(tween(200))
-                                                else
-                                                    slideInHorizontally { -it / 8 } + fadeIn(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (previousRouteIndex < currentRouteIndex) 1 else -1
+                                                    slideInHorizontally(Ios26TabOffsetSpring) { dir * it / 9 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.972f) +
+                                                        fadeIn(tween(180))
+                                                } else {
+                                                    slideInHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.935f) +
+                                                        fadeIn(tween(220), initialAlpha = 0.52f)
+                                                }
                                             }
                                         },
 
@@ -1403,11 +1445,18 @@ class MainActivity : ComponentActivity() {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(initialState, stack)
                                                 val targetRouteIndex = tabOwnership.indexOf(targetState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
-                                                if (currentRouteIndex != -1 && currentRouteIndex < targetRouteIndex)
-                                                    slideOutHorizontally { -it / 8 } + fadeOut(tween(200))
-                                                else
-                                                    slideOutHorizontally { it / 8 } + fadeOut(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (currentRouteIndex < targetRouteIndex) -1 else 1
+                                                    slideOutHorizontally(Ios26TabOffsetSpring) { dir * it / 12 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.978f) +
+                                                        fadeOut(tween(150))
+                                                } else {
+                                                    slideOutHorizontally(Ios26PushOffsetSpring) { it / 3 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.96f) +
+                                                        fadeOut(tween(190))
+                                                }
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
@@ -1889,6 +1938,19 @@ val LocalIsPlayerExpanded = compositionLocalOf { false }
  * wallpaper - which is the whole point of the M3 player styles.
  */
 val LocalArtworkColor = androidx.compose.runtime.compositionLocalOf { DefaultThemeColor }
+
+private val Ios26PushOffsetSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
+    dampingRatio = 0.88f,
+    stiffness = 360f,
+)
+private val Ios26TabOffsetSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
+    dampingRatio = 0.84f,
+    stiffness = 420f,
+)
+private val Ios26DepthScaleSpring = androidx.compose.animation.core.spring<Float>(
+    dampingRatio = 0.90f,
+    stiffness = 340f,
+)
 
 @Composable
 private fun DynamicAccentColorDriver() {

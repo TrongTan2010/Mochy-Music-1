@@ -84,9 +84,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 
+// iOS 26 fluid sheet spring: snappy response with a soft organic settle
 private val PlayerSheetAnimationSpec = spring<Dp>(
-    dampingRatio = 0.88f,
-    stiffness = 260f
+    dampingRatio = 0.84f,
+    stiffness = 320f
 )
 
 /**
