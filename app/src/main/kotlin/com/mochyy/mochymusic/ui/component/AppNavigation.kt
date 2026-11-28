@@ -352,7 +352,7 @@ fun AppNavigationBar(
                     },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                navigationItems.forEach { screen ->
+                navigationItems.forEachIndexed { index, screen ->
                     // lit = the tab this page belongs to. what a tap on it does (scroll to the top
                     // on the tab's own page, back to that page from deeper in) is the caller's call
                     NavTab(
@@ -363,6 +363,8 @@ fun AppNavigationBar(
                         },
                         onDoubleTap = onSearchDoubleTap.takeIf { screen == Screens.Search },
                         showLabel = !slimNav,
+                        pill = pill,
+                        tabIndex = index,
                     )
                 }
             }
@@ -492,6 +494,8 @@ internal fun RowScope.NavTab(
     onItemClick: (Screens, Boolean) -> Unit,
     onDoubleTap: (() -> Unit)?,
     showLabel: Boolean = true,
+    pill: NavPillState? = null,
+    tabIndex: Int = -1,
 ) {
     val viewConfiguration = LocalViewConfiguration.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -518,6 +522,14 @@ internal fun RowScope.NavTab(
         Screens.Settings -> "Cài đặt"
     }
 
+    // Live combined highlight: either this tab is selected OR the dragged iOS 26 glass droplet is gliding over it
+    val combinedLit = remember(pill, tabIndex, lit) {
+        {
+            val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
+            maxOf(lit.value, lens)
+        }
+    }
+
     Box(
         modifier = Modifier
             .weight(1f)
@@ -541,16 +553,18 @@ internal fun RowScope.NavTab(
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
                     val t = lit.value.coerceIn(0f, 1.25f)
-                    val s = 1f + 0.08f * t
+                    val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
+                    // iOS 26 Liquid Glass lens magnification as the droplet scrubs over each dock button
+                    val s = (1f + 0.07f * t) * (1f + 0.14f * lens)
                     scaleX = s
                     scaleY = s
-                    translationY = -1.5.dp.toPx() * t
+                    translationY = -1.5.dp.toPx() * t - 2.2.dp.toPx() * lens
                 }
         ) {
             if (screen == Screens.Library) {
-                LibraryDownloadIcon { TabIcons(screen, unlitIcon, litIcon, iconSize) { lit.value } }
+                LibraryDownloadIcon { TabIcons(screen, unlitIcon, litIcon, iconSize, combinedLit) }
             } else {
-                TabIcons(screen, unlitIcon, litIcon, iconSize) { lit.value }
+                TabIcons(screen, unlitIcon, litIcon, iconSize, combinedLit)
             }
             if (showLabel) {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -562,7 +576,7 @@ internal fun RowScope.NavTab(
                     color = lerp(
                         Color.White.copy(alpha = UnlitIconAlpha),
                         AppleMusicAccent,
-                        lit.value.coerceIn(0f, 1f),
+                        combinedLit().coerceIn(0f, 1f),
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

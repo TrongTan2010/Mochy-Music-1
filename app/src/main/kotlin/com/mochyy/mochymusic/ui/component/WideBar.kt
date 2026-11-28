@@ -236,12 +236,14 @@ fun WideBarTabs(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            navigationItems.forEach { screen ->
+            navigationItems.forEachIndexed { index, screen ->
                 NavTab(
                     screen = screen,
                     isSelected = screen.route == selectedTabRoute,
                     onItemClick = onItemClick,
                     onDoubleTap = onSearchDoubleTap.takeIf { screen == Screens.Search },
+                    pill = pill,
+                    tabIndex = index,
                 )
             }
         }

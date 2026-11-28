@@ -22,17 +22,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.ui.utils.smoothFrames
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 // the pill sits this far in from the bar's top, bottom and both ends (6dp concentric inset inside the 64dp full-pill dock)
 private val NavHighlightInset = 6.dp
@@ -47,9 +52,14 @@ internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 private val NavHighlightLead = spring<Float>(dampingRatio = 0.68f, stiffness = 540f)
 private val NavHighlightTrail = spring<Float>(dampingRatio = 0.72f, stiffness = 240f)
 
+// Direct 1:1 elastic finger tracking while scrubbing across dock buttons (lead clings to finger, trail creates liquid inertia)
+private val DragLeadSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 1450f)
+private val DragTrailSpring = spring<Float>(dampingRatio = 0.76f, stiffness = 460f)
+
 // rising under a finger overshoots softly like a liquid glass drop being lifted
-private val PillRise = spring<Float>(dampingRatio = 0.50f, stiffness = 460f)
-private val PillSettle = spring<Float>(dampingRatio = 0.62f, stiffness = 320f)
+private val PillRise = spring<Float>(dampingRatio = 0.52f, stiffness = 480f)
+private val PillSettle = spring<Float>(dampingRatio = 0.64f, stiffness = 340f)
+private val ElasticReset = spring<Float>(dampingRatio = 0.58f, stiffness = 380f)
 
 // after a plain tap the tab's own click picks the page; if nothing changes by then, the pill goes back to the lit tab
 private const val TapSettleMs = 450L
@@ -65,13 +75,40 @@ internal class NavPillState(initial: Int) {
     val shown = Animatable(if (initial >= 0) 1f else 0f)
     val lift = Animatable(0f)
 
+    /** live rubber-band vertical pull in dp (-4..+4) when scrubbing slightly up/down on the dock */
+    val verticalPullDp = Animatable(0f)
+
+    /** normalized horizontal drag speed for iOS 26 liquid squash-and-stretch refraction */
+    val dragVelocity = Animatable(0f)
+
+    /**
+     * How strongly the lifted iOS 26 magnifying glass droplet is currently focused over [tabIndex] (0..1).
+     * Read inside graphicsLayer / draw scopes so dragging across dock buttons magnifies each icon at 120fps
+     * with zero recompositions.
+     */
+    fun focusOf(tabIndex: Int): Float {
+        val l = lift.value.coerceIn(0f, 1.2f)
+        if (l <= 0.01f) return 0f
+        val center = (start.value + end.value) * 0.5f
+        val dist = abs(center - tabIndex.toFloat())
+        val proximity = (1f - (dist / 0.92f)).coerceIn(0f, 1f)
+        val smooth = proximity * proximity * (3f - 2f * proximity)
+        return (smooth * l).coerceIn(0f, 1.15f)
+    }
+
     /** the pill in the tab row's own pixels, null while hidden */
     fun rect(rowSize: Size, tabCount: Int, density: Density): Rect? {
         if (tabCount == 0 || shown.value <= 0f) return null
         val slot = rowSize.width / tabCount
         val halfGap = with(density) { NavHighlightGap.toPx() } / 2f
         val inset = with(density) { NavHighlightInset.toPx() }
-        return Rect(start.value * slot + halfGap, inset, (end.value + 1f) * slot - halfGap, rowSize.height - inset)
+        val pullY = with(density) { verticalPullDp.value.dp.toPx() }
+        return Rect(
+            left = start.value * slot + halfGap,
+            top = inset + pullY,
+            right = (end.value + 1f) * slot - halfGap,
+            bottom = rowSize.height - inset + pullY,
+        )
     }
 
     /** the pill as a bar's glass sees it, for a row sitting [rowPadding] in from both of the bar's ends */
@@ -85,6 +122,13 @@ internal class NavPillState(initial: Int) {
         val movingRight = target > (start.value + end.value) / 2f
         launch { start.animateTo(target, if (movingRight) NavHighlightTrail else NavHighlightLead) }
         end.animateTo(target, if (movingRight) NavHighlightLead else NavHighlightTrail)
+    }
+
+    // Direct elastic follow while a finger actively scrubs across dock buttons
+    suspend fun dragTo(target: Float) = coroutineScope {
+        val movingRight = target > (start.value + end.value) / 2f
+        launch { start.animateTo(target, if (movingRight) DragTrailSpring else DragLeadSpring) }
+        end.animateTo(target, if (movingRight) DragLeadSpring else DragTrailSpring)
     }
 }
 
@@ -109,24 +153,25 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     return pill
 }
 
-/** Apple Music iOS 26 Liquid Glass pill behind the lit tab, left out while [drawn] says the look's glass draws it; only read while drawing, so it never recomposes the bar */
+/** Apple Music iOS 26 Liquid Glass magnifying lens pill behind the lit/scrubbed tab; read only while drawing so it never recomposes the bar */
 internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () -> Boolean = { true }): Modifier = drawBehind {
     if (!drawn()) return@drawBehind
     val rect = pill.rect(size, tabCount, this) ?: return@drawBehind
     val lift = pill.lift.value
     val shown = pill.shown.value
-    // Elastic droplet refraction: swells subtly and brightens its specular glass rim while stretching across tabs
-    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.2f)
-    val energy = (lift + stretch * 0.45f).coerceIn(0f, 1.35f)
-    val growX = (lift * 3.dp.toPx() + stretch * 1.2.dp.toPx())
-    val growY = (lift * 3.dp.toPx() + stretch * 1.6.dp.toPx())
+    val vel = abs(pill.dragVelocity.value).coerceIn(0f, 1.2f)
+    // Elastic droplet refraction: swells like a magnifying glass drop when held & stretches along drag motion
+    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.3f)
+    val energy = (lift + stretch * 0.45f + vel * 0.35f).coerceIn(0f, 1.5f)
+    val growX = (lift * 4.2.dp.toPx() + stretch * 1.8.dp.toPx() + vel * 2.2.dp.toPx())
+    val growY = (lift * 3.8.dp.toPx() + stretch * 1.1.dp.toPx() - vel * 0.7.dp.toPx()).coerceAtLeast(0f)
     val topLeft = Offset(rect.left - growX, rect.top - growY)
     val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
     val cr = CornerRadius(pillSize.height / 2f)
 
-    // 1. Soft accent ambient glow fill + frosted liquid glass base
+    // 1. Soft accent ambient glow fill + liquid glass translucent lens core
     drawRoundRect(
-        color = AppleMusicAccent.copy(alpha = (0.14f + 0.09f * energy).coerceAtMost(0.32f)),
+        color = AppleMusicAccent.copy(alpha = (0.14f + 0.10f * energy).coerceAtMost(0.36f)),
         topLeft = topLeft,
         size = pillSize,
         cornerRadius = cr,
@@ -134,9 +179,9 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (0.17f + 0.09f * energy).coerceAtMost(0.34f)),
-            0.55f to Color.White.copy(alpha = (0.08f + 0.05f * energy).coerceAtMost(0.20f)),
-            1f to Color.White.copy(alpha = (0.11f + 0.05f * energy).coerceAtMost(0.22f)),
+            0f to Color.White.copy(alpha = (0.18f + 0.13f * energy).coerceAtMost(0.42f)),
+            0.48f to Color.White.copy(alpha = (0.08f + 0.06f * energy).coerceAtMost(0.24f)),
+            1f to Color.White.copy(alpha = (0.12f + 0.07f * energy).coerceAtMost(0.26f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),
@@ -146,14 +191,14 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
         alpha = shown,
     )
 
-    // 2. Specular Liquid Glass inner capsule rim
-    val strokePx = 1.dp.toPx()
+    // 2. Specular Liquid Glass inner capsule rim (brightens cleanly like curved glass catching light when dragged)
+    val strokePx = (1.dp + 0.35.dp * lift.coerceIn(0f, 1f)).toPx()
     val halfStroke = strokePx / 2f
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (0.34f + 0.14f * energy).coerceAtMost(0.56f)),
-            0.5f to Color.White.copy(alpha = 0.10f + 0.04f * energy),
-            1f to AppleMusicAccent.copy(alpha = (0.26f + 0.12f * energy).coerceAtMost(0.46f)),
+            0f to Color.White.copy(alpha = (0.36f + 0.22f * energy).coerceAtMost(0.72f)),
+            0.5f to Color.White.copy(alpha = 0.11f + 0.06f * energy),
+            1f to AppleMusicAccent.copy(alpha = (0.28f + 0.16f * energy).coerceAtMost(0.56f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),
@@ -165,53 +210,117 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     )
 }
 
-// a finger on the bar lifts the pill under it; a sideways drag takes over from the tabs and picks the tab it ends on, a plain tap stays the tab's own
-private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedIndex: () -> Int, onPick: (Int) -> Unit): Modifier =
-    pointerInput(pill, tabCount) {
-        if (tabCount == 0) return@pointerInput
-        coroutineScope {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val slot = size.width.toFloat() / tabCount
-                fun tabAt(x: Float) = (x / slot - 0.5f).coerceIn(0f, tabCount - 1f)
-                launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
-                launch { pill.moveTo(tabAt(down.position.x)) }
-                var dragging = false
-                var travel = 0f
-                var x = down.position.x
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) break
-                    travel += change.positionChange().x
-                    x = change.position.x
-                    if (!dragging && abs(travel) > viewConfiguration.touchSlop) dragging = true
-                    if (dragging) {
-                        // taking the moves here cancels the tab's own press, so a drag never also taps the tab it started on
-                        change.consume()
-                        launch { pill.moveTo(tabAt(x)) }
+// iOS-style rubber-band resistance when pulling past the first or last dock button
+private fun rubberBandSlot(raw: Float, maxSlot: Float): Float = when {
+    raw < 0f -> -0.26f * (1f - 1f / (1f + (-raw) * 2.2f))
+    raw > maxSlot -> maxSlot + 0.26f * (1f - 1f / (1f + (raw - maxSlot) * 2.2f))
+    else -> raw
+}
+
+// Rubber-band vertical pull in dp (-4..+4) while holding & scrubbing on the dock
+private fun rubberBandVerticalDp(dyPx: Float, density: Float): Float {
+    val dyDp = dyPx / density.coerceAtLeast(1f)
+    val mag = abs(dyDp)
+    return sign(dyDp) * 4.2f * (1f - 1f / (1f + mag * 0.06f))
+}
+
+// iOS 26 Liquid Glass dock scrub gesture: holding lifts the magnifying droplet under your finger;
+// sliding sideways tracks 1:1 with elastic inertia, rubber-bands at the edges, ticks haptically on
+// each button crossing, and switches tabs smoothly on release.
+private fun Modifier.navPillGesture(
+    pill: NavPillState,
+    tabCount: Int,
+    selectedIndex: () -> Int,
+    haptic: HapticFeedback,
+    onPick: (Int) -> Unit,
+): Modifier = pointerInput(pill, tabCount) {
+    if (tabCount == 0) return@pointerInput
+    val maxSlot = (tabCount - 1).toFloat()
+    var moveJob: Job? = null
+    var settleJob: Job? = null
+    coroutineScope {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            settleJob?.cancel()
+            val slot = size.width.toFloat() / tabCount
+            fun rawSlotAt(x: Float) = x / slot - 0.5f
+
+            val startRaw = rawSlotAt(down.position.x)
+            var lastHovered = startRaw.roundToInt().coerceIn(0, tabCount - 1)
+            launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
+            moveJob?.cancel()
+            moveJob = launch { pill.dragTo(startRaw.coerceIn(0f, maxSlot)) }
+
+            var dragging = false
+            var travelX = 0f
+            var totalDy = 0f
+            var x = down.position.x
+            // Low drag activation threshold so scrubbing feels effortless right away like iOS 26
+            val dragThreshold = viewConfiguration.touchSlop * 0.45f
+
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val delta = change.positionChange()
+                travelX += delta.x
+                totalDy += delta.y
+                x = change.position.x
+
+                if (!dragging && abs(travelX) > dragThreshold) {
+                    dragging = true
+                }
+                if (dragging) {
+                    // Consuming moves cancels the underlying tab's own clickable press so a drag never double-fires a tap
+                    change.consume()
+                    val raw = rawSlotAt(x)
+                    val rubberPos = rubberBandSlot(raw, maxSlot)
+                    val hovered = raw.roundToInt().coerceIn(0, tabCount - 1)
+                    if (hovered != lastHovered) {
+                        lastHovered = hovered
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    }
+                    val velNorm = (delta.x / slot.coerceAtLeast(1f) * 3.2f).coerceIn(-1.2f, 1.2f)
+                    val pullDp = rubberBandVerticalDp(totalDy, density)
+                    moveJob?.cancel()
+                    moveJob = launch {
+                        launch { pill.dragVelocity.snapTo(velNorm) }
+                        launch { pill.verticalPullDp.snapTo(pullDp) }
+                        pill.dragTo(rubberPos)
                     }
                 }
-                launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
-                val target = tabAt(x).roundToInt()
-                launch { pill.moveTo(target.toFloat()) }
-                if (dragging) {
-                    onPick(target)
-                } else {
-                    launch {
-                        delay(TapSettleMs)
-                        val lit = selectedIndex()
-                        if (lit >= 0 && lit != target) pill.moveTo(lit.toFloat())
-                    }
+            }
+
+            // Finger lifted: softly drop the liquid lens onto the chosen button & reset elastic offsets
+            launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
+            launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
+            launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
+
+            val target = rawSlotAt(x).roundToInt().coerceIn(0, tabCount - 1)
+            moveJob?.cancel()
+            moveJob = launch { pill.moveTo(target.toFloat()) }
+
+            if (dragging) {
+                if (target != selectedIndex()) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onPick(target)
+            } else {
+                settleJob = launch {
+                    delay(TapSettleMs)
+                    val lit = selectedIndex()
+                    if (lit >= 0 && lit != target) pill.moveTo(lit.toFloat())
                 }
             }
         }
     }
+}
 
-/** lifts the pill under a finger and lets it be dragged across the tabs, picking the one it's let go on with [onPick] */
+/** lifts the iOS 26 Liquid Glass pill under a finger and lets it scrub smoothly across all dock tabs, picking the one released on with [onPick] */
 @Composable
 internal fun Modifier.navPillDrag(pill: NavPillState, tabCount: Int, selectedIndex: Int, onPick: (Int) -> Unit): Modifier {
     val lit by rememberUpdatedState(selectedIndex)
     val pick by rememberUpdatedState(onPick)
-    return navPillGesture(pill, tabCount, { lit }) { pick(it) }
+    val haptic = LocalHapticFeedback.current
+    return navPillGesture(pill, tabCount, { lit }, haptic) { pick(it) }
 }
