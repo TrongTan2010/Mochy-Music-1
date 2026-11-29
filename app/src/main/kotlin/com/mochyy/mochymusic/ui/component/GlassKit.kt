@@ -245,12 +245,18 @@ object UiCustomTheme {
     const val DefaultBgBlurDp: Float = 8f
     const val DefaultBgDimAlpha: Float = 0.48f
     const val DefaultDockColorIntensity: Float = 0.52f
+    const val DefaultLiquidGlassRefraction: Float = 1.0f
 
     var accentColor by mutableStateOf(Color(DefaultAccentArgb))
     var dockCornerDp by mutableFloatStateOf(DefaultDockCornerDp)
     var glassOpacity by mutableFloatStateOf(DefaultGlassOpacity)
     var lyricsGlowStrength by mutableFloatStateOf(DefaultLyricsGlow)
     var playerCoverCornerDp by mutableFloatStateOf(DefaultPlayerCoverCornerDp)
+
+    // Built-in iOS 26 Liquid Glass controls (live reactive)
+    var chromeGlassStyle by mutableStateOf(com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS)
+    var liquidGlassRefraction by mutableFloatStateOf(DefaultLiquidGlassRefraction)
+    var liquidGlassSurfaces by mutableStateOf(true)
 
     // Custom background photo picked by the user from gallery (stored in app filesDir)
     var customBgPath by mutableStateOf<String?>(null)

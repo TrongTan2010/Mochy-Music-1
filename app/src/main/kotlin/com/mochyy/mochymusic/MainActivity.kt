@@ -1665,6 +1665,12 @@ class MainActivity : ComponentActivity() {
                         dynamicDockColor = prefs[com.mochyy.mochymusic.constants.DynamicDockColorKey] ?: true,
                         dynamicDockIntensity = prefs[com.mochyy.mochymusic.constants.DynamicDockIntensityKey]
                             ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultDockColorIntensity,
+                        chromeGlassStyle = prefs[com.mochyy.mochymusic.constants.ChromeGlassStyleKey]
+                            ?.let { stored -> com.mochyy.mochymusic.constants.ChromeGlassStyle.entries.firstOrNull { it.name == stored } }
+                            ?: com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS,
+                        liquidGlassRefraction = prefs[com.mochyy.mochymusic.constants.LiquidGlassRefractionKey]
+                            ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultLiquidGlassRefraction,
+                        liquidGlassSurfaces = prefs[com.mochyy.mochymusic.constants.LiquidGlassSurfacesKey] ?: true,
                     )
                 }
                 .distinctUntilChanged()
@@ -1695,6 +1701,9 @@ class MainActivity : ComponentActivity() {
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicSongAccent = look.dynamicSongAccent
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicDockColor = look.dynamicDockColor
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.dockColorIntensity = look.dynamicDockIntensity.coerceIn(0.20f, 0.85f)
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle = look.chromeGlassStyle
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassRefraction = look.liquidGlassRefraction.coerceIn(0.30f, 1.60f)
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassSurfaces = look.liquidGlassSurfaces
                 }
         }
     }
@@ -1723,6 +1732,9 @@ class MainActivity : ComponentActivity() {
         val dynamicSongAccent: Boolean,
         val dynamicDockColor: Boolean,
         val dynamicDockIntensity: Float,
+        val chromeGlassStyle: com.mochyy.mochymusic.constants.ChromeGlassStyle,
+        val liquidGlassRefraction: Float,
+        val liquidGlassSurfaces: Boolean,
     )
 
     // people who had the old lyrics shader switch off land on the matching shaderless lyric style, once (off main thread)

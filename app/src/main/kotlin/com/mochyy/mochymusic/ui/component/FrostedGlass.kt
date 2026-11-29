@@ -158,14 +158,20 @@ fun FrostedChromeGlass(
     }
 }
 
-/** the look's glass while the bars draw it, so a bar can leave out the hairline, shadow or pill the glass draws itself; null while they keep mochy's frost */
+/** the active optical glass for floating chrome bars (built-in iOS 26 Liquid Glass or an active look module's shader); null for classic Frosted chrome */
 @Composable
 internal fun rememberChromeModuleGlass(): com.mochyy.mochymusic.modules.skin.ActiveGlass? {
     // android 13+ runs native agsl, 10-12 runs the gles 3.0 fallback, and 7-9 uses an optional static fallback; blur off keeps plain chrome
-    val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.FROSTED)
+    val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.LIQUID_GLASS)
     val (blurOff) = rememberPreference(DisableBlurKey, defaultValue = false)
-    val glass = com.mochyy.mochymusic.modules.skin.ActiveSkin.glass ?: return null
-    if (style != ChromeGlassStyle.MODULE || blurOff) return null
+    if (blurOff) return null
+
+    val glass = when (style) {
+        ChromeGlassStyle.LIQUID_GLASS -> BuiltInLiquidGlass.rememberActiveGlass()
+        ChromeGlassStyle.MODULE -> com.mochyy.mochymusic.modules.skin.ActiveSkin.glass
+        ChromeGlassStyle.FROSTED -> null
+    } ?: return null
+
     val liveSupported = when {
         glass.isNative -> glass.shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         else -> glass.shader is TranspiledAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q

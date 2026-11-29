@@ -94,12 +94,18 @@ internal fun BlurSection(modifier: Modifier = Modifier) {
     val (disableBlur, onDisableBlur) = rememberPreference(DisableBlurKey, defaultValue = false)
     val (progressive, onProgressive) = rememberPreference(EnableProgressiveBlurKey, defaultValue = true)
     val (quality, onQuality) = rememberEnumPreference(BlurQualityKey, com.mochyy.mochymusic.ui.component.DefaultBlurQuality)
+    val (chromeGlass, onChromeGlass) = rememberEnumPreference(
+        com.mochyy.mochymusic.constants.ChromeGlassStyleKey,
+        com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS,
+    )
     val (strength, onStrength) = rememberPreference(BlurStrengthPxKey, defaultValue = DefaultBlurStrength)
     val haptic = LocalHapticFeedback.current
     var lastTick by remember { mutableIntStateOf((strength / 5f).roundToInt()) }
     val blurOn = !disableBlur
     val defaultQuality = com.mochyy.mochymusic.ui.component.DefaultBlurQuality
-    val changed = disableBlur || !progressive || quality != defaultQuality || kotlin.math.abs(strength - DefaultBlurStrength) >= 0.5f
+    val changed = disableBlur || !progressive || quality != defaultQuality ||
+        chromeGlass != com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS ||
+        kotlin.math.abs(strength - DefaultBlurStrength) >= 0.5f
 
     Column(modifier.fillMaxWidth()) {
         EffectCard(
@@ -111,6 +117,9 @@ internal fun BlurSection(modifier: Modifier = Modifier) {
                 onDisableBlur(false)
                 onProgressive(true)
                 onQuality(defaultQuality)
+                onChromeGlass(com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS)
+                com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle =
+                    com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS
                 onStrength(DefaultBlurStrength)
                 lastTick = (DefaultBlurStrength / 5f).roundToInt()
             },
@@ -121,6 +130,30 @@ internal fun BlurSection(modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.graphicsLayer { alpha = if (blurOn) 1f else 0.45f },
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(PillShape)
+                        .background(LabColors.Row)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text("Chất liệu kính", style = PillTextStyle, color = Color.White)
+                    Spacer(Modifier.height(7.dp))
+                    MiniSegmented(
+                        options = listOf("Kính lỏng", "Kính mờ"),
+                        selectedIndex = if (chromeGlass == com.mochyy.mochymusic.constants.ChromeGlassStyle.FROSTED) 1 else 0,
+                        onSelect = { idx ->
+                            val next = if (idx == 0) {
+                                com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS
+                            } else {
+                                com.mochyy.mochymusic.constants.ChromeGlassStyle.FROSTED
+                            }
+                            onChromeGlass(next)
+                            com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle = next
+                        },
+                        enabled = blurOn,
+                    )
+                }
                 PillSwitchRow(
                     title = stringResource(R.string.appearance_progressive_blur),
                     checked = progressive,

@@ -1376,6 +1376,8 @@ enum class BlurQuality { LOW, HIGH }
 val ChromeGlassStyleKey = stringPreferencesKey("chromeGlassStyle")
 
 enum class ChromeGlassStyle {
+    // built-in iOS 26 optical liquid glass with bevel refraction & pill magnifying lens
+    LIQUID_GLASS,
     FROSTED,
     // the agsl glass the look that's on brings in its zip
     MODULE,
@@ -1463,3 +1465,7 @@ val MiniWavyProgressKey = booleanPreferencesKey("miniWavyProgress")
 val DynamicSongAccentKey = booleanPreferencesKey("dynamicSongAccent")
 val DynamicDockColorKey = booleanPreferencesKey("dynamicDockColor")
 val DynamicDockIntensityKey = floatPreferencesKey("dynamicDockIntensity")
+
+// Built-in iOS 26 Liquid Glass keys
+val LiquidGlassRefractionKey = floatPreferencesKey("liquidGlassRefraction")
+val LiquidGlassSurfacesKey = booleanPreferencesKey("liquidGlassSurfaces")

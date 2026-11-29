@@ -272,8 +272,11 @@ fun AppNavigationBar(
     // a look's glass can draw its own edge and its own pill, and then mochy leaves its hairline, shadow or highlight out
     val moduleGlass = rememberChromeModuleGlass()
     val density = LocalDensity.current
-    val glassPill = remember(pill, tabCount, density) {
-        { bar: Size -> pill.forGlass(bar, with(density) { NavRowPadding.toPx() }, tabCount, density) }
+    val glassPill = remember(pill, tabCount, density, collapseProgress) {
+        { bar: Size ->
+            if (collapseProgress() >= 0.35f) null
+            else pill.forGlass(bar, with(density) { NavRowPadding.toPx() }, tabCount, density)
+        }
     }
     val leftOrbScreen = if (showCollapsedSearch) {
         Screens.Home

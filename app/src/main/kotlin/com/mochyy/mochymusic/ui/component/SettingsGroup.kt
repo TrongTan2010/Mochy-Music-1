@@ -100,14 +100,25 @@ private fun ClassicItems(items: List<SettingsItem>) {
             ) {
 
                 val shape = RoundedCornerShape(20.dp)
+                val liquidGlass = UiCustomTheme.liquidGlassSurfaces
 
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp)
+                        .then(
+                            if (liquidGlass) {
+                                Modifier
+                                    .clip(shape)
+                                    .liquidGlassCard(
+                                        shape = shape,
+                                        fallbackBackground = com.mochyy.mochymusic.ui.screens.search.SearchColors.Field,
+                                    )
+                            } else Modifier
+                        ),
                     shape = shape,
                     colors = CardDefaults.cardColors(
-                        containerColor = com.mochyy.mochymusic.ui.screens.search.SearchColors.Field
+                        containerColor = if (liquidGlass) Color.Transparent else com.mochyy.mochymusic.ui.screens.search.SearchColors.Field
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
@@ -138,12 +149,25 @@ private fun clusterItems(items: List<SettingsItem>): List<ItemCluster> {
 @Composable
 private fun GroupedItems(items: List<SettingsItem>) {
     val clusters = clusterItems(items)
+    val groupShape = RoundedCornerShape(28.dp)
+    val liquidGlass = UiCustomTheme.liquidGlassSurfaces
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (liquidGlass) {
+                    Modifier
+                        .clip(groupShape)
+                        .liquidGlassCard(
+                            shape = groupShape,
+                            fallbackBackground = com.mochyy.mochymusic.ui.screens.search.SearchColors.Field,
+                        )
+                } else Modifier
+            ),
+        shape = groupShape,
         colors = CardDefaults.cardColors(
-            containerColor = com.mochyy.mochymusic.ui.screens.search.SearchColors.Field
+            containerColor = if (liquidGlass) Color.Transparent else com.mochyy.mochymusic.ui.screens.search.SearchColors.Field
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {

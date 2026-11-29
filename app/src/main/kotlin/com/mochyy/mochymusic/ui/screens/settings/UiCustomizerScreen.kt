@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.constants.ChromeGlassStyle
+import com.mochyy.mochymusic.constants.ChromeGlassStyleKey
 import com.mochyy.mochymusic.constants.CustomAccentColorKey
 import com.mochyy.mochymusic.constants.CustomBgApplyAppKey
 import com.mochyy.mochymusic.constants.CustomBgApplyPlayerKey
@@ -53,6 +55,8 @@ import com.mochyy.mochymusic.constants.CustomPlayerCoverCornerKey
 import com.mochyy.mochymusic.constants.DynamicDockColorKey
 import com.mochyy.mochymusic.constants.DynamicDockIntensityKey
 import com.mochyy.mochymusic.constants.DynamicSongAccentKey
+import com.mochyy.mochymusic.constants.LiquidGlassRefractionKey
+import com.mochyy.mochymusic.constants.LiquidGlassSurfacesKey
 import com.mochyy.mochymusic.constants.MiniShowLikeKey
 import com.mochyy.mochymusic.constants.MiniShowLyricsKey
 import com.mochyy.mochymusic.constants.MiniShowProgressKey
@@ -63,6 +67,7 @@ import com.mochyy.mochymusic.ui.component.DefaultPlayerSeekBarSlider
 import com.mochyy.mochymusic.ui.component.SettingsItem
 import com.mochyy.mochymusic.ui.component.SubSettingsScaffold
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
+import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,6 +101,10 @@ fun UiCustomizerScreen(navController: NavController) {
     var glassOpacity by rememberPreference(CustomGlassOpacityKey, UiCustomTheme.DefaultGlassOpacity)
     var lyricsGlow by rememberPreference(CustomLyricsGlowKey, UiCustomTheme.DefaultLyricsGlow)
     var coverCorner by rememberPreference(CustomPlayerCoverCornerKey, UiCustomTheme.DefaultPlayerCoverCornerDp)
+
+    var chromeGlassStyle by rememberEnumPreference(ChromeGlassStyleKey, ChromeGlassStyle.LIQUID_GLASS)
+    var liquidGlassRefraction by rememberPreference(LiquidGlassRefractionKey, UiCustomTheme.DefaultLiquidGlassRefraction)
+    var liquidGlassSurfaces by rememberPreference(LiquidGlassSurfacesKey, true)
 
     var bgPath by rememberPreference(CustomBgPathKey, "")
     var bgBlur by rememberPreference(CustomBgBlurKey, UiCustomTheme.DefaultBgBlurDp)
@@ -377,10 +386,52 @@ fun UiCustomizerScreen(navController: NavController) {
             ),
         )
 
-        // 3. Geometry & glass effects
+        // 3. Liquid Glass & geometry effects
+        val isLiquidGlass = chromeGlassStyle == ChromeGlassStyle.LIQUID_GLASS
         SettingsSection(
-            title = "Giao diện & Hiệu ứng",
+            title = "Kính lỏng (Liquid Glass) & Hiệu ứng",
             items = listOf(
+                switchItem(
+                    key = "Liquid glass chrome",
+                    title = "Kính lỏng quang học iOS 26",
+                    description = "Bẻ cong ánh sáng mép kính & tạo thấu kính phóng đại khi kéo Dock, Mini-Player",
+                    icon = painterResource(R.drawable.palette),
+                    checked = isLiquidGlass,
+                    onCheckedChange = { on ->
+                        val next = if (on) ChromeGlassStyle.LIQUID_GLASS else ChromeGlassStyle.FROSTED
+                        chromeGlassStyle = next
+                        UiCustomTheme.chromeGlassStyle = next
+                    },
+                ),
+                SettingsItem(
+                    title = { ValueTitle("Độ khúc xạ kính lỏng", "${(liquidGlassRefraction * 100).roundToInt()}%") },
+                    description = {
+                        DefaultPlayerSeekBarSlider(
+                            value = liquidGlassRefraction.coerceIn(0.30f, 1.60f),
+                            onValueChange = {
+                                liquidGlassRefraction = it
+                                UiCustomTheme.liquidGlassRefraction = it
+                            },
+                            valueRange = 0.30f..1.60f,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    },
+                    icon = painterResource(R.drawable.tune),
+                    iconShape = CircleShape,
+                    isVisible = isLiquidGlass,
+                    isSubOption = true,
+                ),
+                switchItem(
+                    key = "Liquid glass surfaces",
+                    title = "Kính lỏng cho thẻ & bảng nổi",
+                    description = "Phủ chất liệu kính trong suốt có viền sáng đa chiều lên bảng cài đặt, thẻ hồ sơ và PopupSheet",
+                    icon = painterResource(R.drawable.palette),
+                    checked = liquidGlassSurfaces,
+                    onCheckedChange = {
+                        liquidGlassSurfaces = it
+                        UiCustomTheme.liquidGlassSurfaces = it
+                    },
+                ),
                 SettingsItem(
                     title = { ValueTitle("Bo tròn Dock & Mini-Player", "${dockCorner.roundToInt()} dp") },
                     description = {
@@ -398,7 +449,7 @@ fun UiCustomizerScreen(navController: NavController) {
                     iconShape = CircleShape,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ đậm kính mờ", "${(glassOpacity * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ đậm kính", "${(glassOpacity * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
                             value = glassOpacity.coerceIn(0.35f, 0.88f),
@@ -537,6 +588,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         glassOpacity = UiCustomTheme.DefaultGlassOpacity
                         lyricsGlow = UiCustomTheme.DefaultLyricsGlow
                         coverCorner = UiCustomTheme.DefaultPlayerCoverCornerDp
+                        chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
+                        liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
+                        liquidGlassSurfaces = true
                         bgBlur = UiCustomTheme.DefaultBgBlurDp
                         bgDim = UiCustomTheme.DefaultBgDimAlpha
                         applyBgApp = true
@@ -560,6 +614,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         UiCustomTheme.glassOpacity = UiCustomTheme.DefaultGlassOpacity
                         UiCustomTheme.lyricsGlowStrength = UiCustomTheme.DefaultLyricsGlow
                         UiCustomTheme.playerCoverCornerDp = UiCustomTheme.DefaultPlayerCoverCornerDp
+                        UiCustomTheme.chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
+                        UiCustomTheme.liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
+                        UiCustomTheme.liquidGlassSurfaces = true
                         UiCustomTheme.customBgPath = null
                         UiCustomTheme.bgBlurDp = UiCustomTheme.DefaultBgBlurDp
                         UiCustomTheme.bgDimAlpha = UiCustomTheme.DefaultBgDimAlpha

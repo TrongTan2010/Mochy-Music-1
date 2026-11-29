@@ -707,9 +707,21 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
             .drawBehind {
                 // Steps up to the row gray as it recedes, so the strip peeking above the sheet in
                 // front reads as a separate layer against both that sheet and the dimmed app.
-                drawRect(surfaceColor())
+                val base = surfaceColor()
+                if (activeSheet == null && UiCustomTheme.liquidGlassSurfaces && frame.surface == null) {
+                    drawRect(base.copy(alpha = 0.86f))
+                    drawRect(LiquidGlassCardSheenBrush)
+                } else {
+                    drawRect(base)
+                }
             }
-            .then(if (sheetStroke != null) Modifier.border(sheetStroke, sheetStrokeColor, shape) else Modifier)
+            .then(
+                when {
+                    sheetStroke != null -> Modifier.border(sheetStroke, sheetStrokeColor, shape)
+                    activeSheet == null && UiCustomTheme.liquidGlassSurfaces -> Modifier.border(1.dp, LiquidGlassSheetRimBrush, shape)
+                    else -> Modifier
+                }
+            )
             // The whole sheet is a touch target, not just the parts of its content that have one -
             // otherwise a tap on an empty patch (beside a row, around the button bar) fell
             // through to the backdrop or the sheet behind and closed something.
