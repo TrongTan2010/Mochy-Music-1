@@ -315,7 +315,23 @@ fun AppNavigationBar(
                         placeable.place(0, topOffset)
                     }
                 }
-                .press3D(maxTilt = 4f, pressedScale = 0.985f)
+                .graphicsLayer {
+                    // Preserve the elastic spring overshoot past 0..1 as liquid squash-and-stretch on the Dock / Home Orb
+                    val raw = collapseProgress()
+                    val clamped = raw.coerceIn(0f, 1f)
+                    val bounce = raw - clamped
+                    if (bounce > 0.0005f) {
+                        // Collapsing into orb: soft horizontal squish + vertical pop, rebounding cleanly to 1f
+                        scaleX = (1f - 0.55f * bounce).coerceIn(0.88f, 1.12f)
+                        scaleY = (1f + 0.55f * bounce).coerceIn(0.88f, 1.12f)
+                    } else if (bounce < -0.0005f) {
+                        // Expanding back to full dock: subtle horizontal stretch + vertical settle
+                        val b = -bounce
+                        scaleX = (1f + 0.30f * b).coerceIn(0.92f, 1.08f)
+                        scaleY = (1f - 0.25f * b).coerceIn(0.92f, 1.08f)
+                    }
+                }
+                .press3D(maxTilt = 4f, pressedScale = 0.96f)
                 .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(dynamicDockShape, ChromeShadow))
                 .clip(dynamicDockShape)
                 .drawWithContent {
@@ -369,16 +385,18 @@ fun AppNavigationBar(
                 }
             }
 
-            // Collapsed floating left Home/Dock Orb content with soft Luminous Coral glow
+            // Collapsed floating left Home/Dock Orb content with soft Luminous Coral glow & elastic pop
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val c = collapseProgress().coerceIn(0f, 1f)
+                        val raw = collapseProgress()
+                        val c = raw.coerceIn(0f, 1f)
+                        val bounce = (raw - 1f).coerceAtLeast(0f)
                         val vis = ((c - 0.35f) / 0.65f).coerceIn(0f, 1f)
                         alpha = vis
-                        val s = 0.65f + 0.35f * vis
+                        val s = 0.62f + 0.38f * vis + 0.85f * bounce
                         scaleX = s
                         scaleY = s
                     }
@@ -427,14 +445,18 @@ fun AppNavigationBar(
                     .padding(end = 22.dp, top = 8.dp + (NavBarHeight - DockOrbSize) / 2)
                     .size(DockOrbSize)
                     .graphicsLayer {
-                        val c = collapseProgress().coerceIn(0f, 1f)
+                        val raw = collapseProgress()
+                        val c = raw.coerceIn(0f, 1f)
+                        val bounce = (raw - 1f).coerceAtLeast(0f)
                         val vis = ((c - 0.25f) / 0.75f).coerceIn(0f, 1f)
                         alpha = vis
-                        val s = 0.55f + 0.45f * vis
+                        // Springs in from the right with a crisp iOS 26 elastic pop past 1.0x
+                        val s = 0.55f + 0.45f * vis + 0.95f * bounce
                         scaleX = s
                         scaleY = s
+                        translationX = (1f - vis) * 16.dp.toPx() - bounce * 24.dp.toPx()
                     }
-                    .press3D(maxTilt = 4f, pressedScale = 0.94f)
+                    .press3D(maxTilt = 4f, pressedScale = 0.92f)
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                     .clip(NavBarShape)
                     .drawWithContent {

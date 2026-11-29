@@ -1008,7 +1008,12 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 290f),
+                                // Lively iOS 26 elastic spring: soft overshoot on collapse & expand, silky settle
+                                animationSpec = spring(
+                                    dampingRatio = 0.62f,
+                                    stiffness = 320f,
+                                    visibilityThreshold = 0.0005f,
+                                ),
                                 label = "dockScrollCollapse",
                             )
                             val dockCollapseProvider = remember(dockCollapseState) { { dockCollapseState.value } }
@@ -1197,11 +1202,17 @@ class MainActivity : ComponentActivity() {
                                                     .launchRise(order = 3)
                                                     .graphicsLayer {
                                                         val progress = playerBottomSheetState.progress.coerceIn(0f, 1f)
-                                                        val collapse = dockCollapseProvider() * (1f - progress)
-                                                        if (collapse > 0.001f) {
-                                                            // Aligns the 60dp Mini-Player capsule vertically with the 54dp Home & Search Orbs
+                                                        val rawCollapse = dockCollapseProvider() * (1f - progress)
+                                                        if (kotlin.math.abs(rawCollapse) > 0.0005f) {
+                                                            // Aligns the 60dp Mini-Player capsule vertically with the Home & Search Orbs,
+                                                            // keeping a soft elastic overshoot on both collapse and expand
                                                             val dropPx = (MiniPlayerHeight + MiniPlayerBottomSpacing + 10.dp).toPx()
-                                                            translationY = dropPx * collapse
+                                                            val elastic = when {
+                                                                rawCollapse > 1f -> 1f + (rawCollapse - 1f) * 0.55f
+                                                                rawCollapse < 0f -> rawCollapse * 0.45f
+                                                                else -> rawCollapse
+                                                            }
+                                                            translationY = dropPx * elastic
                                                         }
                                                     },
                                             )
