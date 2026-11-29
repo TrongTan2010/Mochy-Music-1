@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -31,6 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.ui.component.AppleMusicAccent
 import com.mochyy.mochymusic.ui.component.DockOrbClearance
@@ -38,6 +42,7 @@ import com.mochyy.mochymusic.ui.component.LocalDockCollapseProgress
 import com.mochyy.mochymusic.ui.component.LocalDockCollapsedSearchEnabled
 import com.mochyy.mochymusic.ui.component.MiniPillFrame
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -55,33 +60,48 @@ private class WaveClockState(initialScale: Float) {
 
 /**
  * Self-contained wall-clock frame driver for Material 3 wave motion.
- * Read exclusively inside Canvas draw scopes -> zero recompositions per frame, smooth 60/120fps draw invalidation.
- * Never stalls when system/app animator duration scale is 0 and smoothly eases wave amplitude on play/pause.
+ * Only schedules Choreographer frames while the app is STARTED and the wave is active & moving
+ * (or settling back to flat), eliminating idle 60/120Hz wakeups when paused, hidden, or backgrounded.
  */
 @Composable
 private fun rememberWaveClock(active: Boolean, running: Boolean): WaveClockState {
     val activeState by rememberUpdatedState(active)
     val runningState by rememberUpdatedState(running)
-    val state = remember { WaveClockState(if (running) 1f else 0f) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state = remember { WaveClockState(if (active && running) 1f else 0f) }
 
-    LaunchedEffect(Unit) {
-        var lastMs = 0L
-        while (true) {
-            withFrameMillis { now ->
-                if (activeState) {
-                    val dt = if (lastMs == 0L) 0.016f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.05f)
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow {
+                val target = if (runningState) 1f else 0f
+                activeState && (runningState || abs(target - state.scale) > 0.002f || state.scale > 0.005f)
+            }.collectLatest { shouldTick ->
+                if (!shouldTick) {
+                    if (!activeState && state.scale != 0f) state.scale = 0f
+                    return@collectLatest
+                }
+                var lastMs = 0L
+                while (activeState) {
                     val target = if (runningState) 1f else 0f
-                    val cur = state.scale
-                    if (abs(target - cur) > 0.002f) {
-                        state.scale = cur + (target - cur) * (dt * 7.5f).coerceAtMost(1f)
-                    } else if (cur != target) {
-                        state.scale = target
+                    if (!runningState && state.scale <= 0.005f && abs(target - state.scale) <= 0.002f) {
+                        state.scale = 0f
+                        break
                     }
-                    if (runningState || state.scale > 0.005f) {
-                        state.clockMs = now
+                    withFrameMillis { now ->
+                        val dt = if (lastMs == 0L) 0.016f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.05f)
+                        val curTarget = if (runningState) 1f else 0f
+                        val cur = state.scale
+                        if (abs(curTarget - cur) > 0.002f) {
+                            state.scale = cur + (curTarget - cur) * (dt * 7.5f).coerceAtMost(1f)
+                        } else if (cur != curTarget) {
+                            state.scale = curTarget
+                        }
+                        if (runningState || state.scale > 0.005f) {
+                            state.clockMs = now
+                        }
+                        lastMs = now
                     }
                 }
-                lastMs = now
             }
         }
     }
@@ -104,7 +124,7 @@ internal fun MiniM3TonalWave(
 ) {
     if (!UiCustomTheme.miniWavyProgress) return
     val playerConnection = LocalPlayerConnection.current ?: return
-    val visible by remember { derivedStateOf { progressProvider() < 0.22f } }
+    val visible by remember(progressProvider) { derivedStateOf { progressProvider() < 0.22f } }
     if (!visible) return
 
     val effectivelyPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
@@ -214,7 +234,7 @@ internal fun MiniWavyProgressBar(
 ) {
     if (!UiCustomTheme.miniShowProgress) return
     val playerConnection = LocalPlayerConnection.current ?: return
-    val visible by remember { derivedStateOf { progressProvider() < 0.22f } }
+    val visible by remember(progressProvider) { derivedStateOf { progressProvider() < 0.22f } }
     if (!visible) return
 
     val progressState by playerConnection.uiState.progressState.collectAsState()

@@ -186,6 +186,8 @@ fun DrawScope.drawChromeOutline(
     cornerRadius: Float,
     alpha: Float = 1f,
 ) {
+    val safeAlpha = alpha.coerceIn(0f, 1f)
+    if (safeAlpha <= 0f || size.width <= ChromeOutlineWidthPx || size.height <= ChromeOutlineWidthPx) return
     val half = ChromeOutlineWidthPx / 2f
     val outlineTopLeft = Offset(topLeft.x + half, topLeft.y + half)
     val outlineSize = Size(size.width - ChromeOutlineWidthPx, size.height - ChromeOutlineWidthPx)
@@ -196,12 +198,13 @@ fun DrawScope.drawChromeOutline(
         size = outlineSize,
         cornerRadius = outlineCorner,
         style = ChromeOutlineStroke,
-        alpha = alpha,
+        alpha = safeAlpha,
     )
     if (UiCustomTheme.dynamicDockColor && UiCustomTheme.detectedSongDockTint != null) {
-        val rimAlpha = (0.34f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * alpha).coerceIn(0f, 0.42f)
+        val rimColor = UiCustomTheme.detectedSongAccent ?: UiCustomTheme.animatedAccentColor
+        val rimAlpha = (0.34f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * safeAlpha).coerceIn(0f, 0.42f)
         drawRoundRect(
-            color = UiCustomTheme.animatedAccentColor.copy(alpha = rimAlpha),
+            color = rimColor.copy(alpha = rimAlpha),
             topLeft = outlineTopLeft,
             size = outlineSize,
             cornerRadius = outlineCorner,

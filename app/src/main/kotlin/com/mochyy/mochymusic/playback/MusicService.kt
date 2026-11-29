@@ -881,8 +881,11 @@ class MusicService :
     private val recentlyFailedSongs = mutableSetOf<String>()
     private var failedSongsClearJob: Job? = null
 
-    var castConnectionHandler: CastConnectionHandler? = null
-        private set
+    private val _castConnectionHandler = MutableStateFlow<CastConnectionHandler?>(null)
+    val castConnectionHandlerFlow: StateFlow<CastConnectionHandler?> = _castConnectionHandler.asStateFlow()
+
+    val castConnectionHandler: CastConnectionHandler?
+        get() = _castConnectionHandler.value
 
     private var selfControllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var unregisterMemoryTrim: (() -> Unit)? = null
@@ -1444,6 +1447,7 @@ class MusicService :
             }
 
         if (dataStore.get(PersistentQueueKey, true)) {
+            val restoreGen = queueGeneration
             scope.launch(Dispatchers.IO) {
                 val queueFile = filesDir.resolve(PERSISTENT_QUEUE_FILE)
                 val restoredQueue = if (queueFile.exists()) {
@@ -1509,33 +1513,36 @@ class MusicService :
                     }.getOrNull()
                 } else null
 
-                if (restoredAutomix != null) {
-                    automixItems.value = restoredAutomix
-                }
-
-                if (restoredQueue != null) {
-                    scope.launch {
-                        playerInitialized.first { it }
-                        if (isActive) {
-                            playQueue(
-                                queue = restoredQueue,
-                                playWhenReady = false,
-                            )
-                        }
+                scope.launch {
+                    playerInitialized.first { it }
+                    if (!isActive || queueGeneration != restoreGen || player.mediaItemCount > 0) {
+                        return@launch
                     }
-                }
 
-                if (restoredPlayerState != null) {
-                    scope.launch {
+                    if (restoredAutomix != null) {
+                        automixItems.value = restoredAutomix
+                    }
+
+                    if (restoredQueue != null) {
+                        playQueue(
+                            queue = restoredQueue,
+                            playWhenReady = false,
+                        )
+                    }
+
+                    val expectedGenAfterRestore = queueGeneration
+                    if (restoredPlayerState != null) {
                         delay(1000)
+                        if (!isActive || queueGeneration != expectedGenAfterRestore) return@launch
 
                         // older saves held the player's live volume (0 if it was muted or fading
                         // when saved): only a real one is taken, and the slider's own saved value
                         // (PlayerVolumeKey, read at start) stands otherwise
                         if (restoredPlayerState.volume >= MinRestoredVolume) playerVolume.value = restoredPlayerState.volume
 
-                        if (restoredPlayerState.currentMediaItemIndex < player.mediaItemCount) {
-                            player.seekTo(restoredPlayerState.currentMediaItemIndex, restoredPlayerState.currentPosition)
+                        val targetIdx = restoredPlayerState.currentMediaItemIndex
+                        if (targetIdx in 0 until player.mediaItemCount) {
+                            player.seekTo(targetIdx, restoredPlayerState.currentPosition.coerceAtLeast(0L))
                         }
                     }
                 }
@@ -4903,7 +4910,8 @@ class MusicService :
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioOutputs.release()
         audioPass.release()
-        castConnectionHandler?.release()
+        _castConnectionHandler.value?.release()
+        _castConnectionHandler.value = null
         if (dataStore.get(PersistentQueueKey, true)) {
             saveQueueToDisk()
         }
@@ -5142,8 +5150,9 @@ class MusicService :
     private fun initializeCast() {
         if (dataStore.get(com.mochyy.mochymusic.constants.EnableGoogleCastKey, true)) {
             try {
-                castConnectionHandler = CastConnectionHandler(this, scope, this)
-                castConnectionHandler?.initialize()
+                val handler = CastConnectionHandler(this, scope, this)
+                handler.initialize()
+                _castConnectionHandler.value = handler
                 timber.log.Timber.d("Google Cast initialized")
             } catch (e: Exception) {
                 timber.log.Timber.e(e, "Failed to initialize Google Cast")

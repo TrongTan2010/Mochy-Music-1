@@ -796,27 +796,17 @@ fun ProfileScreen(navController: NavController) {
                             zoomOutState.dismissAll()
                             navController.navigate("developer_space?person=$personIndex")
                         }
-                        var forkUpdateState by remember {
-                            mutableStateOf<com.mochyy.mochymusic.core.updater.ForkUpdateState>(
-                                com.mochyy.mochymusic.core.updater.ForkBetaUpdater.peekCached()
-                                    ?.let { com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready(it) }
-                                    ?: com.mochyy.mochymusic.core.updater.ForkUpdateState.Idle
-                            )
-                        }
+                        val forkUpdateState by com.mochyy.mochymusic.core.updater.ForkBetaUpdater.state.collectAsState()
                         LaunchedEffect(Unit) {
-                            if (forkUpdateState is com.mochyy.mochymusic.core.updater.ForkUpdateState.Idle) {
-                                forkUpdateState = com.mochyy.mochymusic.core.updater.ForkUpdateState.Checking
-                                forkUpdateState = com.mochyy.mochymusic.core.updater.ForkBetaUpdater.check(force = false).fold(
-                                    onSuccess = { com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready(it) },
-                                    onFailure = { com.mochyy.mochymusic.core.updater.ForkUpdateState.Idle },
-                                )
-                            }
+                            com.mochyy.mochymusic.core.updater.ForkBetaUpdater.checkAsync(
+                                force = false,
+                                surfaceError = false,
+                            )
                         }
                         val openBetaSheet: () -> Unit = {
-                            zoomOutState.showBetaUpdateSheet(
-                                initialState = forkUpdateState,
-                                onStateUpdated = { forkUpdateState = it },
-                            )
+                            if (!zoomOutState.isVisible) {
+                                zoomOutState.showBetaUpdateSheet()
+                            }
                         }
                         val readyInfo = (forkUpdateState as? com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready)?.info
                         VersionCard(
@@ -825,23 +815,20 @@ fun ProfileScreen(navController: NavController) {
                             } else null,
                             forkUpdateState = forkUpdateState,
                             onCardClick = openBetaSheet,
-                            onPillClick = { zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace) },
+                            onPillClick = {
+                                if (!zoomOutState.isVisible) {
+                                    zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace)
+                                }
+                            },
                             onCheckUpdateClick = {
                                 if (forkUpdateState !is com.mochyy.mochymusic.core.updater.ForkUpdateState.Checking) {
                                     if (readyInfo?.hasUpdate == true) {
                                         openBetaSheet()
                                     } else {
-                                        forkUpdateState = com.mochyy.mochymusic.core.updater.ForkUpdateState.Checking
-                                        scope.launch {
-                                            forkUpdateState = com.mochyy.mochymusic.core.updater.ForkBetaUpdater.check(force = true).fold(
-                                                onSuccess = { com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready(it) },
-                                                onFailure = {
-                                                    com.mochyy.mochymusic.core.updater.ForkUpdateState.Failed(
-                                                        it.message ?: "Lỗi kết nối GitHub"
-                                                    )
-                                                },
-                                            )
-                                        }
+                                        com.mochyy.mochymusic.core.updater.ForkBetaUpdater.checkAsync(
+                                            force = true,
+                                            surfaceError = true,
+                                        )
                                     }
                                 }
                             },
@@ -1142,11 +1129,15 @@ private fun VersionCard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(PageCard)
-                .clickable(onClick = onCardClick)
-                .padding(CardPadding),
+                .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onCardClick),
+                ) {
                     Text(stringResource(R.string.profile_version_about_app), style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF9A9A9A)))
                     Text(
                         // "7.1.1 build#1093" -> "7.1.1"
@@ -1170,7 +1161,7 @@ private fun VersionCard(
                     .height(1.dp)
                     .background(Color.White.copy(alpha = 0.09f)),
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
 
             val checkLabel = when (forkUpdateState) {
                 is com.mochyy.mochymusic.core.updater.ForkUpdateState.Checking -> "Đang kiểm tra…"
@@ -1208,7 +1199,7 @@ private fun VersionCard(
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onCheckUpdateClick)
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 8.dp),
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
@@ -1222,7 +1213,7 @@ private fun VersionCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onChangelogClick)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
                 )
             }
         }

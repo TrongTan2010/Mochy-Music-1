@@ -78,6 +78,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -527,7 +528,8 @@ class HomeViewModel @Inject constructor(
         }
 
         val lastPlayedLikedSongs = context.dataStore.get(LastPlayedLikedSongsTimeKey, 0L)
-        if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
+        val hasRecentLiked = System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7
+        if (hasRecentLiked) {
             val likedCount = database.likedSongsCount().first()
             val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
                 playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = cachedLikedCoverUrl),
@@ -536,10 +538,10 @@ class HomeViewModel @Inject constructor(
             )
             merged.removeAll { it.id == "liked" }
             merged.add(0, likedPlaylistEntity)
-            refreshLikedCoverAsync()
         }
 
         recentlyPlayed.value = merged.distinctBy { it.id }.take(15)
+        if (hasRecentLiked) refreshLikedCoverAsync()
     }
 
     private suspend fun loadMostPlayedForHome() {
@@ -1299,15 +1301,20 @@ class HomeViewModel @Inject constructor(
         if (likedCoverJob?.isActive == true) return
         likedCoverJob = viewModelScope.launch(Dispatchers.IO) {
             val url = likedCoverImage() ?: return@launch
-            if (url == cachedLikedCoverUrl) return@launch
             cachedLikedCoverUrl = url
-            fun patch(list: List<LocalItem>?): List<LocalItem>? = list?.map { item ->
-                if (item is com.mochyy.mochymusic.db.entities.Playlist && item.id == "liked") {
-                    item.copy(playlist = item.playlist.copy(thumbnailUrl = url))
-                } else item
+            fun patch(list: List<LocalItem>?): List<LocalItem>? {
+                if (list == null) return null
+                var changed = false
+                val updated = list.map { item ->
+                    if (item is com.mochyy.mochymusic.db.entities.Playlist && item.id == "liked" && item.playlist.thumbnailUrl != url) {
+                        changed = true
+                        item.copy(playlist = item.playlist.copy(thumbnailUrl = url))
+                    } else item
+                }
+                return if (changed) updated else list
             }
-            patch(recentlyPlayed.value)?.let { recentlyPlayed.value = it }
-            patch(keepListening.value)?.let { keepListening.value = it }
+            recentlyPlayed.update { patch(it) }
+            keepListening.update { patch(it) }
         }
     }
 

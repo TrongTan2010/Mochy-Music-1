@@ -23,12 +23,14 @@ private val FadeEasing = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 fun SplashScreen.handOffToLaunchIntro(introPlays: () -> Boolean) {
     setOnExitAnimationListener { provider ->
         val root = provider.view
-        val icon = provider.iconView
-        val at = IntArray(2).also(icon::getLocationInWindow)
-        Timber.tag("LaunchIntro").d(
-            "splash icon %dx%d at %d,%d in a %dx%d window",
-            icon.width, icon.height, at[0], at[1], root.width, root.height,
-        )
+        runCatching {
+            val icon = provider.iconView
+            val at = IntArray(2).also(icon::getLocationInWindow)
+            Timber.tag("LaunchIntro").d(
+                "splash icon %dx%d at %d,%d in a %dx%d window",
+                icon.width, icon.height, at[0], at[1], root.width, root.height,
+            )
+        }
 
         ObjectAnimator.ofFloat(root, View.ALPHA, 1f, 0f).apply {
             duration = if (introPlays()) HandOffFadeMillis else PlainFadeMillis

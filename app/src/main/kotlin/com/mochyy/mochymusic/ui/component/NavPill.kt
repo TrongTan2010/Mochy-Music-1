@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -32,9 +33,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.ui.utils.smoothFrames
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -239,77 +242,117 @@ private fun Modifier.navPillGesture(
     var moveJob: Job? = null
     var settleJob: Job? = null
     coroutineScope {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            settleJob?.cancel()
-            val slot = size.width.toFloat() / tabCount
-            fun rawSlotAt(x: Float) = x / slot - 0.5f
-
-            val startRaw = rawSlotAt(down.position.x)
-            var lastHovered = startRaw.roundToInt().coerceIn(0, tabCount - 1)
-            launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
-            moveJob?.cancel()
-            moveJob = launch { pill.dragTo(startRaw.coerceIn(0f, maxSlot)) }
-
-            var dragging = false
-            var travelX = 0f
-            var totalDy = 0f
-            var x = down.position.x
-            // Low drag activation threshold so scrubbing feels effortless right away like iOS 26
-            val dragThreshold = viewConfiguration.touchSlop * 0.45f
-
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                val delta = change.positionChange()
-                travelX += delta.x
-                totalDy += delta.y
-                x = change.position.x
-
-                if (!dragging && abs(travelX) > dragThreshold) {
-                    dragging = true
-                }
-                if (dragging) {
-                    // Consuming moves cancels the underlying tab's own clickable press so a drag never double-fires a tap
-                    change.consume()
-                    val raw = rawSlotAt(x)
-                    val rubberPos = rubberBandSlot(raw, maxSlot)
-                    val hovered = raw.roundToInt().coerceIn(0, tabCount - 1)
-                    if (hovered != lastHovered) {
-                        lastHovered = hovered
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    }
-                    val velNorm = (delta.x / slot.coerceAtLeast(1f) * 3.2f).coerceIn(-1.2f, 1.2f)
-                    val pullDp = rubberBandVerticalDp(totalDy, density)
-                    moveJob?.cancel()
-                    moveJob = launch {
-                        launch { pill.dragVelocity.snapTo(velNorm) }
-                        launch { pill.verticalPullDp.snapTo(pullDp) }
-                        pill.dragTo(rubberPos)
-                    }
-                }
-            }
-
-            // Finger lifted: softly drop the liquid lens onto the chosen button & reset elastic offsets
+        // If pointerInput restarted mid-drag (e.g., tabCount changed), reset any lingering lift/pull.
+        if (pill.lift.targetValue != 0f || pill.verticalPullDp.targetValue != 0f || pill.dragVelocity.targetValue != 0f) {
             launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
             launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
             launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
+        }
+        var inGesture = false
+        try {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (size.width <= 0) return@awaitEachGesture
+                settleJob?.cancel()
+                val slot = size.width.toFloat() / tabCount
+                fun rawSlotAt(x: Float) = x / slot - 0.5f
 
-            val target = rawSlotAt(x).roundToInt().coerceIn(0, tabCount - 1)
-            moveJob?.cancel()
-            moveJob = launch { pill.moveTo(target.toFloat()) }
+                val startRaw = rawSlotAt(down.position.x)
+                var lastHovered = startRaw.roundToInt().coerceIn(0, tabCount - 1)
+                inGesture = true
+                launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
+                moveJob?.cancel()
+                moveJob = launch { pill.dragTo(startRaw.coerceIn(0f, maxSlot)) }
 
-            if (dragging) {
-                if (target != selectedIndex()) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                var dragging = false
+                var lifted = false
+                var travelX = 0f
+                var totalDy = 0f
+                var x = down.position.x
+                // Low drag activation threshold so scrubbing feels effortless right away like iOS 26
+                val dragThreshold = viewConfiguration.touchSlop * 0.45f
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        lifted = event.type == PointerEventType.Release && !change.isConsumed
+                        break
+                    }
+                    val delta = change.positionChange()
+                    travelX += delta.x
+                    totalDy += delta.y
+                    x = change.position.x
+
+                    if (!dragging && abs(travelX) > dragThreshold) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        // Consuming moves cancels the underlying tab's own clickable press so a drag never double-fires a tap
+                        change.consume()
+                        val raw = rawSlotAt(x)
+                        val rubberPos = rubberBandSlot(raw, maxSlot)
+                        val hovered = raw.roundToInt().coerceIn(0, tabCount - 1)
+                        if (hovered != lastHovered) {
+                            lastHovered = hovered
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        }
+                        val velNorm = (delta.x / slot.coerceAtLeast(1f) * 3.2f).coerceIn(-1.2f, 1.2f)
+                        val pullDp = rubberBandVerticalDp(totalDy, density)
+                        moveJob?.cancel()
+                        moveJob = launch {
+                            launch {
+                                pill.dragVelocity.snapTo(velNorm)
+                                pill.dragVelocity.animateTo(0f, tween(120))
+                            }
+                            launch { pill.verticalPullDp.snapTo(pullDp) }
+                            pill.dragTo(rubberPos)
+                        }
+                    }
                 }
-                onPick(target)
-            } else {
-                settleJob = launch {
-                    delay(TapSettleMs)
+                inGesture = false
+
+                // Finger lifted or gesture ended normally: softly drop lens & reset elastic offsets
+                launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
+                launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
+                launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
+
+                val target = rawSlotAt(x).roundToInt().coerceIn(0, tabCount - 1)
+                moveJob?.cancel()
+                if (dragging && lifted) {
+                    moveJob = launch { pill.moveTo(target.toFloat()) }
+                    if (target != selectedIndex()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onPick(target)
+                } else if (dragging) {
+                    // Drag was cancelled before a clean lift: snap pill back to currently selected tab without switching
                     val lit = selectedIndex()
-                    if (lit >= 0 && lit != target) pill.moveTo(lit.toFloat())
+                    if (lit in 0 until tabCount) {
+                        moveJob = launch { pill.moveTo(lit.toFloat()) }
+                    }
+                } else {
+                    moveJob = launch { pill.moveTo(target.toFloat()) }
+                    settleJob = launch {
+                        delay(TapSettleMs)
+                        val lit = selectedIndex()
+                        if (lit >= 0 && lit != target) pill.moveTo(lit.toFloat())
+                    }
+                }
+            }
+        } finally {
+            if (inGesture) {
+                // Cancelled mid-drag (e.g., tabCount changed or dock disposed): snap cleanly back to rest
+                moveJob?.cancel()
+                withContext(NonCancellable) {
+                    pill.lift.snapTo(0f)
+                    pill.verticalPullDp.snapTo(0f)
+                    pill.dragVelocity.snapTo(0f)
+                    val lit = selectedIndex()
+                    if (lit in 0 until tabCount) {
+                        pill.start.snapTo(lit.toFloat())
+                        pill.end.snapTo(lit.toFloat())
+                    }
                 }
             }
         }

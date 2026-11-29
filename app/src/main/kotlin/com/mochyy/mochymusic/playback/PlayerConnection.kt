@@ -134,27 +134,39 @@ class PlayerConnection(
         Timber.tag(TAG).d("PlayerConnection state flows initialized successfully")
     }
 
-    val isEffectivelyPlaying = combine(
-        isPlaying,
-        service.castConnectionHandler?.isCasting ?: MutableStateFlow(false),
-        service.castConnectionHandler?.castIsPlaying ?: MutableStateFlow(false)
-    ) { localPlaying, isCasting, castPlaying ->
-        if (isCasting) castPlaying else localPlaying
+    val isEffectivelyPlaying = service.castConnectionHandlerFlow.flatMapLatest { cast ->
+        if (cast == null) {
+            isPlaying
+        } else {
+            combine(
+                isPlaying,
+                cast.isCasting,
+                cast.castIsPlaying,
+            ) { localPlaying, isCasting, castPlaying ->
+                if (isCasting) castPlaying else localPlaying
+            }
+        }
     }.stateIn(
         scope,
         SharingStarted.Lazily,
         player.playbackState != STATE_ENDED && player.playWhenReady
     )
 
-    val effectivePlaybackState: StateFlow<Int> = combine(
-        playbackState,
-        service.castConnectionHandler?.isCasting ?: MutableStateFlow(false),
-        service.castConnectionHandler?.castIsBuffering ?: MutableStateFlow(false),
-    ) { localState, casting, castBuffering ->
-        if (casting) {
-            if (castBuffering) Player.STATE_BUFFERING else Player.STATE_READY
+    val effectivePlaybackState: StateFlow<Int> = service.castConnectionHandlerFlow.flatMapLatest { cast ->
+        if (cast == null) {
+            playbackState
         } else {
-            localState
+            combine(
+                playbackState,
+                cast.isCasting,
+                cast.castIsBuffering,
+            ) { localState, casting, castBuffering ->
+                if (casting) {
+                    if (castBuffering) Player.STATE_BUFFERING else Player.STATE_READY
+                } else {
+                    localState
+                }
+            }
         }
     }.stateIn(scope, SharingStarted.Lazily, player.playbackState)
 

@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import com.mochyy.mochymusic.constants.DisableBlurKey
 import com.mochyy.mochymusic.utils.rememberPreference
+import kotlinx.coroutines.flow.collectLatest
 
 @Stable
 class GlassState {
@@ -47,6 +48,10 @@ class GlassState {
      * Every touch goes through the guarded helpers below, which cast internally.
      */
     var renderNode by mutableStateOf<Any?>(null)
+    // Non-state mirror read inside drawWithCache so writing renderNode never invalidates its own cache block.
+    internal var cachedRenderNode: Any? = null
+    // Flips to true once renderNode actually holds a recorded display list (e.g. after LaunchIntro or onStop discard).
+    internal var hasContent by mutableStateOf(false)
     var rootPosition by mutableStateOf(Offset.Zero)
     // bumped whenever glassRoot records a fresh display list so fallback gl surfaces skip idle captures
     internal var drawGeneration: Long = 0L
@@ -63,7 +68,8 @@ class GlassState {
 
     // drops the recorded screen display list when the window hides so gpu textures can be reclaimed
     fun discard() {
-        val node = renderNode ?: return
+        hasContent = false
+        val node = cachedRenderNode ?: renderNode ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) glassNodeDiscard(node)
     }
 }
@@ -174,10 +180,16 @@ fun Modifier.glassRoot(state: GlassState, isActive: () -> Boolean = { true }): M
         val height = size.height.toInt()
 
         val node: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && width > 0 && height > 0) {
-            glassNodeFor(state.renderNode, width, height)
+            glassNodeFor(state.cachedRenderNode, width, height)
         } else null
 
-        state.renderNode = node
+        state.cachedRenderNode = node
+        if (state.renderNode !== node) {
+            state.renderNode = node
+        }
+        if (node == null && state.hasContent) {
+            state.hasContent = false
+        }
 
         onDrawWithContent {
             val drawContextCanvas = drawContext.canvas
@@ -197,7 +209,11 @@ fun Modifier.glassRoot(state: GlassState, isActive: () -> Boolean = { true }): M
                 }
                 state.drawGeneration++
 
-                if (glassNodeHasContent(node)) {
+                val nowHasContent = glassNodeHasContent(node)
+                if (state.hasContent != nowHasContent) {
+                    state.hasContent = nowHasContent
+                }
+                if (nowHasContent) {
                     drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
                 }
             } else {
@@ -279,16 +295,16 @@ fun CustomUiWallpaperLayer(
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (blurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.graphicsLayer {
-                            val px = blurDp.dp.toPx()
-                            renderEffect = android.graphics.RenderEffect
-                                .createBlurEffect(px, px, android.graphics.Shader.TileMode.CLAMP)
-                                .asComposeRenderEffect()
-                        }
-                    } else Modifier
-                ),
+                .graphicsLayer {
+                    renderEffect = if (blurDp > 0.5f) {
+                        BlurEffectCache.get(
+                            radius = blurDp.dp.toPx(),
+                            tileMode = android.graphics.Shader.TileMode.CLAMP,
+                        )
+                    } else {
+                        null
+                    }
+                },
         )
         Box(
             modifier = Modifier
@@ -332,7 +348,7 @@ fun rememberChromeAccentWash(): () -> Color {
                 detailColor != null -> detailColor to ChromeAccentWash
                 else -> null to 0f
             }
-        }.collect { (color, targetAlpha) ->
+        }.collectLatest { (color, targetAlpha) ->
             if (color != null) hue = color
             if (wash.value.alpha == 0f) wash.snapTo(hue.copy(alpha = 0f))
             wash.animateTo(
@@ -631,7 +647,7 @@ fun GlassPillBackground(
         }
         if (!disableBlur) {
             val node = state.renderNode
-            if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && glassNodeHasContent(node)) {
+            if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.hasContent && glassNodeHasContent(node)) {
                 val relX = position.x - state.rootPosition.x
                 val relY = position.y - state.rootPosition.y
                 translate(left = -relX, top = -relY) {

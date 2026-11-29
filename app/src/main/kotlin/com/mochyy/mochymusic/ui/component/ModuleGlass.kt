@@ -100,7 +100,7 @@ internal fun ModuleChromeGlass(
                 },
         ) {
             val node = state.renderNode ?: return@Canvas
-            if (!glassNodeHasContent(node)) return@Canvas
+            if (!state.hasContent || !glassNodeHasContent(node)) return@Canvas
             translate(left = -(position.x - state.rootPosition.x), top = -(position.y - state.rootPosition.y)) {
                 drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
             }

@@ -430,7 +430,13 @@ fun BottomSheet(
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 val rightLimit = size.width - sheetClipShape.right
-                                if (!state.isCollapsed || down.position.x < sheetClipShape.left || down.position.x > rightLimit) {
+                                if (
+                                    !state.isCollapsed ||
+                                    down.position.x < sheetClipShape.left ||
+                                    down.position.x > rightLimit ||
+                                    down.position.y < 0f ||
+                                    down.position.y > sheetClipShape.visibleHeight
+                                ) {
                                     return@awaitEachGesture
                                 }
                                 down.consume()
@@ -474,10 +480,19 @@ fun BottomSheet(
                                         .changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: continue
                                     // in the wide bar the glass round it holds still, so the mini player alone doesn't tilt
                                     if (state.progress >= PillPressMaxProgress || currentPillFrame.merged) continue
-                                    if (size.width > 0 && size.height > 0) {
-                                        pillPress.normalizedX = ((down.position.x / size.width) * 2f - 1f).coerceIn(-1f, 1f)
-                                        pillPress.normalizedY = ((down.position.y / size.height) * 2f - 1f).coerceIn(-1f, 1f)
-                                    }
+                                    val pillLeft = sheetClipShape.left
+                                    val pillRight = size.width - sheetClipShape.right
+                                    val pillW = (pillRight - pillLeft).coerceAtLeast(1f)
+                                    val pillH = sheetClipShape.visibleHeight.takeIf { it > 1f }
+                                        ?: currentPillFrame.height.toPx().coerceAtLeast(1f)
+                                    if (
+                                        down.position.x < pillLeft ||
+                                        down.position.x > pillRight ||
+                                        down.position.y < 0f ||
+                                        down.position.y > pillH
+                                    ) continue
+                                    pillPress.normalizedX = (((down.position.x - pillLeft) / pillW) * 2f - 1f).coerceIn(-1f, 1f)
+                                    pillPress.normalizedY = ((down.position.y / pillH) * 2f - 1f).coerceIn(-1f, 1f)
                                     coroutineScope.launch { pillPress.amount.animateTo(1f, PillTiltSpring) }
                                     // Let go when the finger lifts, or as soon as the sheet leaves
                                     // the pill under a drag.
@@ -490,6 +505,9 @@ fun BottomSheet(
                             }
                         }
                         .pointerInput(state, isExpandable) {
+                            if (state.isHeld) {
+                                state.release(0f, 1.dp.toPx(), collapse = state.progress < 0.5f)
+                            }
                             if (!isExpandable) return@pointerInput
                             val velocityTracker = VelocityTracker()
                             // Set once a swipe on the expanded sheet has been handed over; from then
@@ -850,11 +868,17 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectSh
     val distance = total.getDistance()
     onDragStart(started.position)
     onDrag(started, if (distance > 0f) total * ((distance - slop) / distance) else Offset.Zero)
-    val finished = drag(started.id) {
-        onDrag(it, it.positionChange())
-        it.consume()
+    var ended = false
+    try {
+        val finished = drag(started.id) {
+            onDrag(it, it.positionChange())
+            it.consume()
+        }
+        ended = true
+        if (finished) onDragEnd() else onDragCancel()
+    } finally {
+        if (!ended) onDragCancel()
     }
-    if (finished) onDragEnd() else onDragCancel()
 }
 
 // its own function, so the sheet leaving collapsed or dismissed doesn't recompose the whole sheet
@@ -912,7 +936,13 @@ class BottomSheetState(
     val isExpandedOrExpanding by derivedStateOf { anchor() == expandedAnchor }
 
     val progress by derivedStateOf {
-        1f - (animatable.upperBound!! - animatable.value) / (animatable.upperBound!! - collapsedBound)
+        val upper = animatable.upperBound!!
+        val span = upper - collapsedBound
+        if (span <= 0.dp) {
+            if (animatable.value >= upper) 1f else 0f
+        } else {
+            (1f - (upper - animatable.value) / span).takeIf { it.isFinite() } ?: 0f
+        }
     }
 
     var horizontalOffset by androidx.compose.runtime.mutableFloatStateOf(0f)
@@ -992,7 +1022,8 @@ class BottomSheetState(
 
     // moves the held sheet with the finger (px, down positive), never past open or the mini player
     fun dragHeld(deltaPx: Float, density: Float) {
-        heldAt = (heldAt - (deltaPx / density).dp).coerceIn(collapsedBound, expandedBound)
+        val minBound = collapsedBound.coerceAtMost(expandedBound)
+        heldAt = (heldAt - (deltaPx / density).dp).coerceIn(minBound, expandedBound)
         val target = heldAt
         coroutineScope.launch { animatable.snapTo(target) }
     }

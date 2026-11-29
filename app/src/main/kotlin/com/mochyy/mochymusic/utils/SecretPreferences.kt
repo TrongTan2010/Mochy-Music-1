@@ -67,18 +67,18 @@ class SecretPreferences(private val raw: DataStore<Preferences>) : DataStore<Pre
         private var cachedPlain: Preferences? = null
 
         // open secrets for the app and keep SecretGuard updated so modules can't smuggle them out
-        fun unseal(stored: Preferences): Preferences {
-            synchronized(cacheLock) {
-                if (cachedRaw === stored) {
-                    cachedPlain?.let { return it }
-                }
+        fun unseal(stored: Preferences): Preferences = synchronized(cacheLock) {
+            if (cachedRaw === stored) {
+                cachedPlain?.let { return@synchronized it }
             }
             val out = stored.toMutablePreferences()
             val active = ArrayList<String>(SecretKeys.size)
+            var hadDecryptFailure = false
             for (key in SecretKeys) {
                 val value = stored[key] ?: continue
                 val plain = SecretVault.open(value, SecretVault.SettingsDomain)
                 if (plain == null) {
+                    hadDecryptFailure = true
                     out.remove(key)
                 } else {
                     if (plain != value) out[key] = plain
@@ -87,11 +87,11 @@ class SecretPreferences(private val raw: DataStore<Preferences>) : DataStore<Pre
             }
             com.mochyy.mochymusic.modules.security.SecretGuard.register("settings", *active.toTypedArray())
             val result = out.toPreferences()
-            synchronized(cacheLock) {
+            if (!hadDecryptFailure) {
                 cachedRaw = stored
                 cachedPlain = result
             }
-            return result
+            result
         }
 
         fun seal(plain: Preferences, stored: Preferences): Preferences {

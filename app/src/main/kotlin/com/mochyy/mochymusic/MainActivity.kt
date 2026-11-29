@@ -561,7 +561,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(selectedThemeColor)
         }
 
-        LaunchedEffect(selectedThemeColor) {
+        LaunchedEffect(selectedThemeColor, enableDynamicTheme) {
             if (!enableDynamicTheme) {
                 themeColor = selectedThemeColor
             }
@@ -574,7 +574,7 @@ class MainActivity : ComponentActivity() {
             com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicSongAccent ||
             com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicDockColor
 
-        LaunchedEffect(playerConnection, detectSongColor, selectedThemeColor) {
+        LaunchedEffect(playerConnection, detectSongColor, enableDynamicTheme, selectedThemeColor) {
             val playerConnection = playerConnection
             if (!detectSongColor || playerConnection == null) {
                 themeColor = selectedThemeColor
@@ -590,7 +590,7 @@ class MainActivity : ComponentActivity() {
                     if (!thumbUrl.isNullOrBlank()) {
                         val cached = com.mochyy.mochymusic.ui.theme.SongColorCache.get(thumbUrl)
                         if (cached != null) {
-                            themeColor = cached.accent
+                            themeColor = if (enableDynamicTheme) cached.accent else selectedThemeColor
                             com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = cached.accent
                             com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = cached.dockTint
                         } else {
@@ -613,13 +613,15 @@ class MainActivity : ComponentActivity() {
                                             com.mochyy.mochymusic.ui.theme.extractSongColorsCompat(bmp)
                                         }
                                     } else null
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
                                 } catch (_: Exception) {
                                     null
                                 }
                             }
                             if (extracted != null) {
                                 com.mochyy.mochymusic.ui.theme.SongColorCache.put(thumbUrl, extracted)
-                                themeColor = extracted.accent
+                                themeColor = if (enableDynamicTheme) extracted.accent else selectedThemeColor
                                 com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = extracted.accent
                                 com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = extracted.dockTint
                             } else {
@@ -1275,32 +1277,43 @@ class MainActivity : ComponentActivity() {
                                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
                         ) {
                             Row(Modifier.fillMaxSize()) {
+                                val sheetRecedeShape = remember { RoundedCornerShape(28.dp) }
                                 Box(
                                     Modifier
                                         .weight(1f)
-
                                         .graphicsLayer {
                                             val p = if (BackgroundZoomOnExpand) {
                                                 playerBottomSheetState.progress.coerceIn(0f, 1f)
                                             } else 0f
                                             if (p > 0.001f) {
-                                                val scale = 1f - 0.06f * p
+                                                val eased = p * p * (3f - 2f * p)
+                                                val motionOn = com.mochyy.mochymusic.ui.utils.AppMotion.enabled
+                                                val scale = if (motionOn) 1f - 0.065f * eased else 1f - 0.06f * p
                                                 scaleX = scale
                                                 scaleY = scale
-
-                                                alpha = ((1f - p) / 0.25f).coerceIn(0f, 1f)
+                                                translationY = if (motionOn) 10.dp.toPx() * eased else 0f
+                                                val hideFade = ((1f - p) / 0.25f).coerceIn(0f, 1f)
+                                                alpha = if (motionOn) (1f - 0.28f * eased) * hideFade else hideFade
+                                                if (motionOn) {
+                                                    shape = sheetRecedeShape
+                                                    clip = true
+                                                } else {
+                                                    clip = false
+                                                }
                                                 // While the player slides over it the app behind
-                                                // doesn't change, but the zoom made it redraw in
-                                                // full every frame - every image, every text glyph
-                                                // re-rasterised at the new scale, its own glass
-                                                // blurs. Kept in a layer, it is drawn once and the
-                                                // zoom and fade move that. Not once the player is
-                                                // fully open: at alpha 0 it isn't drawn at all.
+                                                // doesn't change; kept in one Offscreen layer so
+                                                // scale, corner clip and fade transform the cached
+                                                // surface without re-rasterising every frame.
                                                 if (p < 0.999f) {
                                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                                                 }
+                                            } else {
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                translationY = 0f
+                                                alpha = 1f
+                                                clip = false
                                             }
-
                                         }
                                 ) {
 
@@ -1324,31 +1337,10 @@ class MainActivity : ComponentActivity() {
                                     val settingsPane = isWideLayout() &&
                                         com.mochyy.mochymusic.ui.screens.settings.showsSettingsPane(backStack, currentRoute)
                                     // one glass capture for both panes so the bar frosts what's under it (including any app-wide module background)
-                                    val sheetRecedeShape = remember { RoundedCornerShape(28.dp) }
                                     Box(
                                         Modifier
                                             .fillMaxSize()
                                             .windowInsetsPadding(WindowInsets.stableSystemBars.only(WindowInsetsSides.Horizontal))
-                                            .graphicsLayer {
-                                                val p = playerBottomSheetState.progress.coerceIn(0f, 1f)
-                                                if (p > 0.002f && com.mochyy.mochymusic.ui.utils.AppMotion.enabled) {
-                                                    // iOS 26 sheet recede: underlying page scales gently into depth & rounds its corners behind the rising player
-                                                    val eased = p * p * (3f - 2f * p)
-                                                    val s = 1f - 0.065f * eased
-                                                    scaleX = s
-                                                    scaleY = s
-                                                    translationY = 10.dp.toPx() * eased
-                                                    alpha = 1f - 0.28f * eased
-                                                    shape = sheetRecedeShape
-                                                    clip = true
-                                                } else {
-                                                    scaleX = 1f
-                                                    scaleY = 1f
-                                                    translationY = 0f
-                                                    alpha = 1f
-                                                    clip = false
-                                                }
-                                            }
                                             .glassRoot(glassState, isActive = { launchIntro.done && playerBottomSheetState.progress < 0.999f })
                                     ) {
                                     com.mochyy.mochymusic.ui.screens.settings.modules.ModuleAppBackground(
@@ -1390,7 +1382,7 @@ class MainActivity : ComponentActivity() {
                                         }.route,
 
                                         // iOS 26 fluid spring navigation: deeper pages glide in from the right while the underlying page
-                                        // recedes into depth (scale + soft dim); switching bottom tabs glides with brisk elastic parallax.
+                                        // recedes into depth (scale + clean fade); switching bottom tabs glides with brisk elastic parallax.
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
@@ -1426,7 +1418,7 @@ class MainActivity : ComponentActivity() {
                                                 } else {
                                                     slideOutHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
                                                         androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.935f) +
-                                                        fadeOut(tween(220), targetAlpha = 0.52f)
+                                                        fadeOut(tween(220))
                                                 }
                                             }
                                         },
@@ -1446,7 +1438,7 @@ class MainActivity : ComponentActivity() {
                                                 } else {
                                                     slideInHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
                                                         androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.935f) +
-                                                        fadeIn(tween(220), initialAlpha = 0.52f)
+                                                        fadeIn(tween(220))
                                                 }
                                             }
                                         },

@@ -109,6 +109,7 @@ object LaunchGate {
     }
 
     internal fun finish() {
+        holdHome = false
         introDone.value = true
     }
 
@@ -301,45 +302,49 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean) {
     val iconArt = remember { state.icon?.let { LaunchIconArt(context, it) } }
 
     LaunchedEffect(state) {
-        val shownAt = SystemClock.uptimeMillis()
-        val inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
-            snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
-        } != null
-        // the system splash still covers us until the first frame is up; flying under it would
-        // spend the start of the flight where nobody can see it
-        LaunchGate.awaitSplashGone(SplashTimeoutMillis)
-        Timber.tag("LaunchIntro").d(
-            "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
-            SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
-            ready, state.homeComposed, state.markBounds != null,
-        )
-        // whatever just came up draws its first (heavy) frame while the mark is still standing
-        withFrameNanos { }
-        withFrameNanos { }
-        if (state.prelude.value < 1f) {
-            state.prelude.animateTo(1f, tween(state.scaled(PreludeMillis), easing = LinearEasing))
-        }
-        val flightAt = SystemClock.uptimeMillis()
-        var worstFrame = 0L
-        coroutineScope {
-            val watch = launch {
-                var last = withFrameNanos { it }
-                while (true) {
-                    val now = withFrameNanos { it }
-                    worstFrame = maxOf(worstFrame, (now - last) / 1_000_000L)
-                    last = now
-                }
+        try {
+            val shownAt = SystemClock.uptimeMillis()
+            val inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
+                snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
+            } != null
+            // the system splash still covers us until the first frame is up; flying under it would
+            // spend the start of the flight where nobody can see it
+            LaunchGate.awaitSplashGone(SplashTimeoutMillis)
+            Timber.tag("LaunchIntro").d(
+                "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
+                SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
+                ready, state.homeComposed, state.markBounds != null,
+            )
+            // whatever just came up draws its first (heavy) frame while the mark is still standing
+            withFrameNanos { }
+            withFrameNanos { }
+            if (state.prelude.value < 1f) {
+                state.prelude.animateTo(1f, tween(state.scaled(PreludeMillis), easing = LinearEasing))
             }
-            launch { state.rise.animateTo(1f, tween(state.scaled(RiseTotalMillis), state.scaled(RiseDelayMillis), LinearEasing)) }
-            state.flight.animateTo(1f, tween(state.scaled(FlightMillis), easing = LinearEasing))
+            val flightAt = SystemClock.uptimeMillis()
+            var worstFrame = 0L
+            coroutineScope {
+                val watch = launch {
+                    var last = withFrameNanos { it }
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        worstFrame = maxOf(worstFrame, (now - last) / 1_000_000L)
+                        last = now
+                    }
+                }
+                launch { state.rise.animateTo(1f, tween(state.scaled(RiseTotalMillis), state.scaled(RiseDelayMillis), LinearEasing)) }
+                state.flight.animateTo(1f, tween(state.scaled(FlightMillis), easing = LinearEasing))
+                state.landed = true
+                watch.cancel()
+            }
+            Timber.tag("LaunchIntro").d(
+                "landed %dms after take-off, worst frame %dms", SystemClock.uptimeMillis() - flightAt, worstFrame,
+            )
+        } finally {
+            LaunchGate.finish()
             state.landed = true
-            watch.cancel()
+            state.done = true
         }
-        Timber.tag("LaunchIntro").d(
-            "landed %dms after take-off, worst frame %dms", SystemClock.uptimeMillis() - flightAt, worstFrame,
-        )
-        LaunchGate.finish()
-        state.done = true
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

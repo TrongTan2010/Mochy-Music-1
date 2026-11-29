@@ -20,11 +20,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,52 +44,31 @@ import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.screens.settings.devspace.openDevUrl
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
-import kotlinx.coroutines.launch
 
 private val BetaGreen = Color(0xFF88FF76)
 
 /** Native Mochy PopupSheet showing fork beta update check status, APK download link, and recent changelog. */
-fun PopupSheetState.showBetaUpdateSheet(
-    initialState: ForkUpdateState,
-    onStateUpdated: (ForkUpdateState) -> Unit = {},
-) {
+fun PopupSheetState.showBetaUpdateSheet() {
     val popup = this
     show(buttonBar = { SheetPrimaryButton(text = stringResource(R.string.done), onClick = popup::dismiss) }) {
-        BetaUpdateSheetContent(initialState = initialState, onStateUpdated = onStateUpdated)
+        BetaUpdateSheetContent()
     }
 }
 
 @Composable
-private fun BetaUpdateSheetContent(
-    initialState: ForkUpdateState,
-    onStateUpdated: (ForkUpdateState) -> Unit,
-) {
+private fun BetaUpdateSheetContent() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf(initialState) }
-
-    fun runCheck(force: Boolean) {
-        if (state is ForkUpdateState.Checking) return
-        state = ForkUpdateState.Checking
-        onStateUpdated(state)
-        scope.launch {
-            val next = ForkBetaUpdater.check(force = force).fold(
-                onSuccess = { ForkUpdateState.Ready(it) },
-                onFailure = { ForkUpdateState.Failed(it.message ?: "Không thể kết nối GitHub") },
-            )
-            state = next
-            onStateUpdated(next)
-        }
-    }
+    val state by ForkBetaUpdater.state.collectAsState()
 
     LaunchedEffect(Unit) {
         if (state is ForkUpdateState.Idle || state is ForkUpdateState.Failed) {
-            runCheck(force = false)
+            ForkBetaUpdater.checkAsync(force = false, surfaceError = true)
         }
     }
 
     val room = sheetHandleRoom()
-    val info: ForkUpdateInfo? = (state as? ForkUpdateState.Ready)?.info ?: ForkBetaUpdater.peekCached()
+    val info: ForkUpdateInfo? = (state as? ForkUpdateState.Ready)?.info
+        ?: ForkBetaUpdater.peekCached(allowExpired = true)
     val installedName = BuildConfig.VERSION_NAME.substringBefore(' ')
 
     Column(
@@ -220,12 +196,12 @@ private fun BetaUpdateSheetContent(
             BetaSheetActionRow(
                 icon = R.drawable.refresh,
                 label = if (state is ForkUpdateState.Checking) "Đang kiểm tra…" else "Kiểm tra cập nhật lại",
-                onClick = { runCheck(force = true) },
+                onClick = { ForkBetaUpdater.checkAsync(force = true, surfaceError = true) },
             )
             BetaSheetActionRow(
                 icon = R.drawable.github,
                 label = "Mở trang GitHub Actions",
-                onClick = { context.openDevUrl(info?.buildUrl ?: ForkActionsUrl) },
+                onClick = { context.openDevUrl(ForkActionsUrl) },
             )
         }
 

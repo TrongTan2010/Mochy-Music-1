@@ -110,6 +110,7 @@ import androidx.compose.runtime.setValue
 import com.mochyy.mochymusic.ui.component.BlurEffectCache
 import com.mochyy.mochymusic.ui.component.DownscaledBlur
 import com.mochyy.mochymusic.ui.component.rememberCoverBlurAvailable
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedPlayGlyph
@@ -540,19 +541,27 @@ fun MorphingCover(
     val miniShowLike = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLike
     val miniSpinCover = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniSpinCover
 
-    // Smoothly rotates the circular Mini-Player cover like a tiny record while playing & collapsed
+    // Smoothly rotates the circular Mini-Player cover like a tiny record while playing, collapsed, and STARTED
     val miniSpinAngle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, miniSpinCover, isVideoActive) {
+    val currentProgressProvider by androidx.compose.runtime.rememberUpdatedState(progressProvider)
+    val spinLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(isPlaying, miniSpinCover, isVideoActive, spinLifecycle) {
         if (!isPlaying || !miniSpinCover || isVideoActive) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
-                if (progressProvider() < 0.08f && lastNs != 0L) {
-                    val dtSec = (now - lastNs) / 1_000_000_000f
-                    miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
+        spinLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            androidx.compose.runtime.snapshotFlow { currentProgressProvider() < 0.08f }
+                .collectLatest { collapsed ->
+                    if (!collapsed) return@collectLatest
+                    var lastNs = 0L
+                    while (currentProgressProvider() < 0.08f) {
+                        androidx.compose.runtime.withFrameNanos { now ->
+                            if (lastNs != 0L) {
+                                val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                                miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
+                            }
+                            lastNs = now
+                        }
+                    }
                 }
-                lastNs = now
-            }
         }
     }
 
@@ -1272,10 +1281,14 @@ fun MorphingCover(
                 isPlaying = isPlaying,
             )
 
+            val showPlaySlot by remember(progressProvider) { derivedStateOf { progressProvider() < 0.5f } }
+
             if (pillFrame.withPrevious) {
-                MiniPreviousButton(progressProvider = progressProvider, endpointsPx = endpointsPx, size = miniPlaySize)
+                if (showPlaySlot) {
+                    MiniPreviousButton(progressProvider = progressProvider, endpointsPx = endpointsPx, size = miniPlaySize)
+                }
             } else if (miniShowLike) {
-                val showLikeSlot by remember {
+                val showLikeSlot by remember(progressProvider, dockCollapse) {
                     derivedStateOf { progressProvider() < 0.45f && dockCollapse() < 0.45f }
                 }
                 if (showLikeSlot) {
@@ -1289,7 +1302,7 @@ fun MorphingCover(
             }
 
             // Skip button is ONLY composed when NOT hidden in 3-slot collapsed mode, so it NEVER overlaps or steals taps from Play/Pause
-            val showSkipSlot by remember {
+            val showSkipSlot by remember(progressProvider, endpointsPx) {
                 derivedStateOf { progressProvider() < 0.48f && endpointsPx.compactThreeSlot() < 0.45f }
             }
             if (showSkipSlot) {
@@ -1333,7 +1346,6 @@ fun MorphingCover(
             }
 
             // Play/Pause button placed LAST on highest zIndex with generous full-capsule-height touch hitbox
-            val showPlaySlot by remember { derivedStateOf { progressProvider() < 0.5f } }
             if (showPlaySlot) {
                 Box(
                     modifier = Modifier
@@ -1469,8 +1481,8 @@ private fun MiniSongInfo(
     // The mini player's title is fully faded once the sheet is halfway open, yet it was still
     // measured at a new width (re-laying its text out) and drawn through its offscreen fade
     // layer on every frame of the rest of the open and close.
-    val miniTextShown by remember { derivedStateOf { progressProvider() < 0.5f } }
-    val isCompactDock by remember { derivedStateOf { dockCollapse() > 0.35f } }
+    val miniTextShown by remember(progressProvider) { derivedStateOf { progressProvider() < 0.5f } }
+    val isCompactDock by remember(dockCollapse) { derivedStateOf { dockCollapse() > 0.35f } }
     if (miniTextShown) Box(
         modifier = Modifier
             .morphLayout(
