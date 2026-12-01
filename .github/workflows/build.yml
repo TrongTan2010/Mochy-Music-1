@@ -98,7 +98,7 @@ jobs:
           fi
 
           VERSION_NAME=$(grep -m1 -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_CODE=$(grep -m1 -E '^\s*versionCode\s*=' app/build/gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          VERSION_CODE=$(grep -m1 -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
             echo "Failed to read versionName/versionCode from app/build.gradle.kts" >&2
             exit 1
