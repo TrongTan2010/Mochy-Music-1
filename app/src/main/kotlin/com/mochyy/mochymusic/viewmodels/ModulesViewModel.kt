@@ -92,7 +92,8 @@ class ModulesViewModel @Inject constructor(
     val items: StateFlow<List<ModuleItem>> = _items.asStateFlow()
 
     private var testJob: Job? = null
-    private var signedIn = false
+    private val signedIn = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val triedSoundCloudTokens = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // the module being updated right now, for its button's spinner
     private val _updating = MutableStateFlow<String?>(null)
@@ -308,8 +309,23 @@ class ModulesViewModel @Inject constructor(
     /** a header from the sign-in page; [onDone] runs once, when the account is in */
     fun onSignInHeader(id: String, name: String, value: String, url: String, onDone: (AccountState) -> Unit) {
         val module = registry.module(id) ?: return
-        if (signedIn || !module.onSignInHeader(name, value, url)) return
-        signedIn = true
+        if (signedIn.get()) return
+        if (module is com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule) {
+            val (token, scheme) = module.extractCandidateToken(name, value) ?: return
+            if (!triedSoundCloudTokens.add(token)) return
+            viewModelScope.launch(Dispatchers.IO) {
+                val user = runCatching { module.verifyAndSaveCandidateToken(token, scheme) }.getOrNull() ?: return@launch
+                if (!signedIn.compareAndSet(false, true)) return@launch
+                modules.setEnabled(id, true)
+                modules.refresh()
+                withContext(Dispatchers.Main) {
+                    onDone(AccountState.SignedIn("@${user.username}"))
+                }
+            }
+            return
+        }
+        if (!module.onSignInHeader(name, value, url)) return
+        if (!signedIn.compareAndSet(false, true)) return
         viewModelScope.launch {
             val state = withContext(Dispatchers.IO) { runCatching { module.verifyAccount() }.getOrNull() } ?: module.accountState()
             // signing in is asking for it: the module plays from now on
@@ -319,7 +335,8 @@ class ModulesViewModel @Inject constructor(
     }
 
     fun resetSignIn() {
-        signedIn = false
+        signedIn.set(false)
+        triedSoundCloudTokens.clear()
     }
 
     /** what the import's musickit probe read off music.apple.com: the same two tokens the web player sends as headers */

@@ -31,6 +31,7 @@ import com.mochyy.mochymusic.ui.screens.settings.integrations.IntegrationsRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.ScrobbleServiceRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordRoute
+import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
 import com.mochyy.mochymusic.ui.screens.settings.storage.StorageRoute
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
@@ -57,6 +58,7 @@ val SettingsPaneRoutes = setOf(
     DiscordRoute,
     ScrobbleServiceRoute,
     BackupRoute,
+    SoundCloudIntegrationRoute,
     ProxySettingsRoute,
     ModulesRoute,
     "module/{id}",

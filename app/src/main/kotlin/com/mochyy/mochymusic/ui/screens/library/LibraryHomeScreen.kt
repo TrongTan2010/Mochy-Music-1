@@ -521,7 +521,7 @@ private fun SoundCloudLibraryEntryCard(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Đăng nhập, tìm nhạc, thịnh hành & bài đã thích",
+                text = "Tìm nhạc, thịnh hành & bài đã thích",
                 fontFamily = com.mochyy.mochymusic.ui.theme.InterFontFamily,
                 fontSize = 12.sp,
                 color = Color.White.copy(alpha = 0.68f),

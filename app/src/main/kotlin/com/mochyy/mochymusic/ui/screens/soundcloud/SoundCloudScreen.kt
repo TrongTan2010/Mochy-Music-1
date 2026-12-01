@@ -1,7 +1,5 @@
 package com.mochyy.mochymusic.ui.screens.soundcloud
 
-import android.webkit.CookieManager
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,7 +46,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -68,16 +64,12 @@ import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.extensions.toMediaItem
 import com.mochyy.mochymusic.models.MediaMetadata
-import com.mochyy.mochymusic.module.AccountState
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
 import com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackItem
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudUser
 import com.mochyy.mochymusic.playback.queues.ListQueue
-import com.mochyy.mochymusic.ui.component.LocalZoomOutOverlayState
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
-import com.mochyy.mochymusic.ui.screens.settings.modules.showModuleSignInSheet
+import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
-import com.mochyy.mochymusic.viewmodels.ModulesViewModel
+import com.mochyy.mochymusic.viewmodels.SoundCloudIntegrationViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -103,27 +95,21 @@ private data class SoundCloudShelf(
 @Composable
 fun SoundCloudScreen(
     navController: NavController,
-    modulesViewModel: ModulesViewModel = hiltViewModel(),
+    scViewModel: SoundCloudIntegrationViewModel = hiltViewModel(),
 ) {
-    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val overlay = LocalZoomOutOverlayState.current
     val playerConnection = LocalPlayerConnection.current
     val database = LocalDatabase.current
     val scope = rememberCoroutineScope()
 
-    val scModule = remember(modulesViewModel) {
-        modulesViewModel.moduleInstance(SoundCloudModule.Id) as? SoundCloudModule
-    }
+    val scModule = remember(scViewModel) { scViewModel.moduleInstance() }
+    val syncState by scViewModel.syncState.collectAsState()
+    val isSignedIn = syncState.signedIn
+    val user = syncState.user
 
     val currentPlayingMeta = playerConnection?.mediaMetadata?.collectAsState()?.value
 
-    var isSignedIn by remember { mutableStateOf(scModule?.isUserSignedIn() == true) }
-    var user by remember { mutableStateOf<SoundCloudUser?>(scModule?.currentUser()) }
-    var authVersion by remember { mutableIntStateOf(0) }
-
     var showSearch by rememberSaveable { mutableStateOf(false) }
-    var showAccountMenu by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
 
     var shelves by remember { mutableStateOf<List<SoundCloudShelf>>(emptyList()) }
@@ -137,18 +123,18 @@ fun SoundCloudScreen(
     val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val hasCustomAppBg = UiCustomTheme.applyBgToApp && !UiCustomTheme.customBgPath.isNullOrBlank()
 
-    // Refresh user profile + liked shelf on entry and after auth change
-    LaunchedEffect(scModule, authVersion) {
+    LaunchedEffect(Unit) {
+        scViewModel.refresh()
+    }
+
+    // Refresh liked shelf whenever signed-in state changes (e.g. after logging in via Integrations)
+    LaunchedEffect(scModule, isSignedIn) {
         val mod = scModule ?: return@LaunchedEffect
-        isSignedIn = mod.isUserSignedIn()
         if (isSignedIn) {
-            val loadedUser = mod.currentUser() ?: withContext(Dispatchers.IO) { runCatching { mod.fetchMe() }.getOrNull() }
-            user = loadedUser
             likedTracks = withContext(Dispatchers.IO) {
                 runCatching { mod.fetchLikedTracks(limit = 20) }.getOrDefault(emptyList())
             }
         } else {
-            user = null
             likedTracks = emptyList()
         }
     }
@@ -205,38 +191,8 @@ fun SoundCloudScreen(
         loadingSearch = false
     }
 
-    fun openSignIn() {
-        val mod = scModule ?: return
-        overlay.showModuleSignInSheet(mod, modulesViewModel) { state ->
-            when (state) {
-                is AccountState.SignedIn -> {
-                    isSignedIn = mod.isUserSignedIn()
-                    user = mod.currentUser()
-                    authVersion++
-                    Toast.makeText(context, "Đã đăng nhập SoundCloud", Toast.LENGTH_SHORT).show()
-                }
-                else -> {
-                    Toast.makeText(context, "Chưa hoàn tất đăng nhập SoundCloud", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    fun signOut() {
-        val mod = scModule ?: return
-        mod.signOutAccount()
-        runCatching {
-            val cm = CookieManager.getInstance()
-            cm.setCookie("https://soundcloud.com", "oauth_token=; Max-Age=0; path=/; domain=.soundcloud.com")
-            cm.flush()
-        }
-        modulesViewModel.refresh()
-        isSignedIn = false
-        user = null
-        likedTracks = emptyList()
-        showAccountMenu = false
-        authVersion++
-        Toast.makeText(context, "Đã đăng xuất tài khoản SoundCloud", Toast.LENGTH_SHORT).show()
+    fun openSoundCloudIntegration() {
+        navController.navigate(SoundCloudIntegrationRoute)
     }
 
     fun playTrackList(tracks: List<SoundCloudTrackItem>, startIndex: Int, queueTitle: String) {
@@ -370,7 +326,7 @@ fun SoundCloudScreen(
                                 )
                             }
 
-                            // Account / Sign-in orb
+                            // Account orb -> opens Tích hợp tiện ích → SoundCloud
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -385,9 +341,7 @@ fun SoundCloudScreen(
                                         color = if (isSignedIn) SoundCloudOrange else Color.White.copy(alpha = 0.14f),
                                         shape = CircleShape,
                                     )
-                                    .clickable {
-                                        if (isSignedIn) showAccountMenu = !showAccountMenu else openSignIn()
-                                    },
+                                    .clickable { openSoundCloudIntegration() },
                             ) {
                                 if (isSignedIn && !user?.avatarUrl.isNullOrBlank()) {
                                     AsyncImage(
@@ -399,7 +353,7 @@ fun SoundCloudScreen(
                                 } else {
                                     Icon(
                                         painter = painterResource(R.drawable.person),
-                                        contentDescription = "Đăng nhập SoundCloud",
+                                        contentDescription = "Quản lý tài khoản SoundCloud",
                                         tint = if (isSignedIn) SoundCloudOrangeSoft else Color.White.copy(alpha = 0.85f),
                                         modifier = Modifier.size(19.dp),
                                     )
@@ -408,8 +362,8 @@ fun SoundCloudScreen(
                         }
                     }
 
-                    // Compact account pill when signed out (or sign-out toggle when avatar tapped)
-                    AnimatedVisibility(visible = !isSignedIn || showAccountMenu) {
+                    // Compact hint pill when signed out -> directs user to Tích hợp tiện ích → SoundCloud
+                    AnimatedVisibility(visible = !isSignedIn) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -418,15 +372,12 @@ fun SoundCloudScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color(0xFF171413))
                                 .border(0.75.dp, SoundCloudOrange.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+                                .clickable { openSoundCloudIntegration() }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isSignedIn) {
-                                        user?.username?.let { "@$it" } ?: "Đã đăng nhập SoundCloud"
-                                    } else {
-                                        "Đăng nhập SoundCloud"
-                                    },
+                                    text = "Đăng nhập SoundCloud",
                                     fontFamily = InterFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.5.sp,
@@ -435,7 +386,7 @@ fun SoundCloudScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (isSignedIn) "Đồng bộ bài đã thích từ tài khoản của bạn" else "Đồng bộ mục Bài hát đã thích",
+                                    text = "Quản lý & đăng nhập SoundCloud trong Tích hợp tiện ích",
                                     fontFamily = InterFontFamily,
                                     fontSize = 11.5.sp,
                                     color = Color.White.copy(alpha = 0.56f),
@@ -445,15 +396,14 @@ fun SoundCloudScreen(
                             }
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = if (isSignedIn) "Đăng xuất" else "Đăng nhập",
+                                text = "Mở cài đặt",
                                 fontFamily = InterFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.sp,
                                 color = Color.White,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (isSignedIn) Color.White.copy(alpha = 0.14f) else SoundCloudOrange)
-                                    .clickable { if (isSignedIn) signOut() else openSignIn() }
+                                    .background(SoundCloudOrange)
                                     .padding(horizontal = 13.dp, vertical = 7.dp),
                             )
                         }

@@ -7,10 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.scrobble.ScrobbleSite
@@ -18,17 +22,30 @@ import com.mochyy.mochymusic.ui.component.SubSettingsScaffold
 import com.mochyy.mochymusic.ui.screens.settings.importsync.YouTubeSyncRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordRoute
+import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
+import com.mochyy.mochymusic.viewmodels.SoundCloudIntegrationViewModel
 
 const val IntegrationsRoute = "integrations_settings"
 
 // the youtube music logo is a red disc, this fills its corners so it sits as a tile like the others
 private val YouTubeMusicRed = Color(0xFFFF0000)
 
+// soundcloud's signature orange tile
+private val SoundCloudOrange = Color(0xFFFF5500)
+
 // backup has no brand of its own, so its white cloud sits on a plain blue tile
 private val BackupBlue = Color(0xFF2F7CF6)
 
 @Composable
-fun IntegrationsScreen(navController: NavController) {
+fun IntegrationsScreen(
+    navController: NavController,
+    soundCloudViewModel: SoundCloudIntegrationViewModel = hiltViewModel(),
+) {
+    val soundCloudState by soundCloudViewModel.syncState.collectAsState()
+    LaunchedEffect(Unit) {
+        soundCloudViewModel.refresh()
+    }
+
     SubSettingsScaffold(
         title = stringResource(R.string.integrations),
         onBack = { navController.navigateUp() },
@@ -53,11 +70,29 @@ fun IntegrationsScreen(navController: NavController) {
                 onClick = { navController.navigate(scrobbleServiceRoute(ScrobbleSite.LIBREFM)) },
             )
             IntegrationRow(
+                name = ScrobbleSite.LISTENBRAINZ.label,
+                description = stringResource(R.string.integration_scrobbling_desc, ScrobbleSite.LISTENBRAINZ.label),
+                icon = R.drawable.integration_listenbrainz,
+                onClick = { navController.navigate(scrobbleServiceRoute(ScrobbleSite.LISTENBRAINZ)) },
+            )
+            IntegrationRow(
                 name = stringResource(R.string.module_youtube_name),
                 description = stringResource(R.string.module_youtube_desc),
                 icon = R.drawable.provider_youtube_music,
                 iconBackground = YouTubeMusicRed,
                 onClick = { navController.navigate(YouTubeSyncRoute) },
+            )
+            IntegrationRow(
+                name = "SoundCloud",
+                description = if (soundCloudState.signedIn) {
+                    soundCloudState.user?.username?.let { "Đã đăng nhập · @$it" } ?: "Đã đăng nhập SoundCloud"
+                } else {
+                    "Đăng nhập & đồng bộ bài đã thích, danh sách phát"
+                },
+                icon = R.drawable.integration_soundcloud,
+                iconBackground = SoundCloudOrange,
+                iconPadding = 6.dp,
+                onClick = { navController.navigate(SoundCloudIntegrationRoute) },
             )
             IntegrationRow(
                 name = stringResource(R.string.integration_backup_name),

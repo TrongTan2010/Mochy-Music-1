@@ -44,13 +44,27 @@ internal fun StyleOrModuleLyricsPage(
     actions: StyleActions,
     onCoveredChange: (Boolean) -> Unit,
     onSwitchSource: () -> Unit,
+    onTranslate: (() -> Unit)? = null,
+    onMoreMenu: (() -> Unit)? = null,
+    onOutput: (() -> Unit)? = null,
+    onQueue: (() -> Unit)? = null,
 ) {
     val module = ActiveSkin.style?.takeIf { playerStyle == PlayerStyle.MODULE }
     val page = module?.player?.lyricsPage
     if (module != null && page != null) {
         ModulePlayerPage(open, onClose, page, "lyrics", module, actions, onCoveredChange)
     } else {
-        StyleLyricsPage(open = open, onClose = onClose, screenHeight = screenHeight, onCoveredChange = onCoveredChange, onSwitchSource = onSwitchSource)
+        StyleLyricsPage(
+            open = open,
+            onClose = onClose,
+            screenHeight = screenHeight,
+            onCoveredChange = onCoveredChange,
+            onSwitchSource = onSwitchSource,
+            onTranslate = onTranslate,
+            onMoreMenu = onMoreMenu,
+            onOutput = onOutput,
+            onQueue = onQueue,
+        )
     }
 }
 

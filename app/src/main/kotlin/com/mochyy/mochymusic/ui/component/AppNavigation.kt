@@ -141,7 +141,6 @@ private val RouteOwners: List<Pair<String, String>> = listOf(
     "import_tunemymusic" to "settings",
     "import_progress" to "settings",
     "youtube_sync" to "settings",
-    "youtube_login" to "settings",
     "account_import/" to "settings",
     "equalizer" to "settings",
 )
@@ -315,7 +314,13 @@ fun AppNavigationBar(
                         placeable.place(0, topOffset)
                     }
                 }
-                .press3D(maxTilt = 4f, pressedScale = 0.985f)
+                .then(
+                    if (orbClickable) {
+                        Modifier.liquidGlassPress(expandedScale = 1.18f, maxTilt = 5.5f, cornerRadiusFraction = 0.5f)
+                    } else {
+                        Modifier.press3D(maxTilt = 3.5f, pressedScale = 0.985f)
+                    }
+                )
                 .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(dynamicDockShape, ChromeShadow))
                 .clip(dynamicDockShape)
                 .drawWithContent {
@@ -432,7 +437,7 @@ fun AppNavigationBar(
                         scaleX = s
                         scaleY = s
                     }
-                    .press3D(maxTilt = 4f, pressedScale = 0.94f)
+                    .liquidGlassPress(expandedScale = 1.22f, maxTilt = 6.5f, cornerRadiusFraction = 0.5f, enabled = orbClickable)
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                     .clip(NavBarShape)
                     .drawWithContent {

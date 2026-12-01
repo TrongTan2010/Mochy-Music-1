@@ -456,7 +456,7 @@ class SyncUtils @Inject constructor(
         val artist = database.song(s.id).firstOrNull()?.artists?.firstOrNull()?.name
         if (artist != null) scrobbler.love(artist, s.title, s.liked)
 
-        if (s.isLocal) return@withContext
+        if (s.isLocal || s.id.startsWith("SC_")) return@withContext
         if (s.id in excludedFromYouTube()) return@withContext
 
         if (!isLoggedIn()) {
@@ -568,7 +568,7 @@ class SyncUtils @Inject constructor(
                     localSongs = localSongs,
                     remoteIds = effectiveRemoteIds,
                     wholeList = page.songsContinuation == null,
-                    keep = pushedLikes + keptLikes,
+                    keep = pushedLikes + keptLikes + localSongs.filter { it.id.startsWith("SC_") }.map { it.id },
                 )
 
                 val now = LocalDateTime.now()
@@ -689,8 +689,8 @@ class SyncUtils @Inject constructor(
                 // a short list from youtube would take every song past the cut out of the library, so that sync only adds
                 val wholeList = page.continuation == null
                 if (!wholeList) Timber.w("Library songs came back short (${remoteIds.size}), keeping every song")
-                // Files imported from the phone are never in the YouTube library either.
-                val leaving = if (wholeList) localSongs.filterNot { it.song.isLocal || it.id in remoteIds || it.id in importedIds } else emptyList()
+                // Files imported from the phone and SoundCloud tracks are never in the YouTube library either.
+                val leaving = if (wholeList) localSongs.filterNot { it.song.isLocal || it.id.startsWith("SC_") || it.id in remoteIds || it.id in importedIds } else emptyList()
                 leaving.forEach { song ->
                     try {
                         // syncToYouTube = false: we are applying YouTube's own state locally, not pushing back
@@ -1279,6 +1279,11 @@ class SyncUtils @Inject constructor(
                     .groupBy({ it.song.id }, { it.map.setVideoId!! })
                     .mapValues { ArrayDeque(it.value) }
                 val existingSongIds = mergedIds.chunked(500).flatMap { database.getSongsByIds(it) }.mapTo(HashSet()) { it.id }
+                // each song keeps the row id it got when it was added, since "date added" sorts by it
+                val localRowIds = localEntries
+                    .sortedBy { it.map.id }
+                    .groupBy({ it.song.id }, { it.map.id })
+                    .mapValues { ArrayDeque(it.value) }
                 database.withTransaction {
                     database.clearPlaylist(playlistId)
                     mergedIds.forEachIndexed { idx, id ->
@@ -1290,6 +1295,7 @@ class SyncUtils @Inject constructor(
                             ?: localSetVideoIds[id]?.removeFirstOrNull()
                         database.insert(
                             PlaylistSongMap(
+                                id = localRowIds[id]?.removeFirstOrNull() ?: 0,
                                 songId = id,
                                 playlistId = playlistId,
                                 position = idx,
@@ -1337,6 +1343,10 @@ class SyncUtils @Inject constructor(
             section.songs.forEachIndexed { index, song ->
                 val dates = existing[song.id]
                 if (dates != null && dates.any { !it.isBefore(bucket.from) && !it.isAfter(bucket.to) }) return@forEachIndexed
+                // a play mochy sent itself, maybe still going: mochy writes it down with the time really heard
+                val sentOn = com.mochyy.mochymusic.playback.YouTubePlayReporter.sentPlayAt(song.id)
+                    ?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+                if (sentOn != null && !sentOn.isBefore(bucket.from) && !sentOn.isAfter(bucket.to)) return@forEachIndexed
 
                 val timestamp = bucket.anchor(now).minusMinutes(index * 4L)
                     .coerceAtLeast(bucket.from.atStartOfDay())

@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,13 +40,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -256,6 +263,60 @@ fun SongInfoRow(
     }
 }
 
+// the row as it sits in the player, drawn from the same parts with a made-up song, for setup's tutorial where nothing is playing
+@Composable
+internal fun SongInfoStill(
+    title: String,
+    artist: String,
+    modifier: Modifier = Modifier,
+    chevronHidden: Boolean = false,
+    onChevronClick: (() -> Unit)? = null,
+    onChevronPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    chevronOverlay: (@Composable BoxScope.() -> Unit)? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = PlayerHorizontalPadding),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            FadingOverflowText(
+                text = title,
+                style = androidx.compose.material3.MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+            )
+            Text(
+                text = artist,
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = Color.White.copy(alpha = 0.7f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PressScaleActionButton(
+                icon = R.drawable.ic_untitled_heart_unfill,
+                tint = Color.White.copy(alpha = 0.85f),
+                containerColor = Color.White.copy(alpha = 0.15f),
+                onClick = {},
+            )
+            Box(contentAlignment = Alignment.Center) {
+                PressScaleActionButton(
+                    icon = R.drawable.expand_less,
+                    tint = Color.White.copy(alpha = 0.90f),
+                    containerColor = Color.White.copy(alpha = 0.15f),
+                    onClick = { onChevronClick?.invoke() },
+                    modifier = Modifier
+                        .onGloballyPositioned { onChevronPlaced?.invoke(it) }
+                        .graphicsLayer { alpha = if (chevronHidden) 0f else 1f },
+                )
+                chevronOverlay?.invoke(this)
+            }
+        }
+    }
+}
+
 // the chevron on its own, so its menu opening and its colour fade recompose this button and nothing around it
 @Composable
 private fun RowChevron(open: () -> Boolean, hidden: () -> Boolean, onClick: () -> Unit, modifier: Modifier) {
@@ -446,15 +507,20 @@ fun PressScaleActionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 720f),
+        targetValue = if (isPressed) 1.14f else 1f,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
         label = "pressScaleActionButton"
     )
+    val pressGlow by animateFloatAsState(
+        targetValue = if (isPressed) 1f else 0f,
+        animationSpec = tween(140),
+        label = "pressGlowActionButton"
+    )
 
-    // The tap is taken on a box that holds still; the press only shrinks what's drawn inside it.
-    // With the click on the shrinking layer, its bounds shrank under a resting finger, and on
-    // screens that report the finger's slightest tremble as a move, a tap near the button's edge
-    // read as sliding off it and was dropped - the chevron that wouldn't open on some phones.
+    // The tap is taken on a box that holds still; the press only magnifies what's drawn inside it.
+    // With the click on the scaling layer, bounds move under a resting finger, and on screens that
+    // report the finger's slightest tremble as a move, a tap near the button's edge read as sliding
+    // off it and was dropped - the chevron that wouldn't open on some phones.
     Box(
         modifier = modifier
             .size(size)
@@ -479,6 +545,38 @@ fun PressScaleActionButton(
                     )
                     .clip(CircleShape)
                     .background(containerColor)
+                    .drawWithContent {
+                        val glow = pressGlow.coerceIn(0f, 1f)
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                0f to Color.White.copy(alpha = (0.14f + 0.16f * glow).coerceIn(0f, 1f)),
+                                0.5f to Color.Transparent,
+                                1f to Color.White.copy(alpha = (0.05f + 0.06f * glow).coerceIn(0f, 1f)),
+                                start = Offset.Zero,
+                                end = Offset(this.size.width, this.size.height),
+                            )
+                        )
+                        drawContent()
+                        val strokePx = 1.1.dp.toPx()
+                        val half = strokePx / 2f
+                        val radius = (this.size.minDimension / 2f - half).coerceAtLeast(0f)
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                0f to Color.White.copy(alpha = (0.42f + 0.34f * glow).coerceIn(0f, 1f)),
+                                0.5f to Color.White.copy(alpha = 0.09f),
+                                1f to Color.White.copy(alpha = (0.22f + 0.20f * glow).coerceIn(0f, 1f)),
+                                start = Offset.Zero,
+                                end = Offset(this.size.width, this.size.height),
+                            ),
+                            topLeft = Offset(half, half),
+                            size = Size(
+                                (this.size.width - strokePx).coerceAtLeast(0f),
+                                (this.size.height - strokePx).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(radius, radius),
+                            style = Stroke(width = strokePx),
+                        )
+                    }
             ) {
 
                 if (boldIcon) {

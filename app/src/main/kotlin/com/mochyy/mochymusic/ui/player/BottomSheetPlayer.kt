@@ -534,6 +534,12 @@ private fun PlayerSheet(
             if (open) playerFullyOpen = true else if (closed) playerFullyOpen = false
         }
     }
+    // Support natural horizontal screen rotation when the full player is expanded (respects system Auto-Rotate lock);
+    // composed before the style-turn landscape lock so a manual rotate toggle still takes precedence when active
+    com.mochyy.mochymusic.ui.utils.HoldOrientation(
+        orientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
+        active = playerFullyOpen && !onTv,
+    )
     // user landscape keeps to the phone's rotation lock; the sensor one ignored it and flipped the player whenever the phone tilted
     com.mochyy.mochymusic.ui.utils.HoldOrientation(
         orientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE,
@@ -1175,6 +1181,16 @@ private fun PlayerSheet(
                     actions = styleActions,
                     onCoveredChange = { styleCovered = it },
                     onSwitchSource = { showLyricsSource = true },
+                    onTranslate = { showLyricsTranslation = true },
+                    onMoreMenu = {
+                        menuFromLyrics = true
+                        showActionMenu = true
+                    },
+                    onOutput = { showDeviceOutput = true },
+                    onQueue = {
+                        styleLyricsOpen = false
+                        styleQueueOpen = true
+                    },
                 )
                 com.mochyy.mochymusic.ui.player.styles.StyleOrModuleQueuePage(
                     open = styleQueueOpen && styleOpen,
@@ -1229,6 +1245,7 @@ private fun PlayerSheet(
                     onChevronPlaced = { chevronButtonRect = it },
                     onSongInfo = { if (!studioEngaged) showSongDetails = true },
                     onSwitchLyricsSource = { showLyricsSource = true },
+                    onTranslate = { showLyricsTranslation = true },
                     onDoubleTapCover = { position ->
                         if (!studioEngaged) {
                             likeBurst.likeFromDoubleTap(position, trackInfo.liked, playerConnection::toggleLike)

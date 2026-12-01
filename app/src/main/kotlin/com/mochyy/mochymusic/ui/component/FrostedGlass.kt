@@ -44,17 +44,17 @@ private const val FrostTintAlpha = 0.68f
 private const val ChromeOutlineWidthPx = 2.4f
 private val ChromeOutlineStroke = Stroke(ChromeOutlineWidthPx)
 private val ChromeOutlineBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.30f),
-    0.45f to Color.White.copy(alpha = 0.09f),
-    1f to Color.White.copy(alpha = 0.18f),
+    0f to Color.White.copy(alpha = 0.38f),
+    0.45f to Color.White.copy(alpha = 0.10f),
+    1f to Color.White.copy(alpha = 0.22f),
 )
 
 /** Inner top specular refraction sheen across the curved Liquid Glass surface. */
 private val LiquidGlassSheenBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.09f),
-    0.42f to Color.Transparent,
-    0.85f to Color.Transparent,
-    1f to Color.White.copy(alpha = 0.035f),
+    0f to Color.White.copy(alpha = 0.13f),
+    0.38f to Color.Transparent,
+    0.84f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.05f),
 )
 
 /** Lifts the floating Liquid Glass dock and mini-player capsules off the page. */

@@ -2,31 +2,69 @@ package com.mochyy.mochymusic.ui.player.styles
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,22 +74,33 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.LocalPlayerConnection
+import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.constants.PlayerBackgroundStyle
+import com.mochyy.mochymusic.constants.PlayerBackgroundStyleKey
+import com.mochyy.mochymusic.ui.component.AppleMusicAccent
+import com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton
+import com.mochyy.mochymusic.ui.component.UiCustomTheme
 import com.mochyy.mochymusic.ui.player.LyricsHeaderArtSize
 import com.mochyy.mochymusic.ui.player.LyricsHeaderArtTopFromStatusBar
 import com.mochyy.mochymusic.ui.player.LyricsHeaderArtX
 import com.mochyy.mochymusic.ui.player.LyricsScreen
 import com.mochyy.mochymusic.ui.player.QueueScreen
+import com.mochyy.mochymusic.ui.player.customize.PlayerBackgroundPreview
 import com.mochyy.mochymusic.ui.player.takesSoftLight
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
+import com.mochyy.mochymusic.ui.utils.isLandscapeWindow
+import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.ui.utils.stableStatusBarsPadding
+import com.mochyy.mochymusic.utils.makeTimeString
+import com.mochyy.mochymusic.utils.rememberEnumPreference
 
 /**
- * The song's whole lyrics over a style, from its menu: the flagship's own lyrics page on the
- * player's own background (the one the flagship's lyrics sit on, not the style seen through a
- * veil), with the cover and title where the flagship's header sits. Tapping the cover or the back
- * gesture closes it. [onCoveredChange] says when it fills the screen, so the style under it can
- * stop drawing.
+ * Full-screen lyrics experience over an alternate player style.
+ * Supports Apple Music iOS portrait header + bottom transport bar as well as
+ * automatic split-pane landscape layout (cover + controls on the left, live lyrics on the right)
+ * with iOS 27 Liquid Glass translate, favorite, menu, and active lyrics orbs.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StyleLyricsPage(
     open: Boolean,
@@ -60,21 +109,579 @@ fun StyleLyricsPage(
     modifier: Modifier = Modifier,
     onCoveredChange: (Boolean) -> Unit = {},
     onSwitchSource: (() -> Unit)? = null,
+    onTranslate: (() -> Unit)? = null,
+    onMoreMenu: (() -> Unit)? = null,
+    onOutput: (() -> Unit)? = null,
+    onQueue: (() -> Unit)? = null,
 ) {
-    StyleOverlayPage(
+    StyleOverlayShell(
         open = open,
         onClose = onClose,
         modifier = modifier,
         onCoveredChange = onCoveredChange,
         modulateAlpha = true,
-    ) { nav, backgroundStyle ->
-        LyricsScreen(
-            onClose = onClose,
-            screenHeight = screenHeight,
-            contentBottomInset = nav + 28.dp,
-            onSwitchSource = onSwitchSource,
-            onCoverBackdrop = backgroundStyle.takesSoftLight,
-            modifier = Modifier.fillMaxSize(),
+    ) { pageWidth, pageHeight, nav, backgroundStyle ->
+        val connection = LocalPlayerConnection.current ?: return@StyleOverlayShell
+        val track by connection.uiState.trackInfo.collectAsState()
+        val transport by connection.uiState.transportState.collectAsState()
+        val progressState by connection.uiState.progressState.collectAsState()
+
+        val isPlaying = transport.isPlaying
+        val isLiked = track.liked
+        val durationMs = progressState.duration.coerceAtLeast(0L)
+        val positionMs = progressState.position.coerceAtLeast(0L)
+        val isLandscape = isLandscapeWindow()
+
+        if (isLandscape) {
+            val direction = LocalLayoutDirection.current
+            val safeInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout).asPaddingValues()
+            val startInset = safeInsets.calculateStartPadding(direction)
+            val endInset = safeInsets.calculateEndPadding(direction)
+            val bottomInset = safeInsets.calculateBottomPadding()
+
+            val coverScale by animateFloatAsState(
+                targetValue = if (isPlaying) 1f else 0.90f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+                label = "styleLyricsCoverBreath",
+            )
+            val coverShape = RoundedCornerShape(UiCustomTheme.playerCoverCornerDp.dp)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = startInset + 22.dp,
+                        end = endInset + 16.dp,
+                        top = 14.dp,
+                        bottom = bottomInset + 12.dp,
+                    ),
+            ) {
+                // Left pane: Cover art + title/artist + seekbar + transport
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(0.42f)
+                        .fillMaxHeight()
+                        .padding(end = 18.dp),
+                ) {
+                    BoxWithConstraints(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        val coverSide = minOf(maxWidth * 0.86f, maxHeight * 0.92f).coerceAtLeast(72.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(coverSide)
+                                .graphicsLayer {
+                                    scaleX = coverScale
+                                    scaleY = coverScale
+                                }
+                                .shadow(
+                                    elevation = 22.dp,
+                                    shape = coverShape,
+                                    ambientColor = Color.Black.copy(alpha = 0.65f),
+                                    spotColor = Color.Black.copy(alpha = 0.72f),
+                                )
+                                .clip(coverShape)
+                                .background(Color(0xFF1F1F26))
+                                .clickable(onClick = onClose),
+                        ) {
+                            if (!track.thumbnailUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = track.thumbnailUrl?.resize(900, 900),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.music_note),
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(44.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Column(modifier = Modifier.fillMaxWidth(0.92f)) {
+                        Text(
+                            text = track.title.ifBlank { "Đang phát" },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                letterSpacing = (-0.02).em,
+                                color = Color.White,
+                            ),
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                        if (track.artist.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = track.artist,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                ),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    CompactLyricsSeekBar(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onSeek = { connection.seekTo(it) },
+                        modifier = Modifier.fillMaxWidth(0.92f),
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    CompactLyricsTransportRow(
+                        isPlaying = isPlaying,
+                        onPrevious = { connection.seekToPrevious() },
+                        onPlayPause = { connection.togglePlayPause() },
+                        onNext = { connection.seekToNext() },
+                        modifier = Modifier.fillMaxWidth(0.92f),
+                    )
+                }
+
+                // Right pane: Scrolling word-by-word lyrics + floating iOS 27 Liquid Glass action orbs
+                Box(
+                    modifier = Modifier
+                        .weight(0.58f)
+                        .fillMaxHeight(),
+                ) {
+                    LyricsScreen(
+                        onClose = onClose,
+                        screenHeight = pageHeight,
+                        contentBottomInset = 12.dp,
+                        onSwitchSource = onSwitchSource,
+                        showHeader = false,
+                        onCoverBackdrop = backgroundStyle.takesSoftLight,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 44.dp),
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp, end = 4.dp),
+                    ) {
+                        if (onTranslate != null) {
+                            LiquidGlassCircleButton(
+                                icon = R.drawable.translate,
+                                contentDescription = "Dịch lời bài hát",
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                onClick = onTranslate,
+                            )
+                        }
+                        LiquidGlassCircleButton(
+                            icon = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
+                            contentDescription = "Yêu thích",
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            active = isLiked,
+                            activeColor = AppleMusicAccent,
+                            onClick = { connection.toggleLike() },
+                        )
+                        if (onMoreMenu != null) {
+                            LiquidGlassCircleButton(
+                                icon = R.drawable.more_horiz,
+                                contentDescription = "Tùy chọn",
+                                size = 36.dp,
+                                iconSize = 19.dp,
+                                onClick = onMoreMenu,
+                            )
+                        }
+                        LiquidGlassCircleButton(
+                            icon = R.drawable.lyrics,
+                            contentDescription = "Đóng lời bài hát",
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            active = true,
+                            activeColor = AppleMusicAccent,
+                            onClick = onClose,
+                        )
+                    }
+                }
+            }
+        } else {
+            // Portrait layout: compact header + glass orbs, live scrolling lyrics, bottom mini controls & red lyrics pill
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .stableStatusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    AsyncImage(
+                        model = track.thumbnailUrl?.resize(300, 300),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(onClick = onClose),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title.ifBlank { "Đang phát" },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                letterSpacing = (-0.02).em,
+                                color = Color.White,
+                            ),
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                        if (track.artist.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = track.artist,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    color = Color.White.copy(alpha = 0.68f),
+                                ),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onTranslate != null) {
+                            LiquidGlassCircleButton(
+                                icon = R.drawable.translate,
+                                contentDescription = "Dịch lời bài hát",
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                onClick = onTranslate,
+                            )
+                        }
+                        LiquidGlassCircleButton(
+                            icon = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
+                            contentDescription = "Yêu thích",
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            active = isLiked,
+                            activeColor = AppleMusicAccent,
+                            onClick = { connection.toggleLike() },
+                        )
+                        if (onMoreMenu != null) {
+                            LiquidGlassCircleButton(
+                                icon = R.drawable.more_horiz,
+                                contentDescription = "Tùy chọn",
+                                size = 36.dp,
+                                iconSize = 19.dp,
+                                onClick = onMoreMenu,
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    LyricsScreen(
+                        onClose = onClose,
+                        screenHeight = screenHeight,
+                        contentBottomInset = 12.dp,
+                        onSwitchSource = onSwitchSource,
+                        showHeader = false,
+                        onCoverBackdrop = backgroundStyle.takesSoftLight,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 4.dp, bottom = nav + 12.dp),
+                ) {
+                    CompactLyricsSeekBar(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onSeek = { connection.seekTo(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    CompactLyricsTransportRow(
+                        isPlaying = isPlaying,
+                        onPrevious = { connection.seekToPrevious() },
+                        onPlayPause = { connection.togglePlayPause() },
+                        onNext = { connection.seekToNext() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        LiquidGlassCircleButton(
+                            icon = R.drawable.lyrics,
+                            contentDescription = "Lời bài hát",
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            active = true,
+                            activeColor = AppleMusicAccent,
+                            expandedScale = 1.16f,
+                            onClick = onClose,
+                        )
+                        if (onOutput != null) {
+                            LiquidGlassCircleButton(
+                                icon = R.drawable.speaker_apple,
+                                contentDescription = "Thiết bị phát",
+                                size = 40.dp,
+                                iconSize = 20.dp,
+                                expandedScale = 1.16f,
+                                onClick = onOutput,
+                            )
+                        }
+                        if (onQueue != null) {
+                            LiquidGlassCircleButton(
+                                icon = R.drawable.queue_music,
+                                contentDescription = "Danh sách phát",
+                                size = 40.dp,
+                                iconSize = 20.dp,
+                                expandedScale = 1.16f,
+                                onClick = onQueue,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactLyricsSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var barWidthPx by remember { mutableFloatStateOf(1f) }
+    var lastPositionMs by remember { mutableLongStateOf(positionMs) }
+    if (!dragging) lastPositionMs = positionMs
+
+    val liveFraction = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val shownFraction = if (dragging) dragFraction else liveFraction
+    val shownPosMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else lastPositionMs
+    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (dragging) 9.dp else 5.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "compactLyricsSeekHeight",
+    )
+
+    Column(modifier = modifier) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .then(
+                    if (durationMs > 0L) {
+                        Modifier
+                            .pointerInput(durationMs) {
+                                detectTapGestures { offset ->
+                                    val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                    onSeek((f * durationMs).toLong())
+                                }
+                            }
+                            .pointerInput(durationMs) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        dragging = true
+                                        dragFraction = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        dragFraction = (change.position.x / barWidthPx).coerceIn(0f, 1f)
+                                    },
+                                    onDragEnd = {
+                                        onSeek((dragFraction * durationMs).toLong())
+                                        dragging = false
+                                    },
+                                    onDragCancel = { dragging = false },
+                                )
+                            }
+                    } else Modifier
+                ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .drawBehind {
+                        val cr = CornerRadius(size.height / 2f, size.height / 2f)
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.22f),
+                            size = size,
+                            cornerRadius = cr,
+                        )
+                        val fillW = (size.width * shownFraction).coerceIn(0f, size.width)
+                        if (fillW > 0f) {
+                            drawRoundRect(
+                                color = if (dragging) Color.White else Color.White.copy(alpha = 0.88f),
+                                size = Size(fillW, size.height),
+                                cornerRadius = cr,
+                            )
+                        }
+                    },
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = makeTimeString(shownPosMs),
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.60f),
+            )
+            Text(
+                text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.60f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactLyricsTransportRow(
+    isPlaying: Boolean,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier = modifier,
+    ) {
+        CompactTransportButton(
+            iconRes = R.drawable.skip_previous,
+            contentDescription = "Bài trước",
+            iconSize = 30.dp,
+            hitSize = 46.dp,
+            onClick = onPrevious,
+        )
+        CompactTransportButton(
+            iconRes = if (isPlaying) R.drawable.pause_applemusic else R.drawable.play_applemusic,
+            contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+            iconSize = 38.dp,
+            hitSize = 54.dp,
+            onClick = onPlayPause,
+        )
+        CompactTransportButton(
+            iconRes = R.drawable.skip_next,
+            contentDescription = "Bài tiếp",
+            iconSize = 30.dp,
+            hitSize = 46.dp,
+            onClick = onNext,
+        )
+    }
+}
+
+@Composable
+private fun CompactTransportButton(
+    iconRes: Int,
+    contentDescription: String,
+    iconSize: Dp,
+    hitSize: Dp,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 460f),
+        label = "compactTransportScale",
+    )
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(120),
+        label = "compactTransportHalo",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(hitSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .drawBehind {
+                val a = pressAlpha.coerceIn(0f, 1f)
+                if (a > 0.01f) {
+                    drawCircle(color = Color.White.copy(alpha = 0.18f * a))
+                    val strokePx = 1.1.dp.toPx()
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.46f * a),
+                        radius = (size.minDimension / 2f - strokePx / 2f).coerceAtLeast(0f),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize),
         )
     }
 }
@@ -97,25 +704,23 @@ fun StyleQueuePage(
     }
 }
 
-// a page that rises over a style on the player's own background, with the cover and title where the flagship's header sits; [content] gets the nav bar's height and that background
 @Composable
-private fun StyleOverlayPage(
+private fun StyleOverlayShell(
     open: Boolean,
     onClose: () -> Unit,
     modifier: Modifier,
     onCoveredChange: (Boolean) -> Unit,
-    // the rows fade one by one instead of in one buffer, which would cut soft-lit lyrics off from the background
     modulateAlpha: Boolean = false,
-    content: @Composable (nav: Dp, backgroundStyle: com.mochyy.mochymusic.constants.PlayerBackgroundStyle) -> Unit,
+    content: @Composable (pageWidth: Dp, pageHeight: Dp, nav: Dp, backgroundStyle: PlayerBackgroundStyle) -> Unit,
 ) {
     val shown = remember { Animatable(0f) }
     LaunchedEffect(open) {
         shown.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.86f, stiffness = if (open) 260f else 420f))
     }
     BackHandler(enabled = open, onBack = onClose)
-    val currentOnCovered by androidx.compose.runtime.rememberUpdatedState(onCoveredChange)
+    val currentOnCovered by rememberUpdatedState(onCoveredChange)
     LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { shown.value >= 0.999f }
+        snapshotFlow { shown.value >= 0.999f }
             .collect { currentOnCovered(it) }
     }
     if (!open && shown.value < 0.001f) return
@@ -124,9 +729,9 @@ private fun StyleOverlayPage(
     val track by connection.uiState.trackInfo.collectAsState()
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    val backgroundStyle by com.mochyy.mochymusic.utils.rememberEnumPreference(
-        com.mochyy.mochymusic.constants.PlayerBackgroundStyleKey,
-        com.mochyy.mochymusic.constants.PlayerBackgroundStyle.COVER_GRADIENT,
+    val backgroundStyle by rememberEnumPreference(
+        PlayerBackgroundStyleKey,
+        PlayerBackgroundStyle.COVER_GRADIENT,
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -138,7 +743,7 @@ private fun StyleOverlayPage(
                 .fillMaxSize()
                 .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) },
         ) {
-            com.mochyy.mochymusic.ui.player.customize.PlayerBackgroundPreview(
+            PlayerBackgroundPreview(
                 style = backgroundStyle,
                 thumbnailUrl = track.thumbnailUrl,
                 width = pageWidth,
@@ -154,46 +759,70 @@ private fun StyleOverlayPage(
                     val p = shown.value
                     alpha = p.coerceIn(0f, 1f)
                     translationY = (1f - p) * 72.dp.toPx()
-                    if (modulateAlpha) compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    if (modulateAlpha) compositingStrategy = CompositingStrategy.ModulateAlpha
                 },
         ) {
-            // where the flagship's cover morphs to on its lyrics page; the page's own hit box over it closes
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .stableStatusBarsPadding()
-                    .padding(start = LyricsHeaderArtX, top = LyricsHeaderArtTopFromStatusBar, end = 24.dp),
-            ) {
-                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(
-                        model = track.thumbnailUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(LyricsHeaderArtSize)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
+            content(pageWidth, pageHeight, nav, backgroundStyle)
+        }
+    }
+}
+
+// a page that rises over a style on the player's own background, with the cover and title where the flagship's header sits; [content] gets the nav bar's height and that background
+@Composable
+private fun StyleOverlayPage(
+    open: Boolean,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    onCoveredChange: (Boolean) -> Unit,
+    // the rows fade one by one instead of in one buffer, which would cut soft-lit lyrics off from the background
+    modulateAlpha: Boolean = false,
+    content: @Composable (nav: Dp, backgroundStyle: PlayerBackgroundStyle) -> Unit,
+) {
+    StyleOverlayShell(
+        open = open,
+        onClose = onClose,
+        modifier = modifier,
+        onCoveredChange = onCoveredChange,
+        modulateAlpha = modulateAlpha,
+    ) { _, _, nav, backgroundStyle ->
+        val connection = LocalPlayerConnection.current ?: return@StyleOverlayShell
+        val track by connection.uiState.trackInfo.collectAsState()
+        // where the flagship's cover morphs to on its lyrics page; the page's own hit box over it closes
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .stableStatusBarsPadding()
+                .padding(start = LyricsHeaderArtX, top = LyricsHeaderArtTopFromStatusBar, end = 24.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                    model = track.thumbnailUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(LyricsHeaderArtSize)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f)),
+                )
+                Spacer(Modifier.size(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.03).em, color = Color.White),
                     )
-                    androidx.compose.foundation.layout.Spacer(Modifier.size(18.dp))
-                    Column(Modifier.weight(1f)) {
+                    if (track.artist.isNotBlank()) {
                         Text(
-                            track.title,
+                            track.artist,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.03).em, color = Color.White),
+                            style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.02).em, color = Color.White.copy(alpha = 0.6f)),
                         )
-                        if (track.artist.isNotBlank()) {
-                            Text(
-                                track.artist,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.02).em, color = Color.White.copy(alpha = 0.6f)),
-                            )
-                        }
                     }
                 }
             }
-            content(nav, backgroundStyle)
         }
+        content(nav, backgroundStyle)
     }
 }

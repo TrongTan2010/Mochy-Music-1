@@ -151,6 +151,9 @@ private const val BlurPeak = 5.5f
 // the anime icon bouncing out into the mark, ripple and all
 private const val PreludeMillis = 280
 
+// concentric sonar pulse around the centered logo on the pure black splash before flight
+private const val SonarIntroMillis = 760
+
 // an adaptive icon on the splash: its 108dp layers drawn at 240dp, shown through a 160dp circle
 private const val IconLayerSize = 240f / 288f * 235f
 private const val IconCircleRadius = 80f / 288f * 235f
@@ -181,6 +184,7 @@ class LaunchIntroState internal constructor(
     internal val icon: AppIcon? = null,
 ) {
     internal val prelude = Animatable(if (plays && icon != null) 0f else 1f)
+    internal val sonar = Animatable(if (plays) 0f else 1f)
     internal val flight = Animatable(if (plays) 0f else 1f)
     internal val rise = Animatable(if (plays) 0f else 1f)
 
@@ -282,9 +286,10 @@ private class MarkFrame {
  * the splash's spot into Home's logo. [essentialsReady] is what the mark waits for before it moves.
  */
 @Composable
-fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean) {
+fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean, hold: Boolean = false) {
     if (state.done) return
     val ready by rememberUpdatedState(essentialsReady)
+    val currentHold by rememberUpdatedState(hold)
     val art = remember { LaunchMarkArt() }
     val frame = remember { MarkFrame() }
     val context = LocalContext.current
@@ -292,24 +297,34 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean) {
     val iconArt = remember { state.icon?.let { LaunchIconArt(context, it) } }
 
     LaunchedEffect(state) {
+        // while Who's Listening is on screen, hold the mark still instead of letting the essentials timeout fly underneath it
+        if (currentHold) snapshotFlow { !currentHold }.first { it }
         val shownAt = SystemClock.uptimeMillis()
-        val inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
-            snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
-        } != null
         // the system splash still covers us until the first frame is up; flying under it would
         // spend the start of the flight where nobody can see it
         LaunchGate.awaitSplashGone(SplashTimeoutMillis)
-        Timber.tag("LaunchIntro").d(
-            "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
-            SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
-            ready, state.homeComposed, state.markBounds != null,
-        )
         // whatever just came up draws its first (heavy) frame while the mark is still standing
         withFrameNanos { }
         withFrameNanos { }
         if (state.prelude.value < 1f) {
             state.prelude.animateTo(1f, tween(PreludeMillis, easing = LinearEasing))
         }
+        // Run concentric sonar rings concurrently while awaiting essentials + Home logo bounds
+        var inTime = false
+        coroutineScope {
+            val sonarJob = launch {
+                state.sonar.animateTo(1f, tween(SonarIntroMillis, easing = LinearEasing))
+            }
+            inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
+                snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
+            } != null
+            sonarJob.join()
+        }
+        Timber.tag("LaunchIntro").d(
+            "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
+            SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
+            ready, state.homeComposed, state.markBounds != null,
+        )
         // Release Home content hold as the brief flight begins so real cached rows appear right away
         LaunchGate.holdHome = false
         val flightAt = SystemClock.uptimeMillis()
@@ -349,37 +364,54 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean) {
                 }
                 .drawBehind {
                     val f = state.flight.value
+                    val s = state.sonar.value
                     val backdrop = 1f - smoothstep(0.10f, 0.78f, f)
                     if (backdrop > 0f) {
                         drawRect(Color.Black.copy(alpha = backdrop))
-                        // Subtle breathing radial accent aura behind the centered brand mark, expanding as it lifts off
-                        val accent = com.mochyy.mochymusic.ui.component.AppleMusicAccent
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val auraR = min(size.width, size.height) * (0.42f + 0.34f * f)
-                        drawCircle(
-                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                                0f to accent.copy(alpha = 0.24f * backdrop),
-                                0.55f to accent.copy(alpha = 0.07f * backdrop),
-                                1f to Color.Transparent,
-                                center = center,
-                                radius = auraR,
-                            ),
-                            radius = auraR,
-                            center = center,
-                        )
                     }
-                    // Clean Material 3 pulse ring radiating out as the logo launches toward Home
-                    if (f > 0.01f && f < 0.72f) {
-                        val rp = (f / 0.72f).coerceIn(0f, 1f)
-                        val easeRp = 1f - (1f - rp) * (1f - rp)
+                    // Monochrome concentric sonar rings radiating around the centered Mochy logo
+                    if (backdrop > 0.01f && state.prelude.value >= 0.99f) {
                         val center = Offset(size.width / 2f, size.height / 2f)
-                        val ringR = min(size.width, size.height) * (0.14f + 0.38f * easeRp)
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.22f * (1f - rp) * (1f - rp)),
-                            radius = ringR,
-                            center = center,
-                            style = Stroke(width = (3.5f * (1f - rp) + 1f).dp.toPx()),
-                        )
+                        val minDim = min(size.width, size.height)
+                        val baseR = minDim * 0.145f
+
+                        // Primary crisp inner ring around the centered logo
+                        val primaryIn = smoothstep(0f, 0.18f, s)
+                        val primaryOut = 1f - smoothstep(0f, 0.55f, f)
+                        val primaryAlpha = (0.52f * primaryIn * primaryOut).coerceIn(0f, 1f)
+                        if (primaryAlpha > 0.005f) {
+                            val primaryR = baseR * (0.96f + 0.28f * s + 0.71f * f)
+                            drawCircle(
+                                color = Color.White.copy(alpha = primaryAlpha),
+                                radius = primaryR,
+                                center = center,
+                                style = Stroke(width = 1.35.dp.toPx()),
+                            )
+                        }
+
+                        // Three staggered concentric pulse rings radiating outward smoothly
+                        val offsets = floatArrayOf(0f, 0.22f, 0.44f)
+                        val flightFade = 1f - smoothstep(0.15f, 0.72f, f)
+                        for (i in offsets.indices) {
+                            val raw = ((s * 0.88f + f * 0.55f) - offsets[i]) / 0.78f
+                            if (raw > 0.001f && raw < 1f) {
+                                val inv = 1f - raw
+                                val eased = 1f - inv * inv * inv
+                                val ringR = baseR * 1.02f + (minDim * (0.42f + 0.12f * i)) * eased
+                                val fadeIn = smoothstep(0f, 0.14f, raw)
+                                val fadeOut = inv * inv
+                                val ringAlpha = ((0.34f - 0.06f * i) * fadeIn * fadeOut * flightFade).coerceIn(0f, 1f)
+                                if (ringAlpha > 0.004f) {
+                                    val strokePx = ((1.35f - 0.15f * i) * (1f - 0.45f * raw)).dp.toPx()
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = ringAlpha),
+                                        radius = ringR,
+                                        center = center,
+                                        style = Stroke(width = strokePx),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
         )
@@ -423,12 +455,18 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean) {
                 .graphicsLayer {
                     val baseUnit = SplashIconSize.toPx() / SplashViewport
                     val ratio = frame.unit / baseUnit
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                    translationX = frame.layerTopLeft.x
-                    translationY = frame.layerTopLeft.y
-                    scaleX = ratio
-                    scaleY = ratio
                     val p = state.prelude.value
+                    val s = state.sonar.value
+                    val breath = if (p >= 1f && state.flight.value == 0f && s < 1f) {
+                        0.92f + 0.08f * springOut(s).coerceIn(0f, 1.06f)
+                    } else {
+                        1f
+                    }
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                    translationX = frame.layerTopLeft.x - (breath - 1f) * (Pivot.x - LayerBounds.left) * frame.unit
+                    translationY = frame.layerTopLeft.y - (breath - 1f) * (Pivot.y - LayerBounds.top) * frame.unit
+                    scaleX = ratio * breath
+                    scaleY = ratio * breath
                     val blur = if (p < 1f) preludeLook(p).blur else BlurPeak * bell((state.flight.value - 0.04f) / 0.76f)
                     renderEffect = BlurEffectCache.element(blur * baseUnit)
                 }

@@ -249,6 +249,7 @@ internal fun FlagshipLandscape(
     onChevronPlaced: (Rect) -> Unit,
     onSongInfo: () -> Unit,
     onSwitchLyricsSource: () -> Unit,
+    onTranslate: (() -> Unit)? = null,
     transport: @Composable (Modifier) -> Unit,
     bottom: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
@@ -375,7 +376,7 @@ internal fun FlagshipLandscape(
 
         val showLeftCompactControls = !onTv && (look == CoverLook.SQUARE || look == CoverLook.DISC)
         val compactSide = minOf(
-            maxHeight * 0.47f,
+            maxHeight * 0.39f,
             (leftColWidth - startInset - 36.dp).coerceAtLeast(92.dp),
         )
 
@@ -506,6 +507,10 @@ internal fun FlagshipLandscape(
                         translationY = (1f - p) * 18.dp.toPx()
                     },
             ) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    SongTitles(title = track.title, artist = track.artist, onClick = onSongInfo, compact = true)
+                }
+                Spacer(Modifier.height(4.dp))
                 PlayerProgressSlider(active = sheetShowing && !panelInfoShown, horizontalPadding = 8.dp)
                 Spacer(Modifier.height(2.dp))
                 compactTransport(Modifier.fillMaxWidth())
@@ -605,6 +610,23 @@ internal fun FlagshipLandscape(
         }
 
         // stacked like and chevron buttons in their own right-edge gutter so nothing can overlap them
+        if (!onTv && lyricsMounted && onTranslate != null) {
+            com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton(
+                icon = R.drawable.translate,
+                contentDescription = "Dịch lời bài hát",
+                size = ButtonSize,
+                iconSize = 17.dp,
+                onClick = onTranslate,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 18.dp, end = endInset + 14.dp)
+                    .graphicsLayer {
+                        val p = lyricsProgress()
+                        alpha = p
+                        translationY = (1f - p) * (-10.dp.toPx())
+                    },
+            )
+        }
         if (!onTv) CoverButtons(
             liked = track.liked,
             likeBurst = likeBurst,
@@ -1431,7 +1453,7 @@ private fun CoverButtons(
         PressScaleActionButton(
             icon = if (liked) R.drawable.ic_untitled_heart else R.drawable.ic_untitled_heart_unfill,
             tint = Color.White,
-            containerColor = Color.White.copy(alpha = if (liked) 0.3f else 0.18f),
+            containerColor = if (liked) com.mochyy.mochymusic.ui.component.AppleMusicAccent else Color.White.copy(alpha = 0.18f),
             size = ButtonSize,
             onClick = { likeBurst.likeFromButton(LikeSlot.PLAYER, liked, connection::toggleLike) },
             modifier = Modifier

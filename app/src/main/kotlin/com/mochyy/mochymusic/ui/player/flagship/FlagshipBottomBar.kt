@@ -50,12 +50,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import com.mochyy.mochymusic.ui.component.liquidGlassPress
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -222,9 +226,8 @@ private fun BottomToolButton(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .height(28.dp)
-                .pressShrink(source)
-                .clip(RoundedCornerShape(50))
-                .background(bgColor)
+                .liquidGlassPress(expandedScale = 1.10f, maxTilt = 4f, cornerRadiusFraction = 0.5f)
+                .liquidGlassPillSurface(backgroundColor = bgColor, active = active)
                 .padding(horizontal = 12.dp),
         ) {
             Icon(
@@ -402,7 +405,6 @@ private fun OutputPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.pressShrink(source),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -410,8 +412,8 @@ private fun OutputPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .widthIn(min = 84.dp, max = 160.dp)
                     .height(PillHeight)
-                    .clip(RoundedCornerShape(50))
-                    .background(PillFill)
+                    .liquidGlassPress(expandedScale = 1.08f, maxTilt = 3.5f, cornerRadiusFraction = 0.5f)
+                    .liquidGlassPillSurface(backgroundColor = PillFill, active = false)
                     .padding(horizontal = 11.dp),
             ) {
                 Icon(
@@ -435,6 +437,41 @@ private fun OutputPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 }
+
+private fun Modifier.liquidGlassPillSurface(
+    backgroundColor: Color,
+    active: Boolean,
+): Modifier = this
+    .clip(RoundedCornerShape(50))
+    .background(backgroundColor)
+    .drawWithContent {
+        drawRect(
+            brush = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (active) 0.22f else 0.14f),
+                0.5f to Color.Transparent,
+                1f to Color.White.copy(alpha = 0.05f),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+        drawContent()
+        val strokePx = 1.05.dp.toPx()
+        val half = strokePx / 2f
+        val r = (size.minDimension / 2f - half).coerceAtLeast(0f)
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (active) 0.54f else 0.40f),
+                0.5f to Color.White.copy(alpha = 0.10f),
+                1f to Color.White.copy(alpha = if (active) 0.30f else 0.22f),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+            topLeft = Offset(half, half),
+            size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius(r, r),
+            style = Stroke(width = strokePx),
+        )
+    }
 
 // a little squish under the finger, read while drawing only
 @Composable

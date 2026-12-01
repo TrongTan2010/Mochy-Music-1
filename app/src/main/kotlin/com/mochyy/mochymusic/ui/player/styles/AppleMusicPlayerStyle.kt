@@ -44,13 +44,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -229,19 +232,47 @@ internal fun AppleMusicPlayerStyle(
                         bottom = insets.bottom + 20.dp,
                     ),
             ) {
-                // Top iOS drag grabber pill
-                Box(
-                    modifier = Modifier
-                        .width(40.dp)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.34f))
-                        .clickable(
+                // Top iOS bar: Liquid Glass collapse orb, center grabber pill, and rotation toggle
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LiquidGlassCircleButton(
+                        icon = R.drawable.expand_more,
+                        contentDescription = "Thu gọn",
+                        size = 34.dp,
+                        iconSize = 20.dp,
+                        enabled = !preview,
+                        onClick = { actions.onClose() },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.34f))
+                            .clickable(
+                                enabled = !preview,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.onClose() },
+                    )
+                    val turn = actions.turn
+                    if (turn != null) {
+                        LiquidGlassCircleButton(
+                            icon = R.drawable.screen_rotation,
+                            contentDescription = "Xoay màn hình",
+                            size = 34.dp,
+                            iconSize = 17.dp,
+                            active = turn.isTurned(),
                             enabled = !preview,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { actions.onClose() },
-                )
+                            onClick = { turn.toggle() },
+                        )
+                    } else {
+                        Spacer(Modifier.size(34.dp))
+                    }
+                }
 
                 // Hero Artwork centered in flexible upper stage
                 BoxWithConstraints(
@@ -380,37 +411,27 @@ private fun AppleMusicTitleRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.14f))
-                .clickable(onClick = onToggleLike),
-        ) {
-            Icon(
-                painter = painterResource(if (isLiked) R.drawable.favorite else R.drawable.favorite_border),
-                contentDescription = "Yêu thích",
-                tint = if (isLiked) AppleMusicAccent else Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
+        LiquidGlassCircleButton(
+            icon = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
+            contentDescription = "Yêu thích",
+            size = 36.dp,
+            iconSize = 18.dp,
+            tint = Color.White.copy(alpha = 0.92f),
+            containerColor = Color.White.copy(alpha = 0.14f),
+            active = isLiked,
+            activeColor = AppleMusicAccent,
+            onClick = onToggleLike,
+        )
         Spacer(Modifier.width(10.dp))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.14f))
-                .clickable(onClick = onMenu),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.more_horiz),
-                contentDescription = "Tùy chọn",
-                tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(19.dp),
-            )
-        }
+        LiquidGlassCircleButton(
+            icon = R.drawable.more_horiz,
+            contentDescription = "Tùy chọn",
+            size = 36.dp,
+            iconSize = 19.dp,
+            tint = Color.White.copy(alpha = 0.92f),
+            containerColor = Color.White.copy(alpha = 0.14f),
+            onClick = onMenu,
+        )
     }
 }
 
@@ -597,9 +618,14 @@ private fun AppleBounceButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.84f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 500f),
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 460f),
         label = "appleBtnScale",
+    )
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(120),
+        label = "appleBtnHalo",
     )
     Box(
         contentAlignment = Alignment.Center,
@@ -610,6 +636,18 @@ private fun AppleBounceButton(
                 scaleY = scale
             }
             .clip(CircleShape)
+            .drawBehind {
+                val a = pressAlpha.coerceIn(0f, 1f)
+                if (a > 0.01f) {
+                    drawCircle(color = Color.White.copy(alpha = 0.18f * a))
+                    val strokePx = 1.1.dp.toPx()
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.46f * a),
+                        radius = (size.minDimension / 2f - strokePx / 2f).coerceAtLeast(0f),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -753,42 +791,35 @@ private fun AppleMusicBottomToolbar(
         horizontalArrangement = Arrangement.SpaceEvenly,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        AppleToolbarIcon(
-            iconRes = R.drawable.lyrics,
+        LiquidGlassCircleButton(
+            icon = R.drawable.lyrics,
             contentDescription = "Lời bài hát",
+            size = 44.dp,
+            iconSize = 21.dp,
+            tint = Color.White.copy(alpha = 0.86f),
+            containerColor = Color.White.copy(alpha = 0.12f),
+            expandedScale = 1.18f,
             onClick = onLyrics,
         )
-        AppleToolbarIcon(
-            iconRes = R.drawable.speaker_apple,
+        LiquidGlassCircleButton(
+            icon = R.drawable.speaker_apple,
             contentDescription = "Thiết bị phát",
+            size = 44.dp,
+            iconSize = 21.dp,
+            tint = Color.White.copy(alpha = 0.86f),
+            containerColor = Color.White.copy(alpha = 0.12f),
+            expandedScale = 1.18f,
             onClick = onOutput,
         )
-        AppleToolbarIcon(
-            iconRes = R.drawable.queue_music,
+        LiquidGlassCircleButton(
+            icon = R.drawable.queue_music,
             contentDescription = "Danh sách phát",
+            size = 44.dp,
+            iconSize = 21.dp,
+            tint = Color.White.copy(alpha = 0.86f),
+            containerColor = Color.White.copy(alpha = 0.12f),
+            expandedScale = 1.18f,
             onClick = onQueue,
-        )
-    }
-}
-
-@Composable
-private fun AppleToolbarIcon(
-    iconRes: Int,
-    contentDescription: String,
-    onClick: () -> Unit,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = Color.White.copy(alpha = 0.78f),
-            modifier = Modifier.size(22.dp),
         )
     }
 }

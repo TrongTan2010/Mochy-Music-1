@@ -392,6 +392,8 @@ fun LyricsScreen(
     val suppressEffectsProvider = remember {
         { userScrollingState.value || sheetDragging || currentMorphing }
     }
+    // sharp from the first scroll until the page follows the song again: the blur used to snap back on every lift, and far lines went blank and flickered
+    val holdSharpProvider = remember { { !followPlayback } }
 
     LaunchedEffect(listState) {
         snapshotFlow { userScrollingState.value }.collect { scrolling ->
@@ -497,8 +499,8 @@ fun LyricsScreen(
                     initialValue = 0f,
                     targetValue = distance,
                     animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = 0.86f,
-                        stiffness = 210f,
+                        dampingRatio = 0.82f,
+                        stiffness = 175f,
                     ),
                 ) { value, _ ->
                     val consumed = scrollBy(value - previous)
@@ -859,6 +861,7 @@ fun LyricsScreen(
                                     state = state,
                                     blurStage = blurStage,
                                     suppressEffectsProvider = suppressEffectsProvider,
+                                    holdSharpProvider = holdSharpProvider,
                                     positionProvider = positionProvider,
                                     accentColor = accent,
                                     subLine = shown.subLine,

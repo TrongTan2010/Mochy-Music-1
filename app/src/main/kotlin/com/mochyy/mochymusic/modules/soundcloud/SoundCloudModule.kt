@@ -17,6 +17,7 @@ import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackMatcher
 import com.mochyy.mochymusic.module.TrackQuery
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +44,17 @@ data class SoundCloudTrackItem(
     val playbackCount: Long = 0L,
 )
 
+data class SoundCloudPlaylistItem(
+    val id: String,
+    val title: String,
+    val artworkUrl: String?,
+    val permalinkUrl: String?,
+    val authorName: String?,
+    val authorAvatarUrl: String?,
+    val authorProfileUrl: String?,
+    val tracks: List<SoundCloudTrackItem>,
+)
+
 /**
  * SoundCloud built-in playback source with optional OAuth sign-in.
  * Works without login via dynamically extracted public client_id, and when signed in
@@ -61,18 +73,25 @@ class SoundCloudModule : SourceModule {
         startUrl = "https://soundcloud.com/signin",
         origins = listOf(
             "https://soundcloud.com",
+            "https://www.soundcloud.com",
+            "https://m.soundcloud.com",
             "https://secure.soundcloud.com",
             "https://accounts.google.com",
             "https://appleid.apple.com",
         ),
         sessionOrigins = setOf(
             "https://soundcloud.com",
+            "https://www.soundcloud.com",
+            "https://m.soundcloud.com",
+            "https://secure.soundcloud.com",
             "https://api-v2.soundcloud.com",
+            "https://api-mobi.soundcloud.com",
             "https://api-auth.soundcloud.com",
+            "https://api.soundcloud.com",
         ),
         desktopSite = false,
         title = "Đăng nhập SoundCloud",
-        subtitle = "Đăng nhập để đồng bộ bài hát đã thích và nghe nhạc trực tiếp từ tài khoản SoundCloud của bạn.",
+        subtitle = "Đăng nhập để đồng bộ bài hát đã thích, danh sách phát và nghe nhạc trực tiếp từ tài khoản SoundCloud của bạn.",
     )
 
     private lateinit var host: ModuleHost
@@ -102,21 +121,101 @@ class SoundCloudModule : SourceModule {
 
     fun currentUser(): SoundCloudUser? {
         if (!isUserSignedIn()) return null
-        val username = host.storage.get(KeyUsername)?.takeIf { it.isNotBlank() } ?: return null
+        val username = host.storage.get(KeyUsername)?.takeIf { it.isNotBlank() } ?: "SoundCloud"
         val userId = host.storage.get(KeyUserId).orEmpty()
         val avatar = host.storage.get(KeyAvatarUrl)?.takeIf { it.isNotBlank() }
         return SoundCloudUser(id = userId, username = username, avatarUrl = avatar)
     }
 
-    override fun onSignInHeader(name: String, value: String, url: String): Boolean {
-        val lower = name.lowercase()
-        val token = when {
-            lower == "authorization" -> extractAuthToken(value)
-            lower == "cookie" -> extractCookieToken(value)
-            else -> null
-        } ?: return false
+    fun lastSyncedAtMs(): Long = host.storage.get(KeyLastSyncedAt)?.toLongOrNull() ?: 0L
 
+    fun syncedLikesCount(): Int = host.storage.get(KeySyncedLikesCount)?.toIntOrNull() ?: 0
+
+    fun syncedPlaylistsCount(): Int = host.storage.get(KeySyncedPlaylistsCount)?.toIntOrNull() ?: 0
+
+    fun saveSyncSummary(likesCount: Int, playlistsCount: Int, syncedAtMs: Long) {
+        host.storage.set(KeySyncedLikesCount, likesCount.coerceAtLeast(0).toString())
+        host.storage.set(KeySyncedPlaylistsCount, playlistsCount.coerceAtLeast(0).toString())
+        host.storage.set(KeyLastSyncedAt, syncedAtMs.coerceAtLeast(0L).toString())
+    }
+
+    fun extractCandidateToken(name: String, value: String): Pair<String, String?>? {
+        val lower = name.lowercase()
+        val raw = value.trim()
+        return when (lower) {
+            "authorization" -> when {
+                raw.startsWith("OAuth ", ignoreCase = true) ->
+                    sanitizeCandidateToken(raw.substring(6))?.let { it to "OAuth" }
+                raw.startsWith("Bearer ", ignoreCase = true) ->
+                    sanitizeCandidateToken(raw.substring(7))?.let { it to "Bearer" }
+                else -> null
+            }
+            "cookie" -> extractCookieToken(raw)?.let { it to "OAuth" }
+            "oauth_token" -> when {
+                raw.startsWith("OAuth ", ignoreCase = true) ->
+                    sanitizeCandidateToken(raw.substring(6))?.let { it to "OAuth" }
+                raw.startsWith("Bearer ", ignoreCase = true) ->
+                    sanitizeCandidateToken(raw.substring(7))?.let { it to "Bearer" }
+                else -> sanitizeCandidateToken(raw)?.let { it to "OAuth" }
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Verifies a candidate token against SoundCloud's `/me` endpoint before persisting it.
+     * Tries `OAuth` / `Bearer` Authorization headers and `?oauth_token=` query auth.
+     */
+    fun verifyAndSaveCandidateToken(rawToken: String, preferredScheme: String? = null): SoundCloudUser? {
+        val token = sanitizeCandidateToken(rawToken) ?: return null
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return null
+
+        val firstScheme = if (preferredScheme.equals("Bearer", ignoreCase = true)) "Bearer" else "OAuth"
+        val secondScheme = if (firstScheme == "OAuth") "Bearer" else "OAuth"
+
+        val attempts: List<Triple<String, Map<String, String>, String>> = listOf(
+            Triple(
+                "$ApiBase/me?client_id=${enc(clientId)}",
+                baseApiHeaders + ("Authorization" to "$firstScheme $token"),
+                firstScheme,
+            ),
+            Triple(
+                "$ApiBase/me?client_id=${enc(clientId)}",
+                baseApiHeaders + ("Authorization" to "$secondScheme $token"),
+                secondScheme,
+            ),
+            Triple(
+                "$ApiBase/me?client_id=${enc(clientId)}&oauth_token=${enc(token)}",
+                baseApiHeaders,
+                "Query",
+            ),
+        )
+
+        for ((url, headers, scheme) in attempts) {
+            val resp = runCatching { host.http(HttpRequest(url, headers = headers)) }.getOrNull() ?: continue
+            if (!resp.ok) continue
+            val obj = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: continue
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+            val username = obj.string("username")?.takeIf { it.isNotBlank() }
+                ?: obj.string("full_name")?.takeIf { it.isNotBlank() }
+                ?: obj.string("permalink")?.takeIf { it.isNotBlank() }
+                ?: "SoundCloud"
+            val avatar = upgradeArtwork(obj.string("avatar_url"))
+            host.storage.set(KeyOAuthToken, token)
+            host.storage.set(KeyAuthScheme, scheme)
+            host.storage.set(KeyUserId, id)
+            host.storage.set(KeyUsername, username)
+            host.storage.set(KeyAvatarUrl, avatar)
+            host.storage.set("unreachable", null)
+            return SoundCloudUser(id = id, username = username, avatarUrl = avatar)
+        }
+        return null
+    }
+
+    override fun onSignInHeader(name: String, value: String, url: String): Boolean {
+        val (token, scheme) = extractCandidateToken(name, value) ?: return false
         host.storage.set(KeyOAuthToken, token)
+        if (!scheme.isNullOrBlank()) host.storage.set(KeyAuthScheme, scheme)
         host.storage.set("unreachable", null)
         return true
     }
@@ -149,6 +248,9 @@ class SoundCloudModule : SourceModule {
             if (me != null) {
                 return AccountState.SignedIn("@${me.username}")
             }
+            if (currentUser()?.id.isNullOrBlank()) {
+                return AccountState.Expired("Phiên SoundCloud đã hết hạn, vui lòng đăng nhập lại")
+            }
             return AccountState.SignedIn("Đã đăng nhập SoundCloud")
         }
         return AccountState.SignedIn("$NO_ACCOUNT_LABEL · SoundCloud sẵn sàng")
@@ -157,9 +259,13 @@ class SoundCloudModule : SourceModule {
     /** Signs out the user's SoundCloud OAuth account while keeping public SoundCloud playback working. */
     fun signOutAccount() {
         host.storage.set(KeyOAuthToken, null)
+        host.storage.set(KeyAuthScheme, null)
         host.storage.set(KeyUserId, null)
         host.storage.set(KeyUsername, null)
         host.storage.set(KeyAvatarUrl, null)
+        host.storage.set(KeyLastSyncedAt, null)
+        host.storage.set(KeySyncedLikesCount, null)
+        host.storage.set(KeySyncedPlaylistsCount, null)
         matches.clear()
         misses.clear()
     }
@@ -178,14 +284,16 @@ class SoundCloudModule : SourceModule {
     }
 
     private fun fetchMeInternal(clientId: String): SoundCloudUser? {
-        val url = "$ApiBase/me?client_id=${enc(clientId)}"
+        val url = withAuthQuery("$ApiBase/me?client_id=${enc(clientId)}", includeAuth = true)
         val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
             ?: return currentUser()
+        if (resp.code == 401 || resp.code == 403) return null
         if (!resp.ok) return currentUser()
         val obj = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: return currentUser()
-        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return currentUser()
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return currentUser()
         val username = obj.string("username")?.takeIf { it.isNotBlank() }
             ?: obj.string("full_name")?.takeIf { it.isNotBlank() }
+            ?: obj.string("permalink")?.takeIf { it.isNotBlank() }
             ?: "SoundCloud"
         val avatar = upgradeArtwork(obj.string("avatar_url"))
         host.storage.set(KeyUserId, id)
@@ -199,7 +307,7 @@ class SoundCloudModule : SourceModule {
         if (q.isEmpty()) return emptyList()
         var clientId = obtainClientId(forceRefresh = false) ?: return emptyList()
         var resp = runCatching {
-            host.http(HttpRequest(searchUrl(q, clientId, limit), headers = apiHeaders(includeAuth = true)))
+            host.http(HttpRequest(withAuthQuery(searchUrl(q, clientId, limit), includeAuth = true), headers = apiHeaders(includeAuth = true)))
         }.getOrNull()
 
         if (resp != null && (resp.code == 401 || resp.code == 403)) {
@@ -216,7 +324,7 @@ class SoundCloudModule : SourceModule {
 
     suspend fun fetchTrendingTracks(limit: Int = 25): List<SoundCloudTrackItem> {
         var clientId = obtainClientId(forceRefresh = false) ?: return emptyList()
-        val chartsUrl = "$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}"
+        val chartsUrl = withAuthQuery("$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}", includeAuth = true)
         var resp = runCatching {
             host.http(HttpRequest(chartsUrl, headers = apiHeaders(includeAuth = true)))
         }.getOrNull()
@@ -251,7 +359,7 @@ class SoundCloudModule : SourceModule {
         if (!genreSlug.isNullOrBlank()) {
             var clientId = obtainClientId(forceRefresh = false)
             if (clientId != null) {
-                val url = "$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}"
+                val url = withAuthQuery("$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}", includeAuth = true)
                 var resp = runCatching {
                     host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
                 }.getOrNull()
@@ -281,14 +389,173 @@ class SoundCloudModule : SourceModule {
         val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
         val user = currentUser()?.takeIf { it.id.isNotBlank() } ?: fetchMeInternal(clientId) ?: return emptyList()
         if (user.id.isBlank()) return emptyList()
-        val url = "$ApiBase/users/${enc(user.id)}/track_likes?client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1"
+        val url = withAuthQuery("$ApiBase/users/${enc(user.id)}/track_likes?client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1", includeAuth = true)
         val resp = runCatching {
             host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
         }.getOrNull() ?: return emptyList()
         if (!resp.ok) return emptyList()
-        val parsed = parseNestedTracks(resp.text)
+        val parsed = parseNestedTracks(resp.text, allowShortTracks = true)
         parsed.forEach { rememberDirectTrack(it) }
         return parsed.map { it.toPublicItem() }
+    }
+
+    /** Fetches paginated liked tracks for saving into Mochy's database. */
+    suspend fun fetchAllLikedTracks(maxTracks: Int = 500): List<SoundCloudTrackItem> {
+        if (!isUserSignedIn()) return emptyList()
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val user = currentUser()?.takeIf { it.id.isNotBlank() } ?: fetchMeInternal(clientId) ?: return emptyList()
+        if (user.id.isBlank()) return emptyList()
+
+        val collected = LinkedHashMap<String, SoundCloudTrackItem>()
+        var nextUrl: String? = "$ApiBase/users/${enc(user.id)}/track_likes?client_id=${enc(clientId)}&limit=50&linked_partitioning=1"
+        var page = 0
+
+        while (nextUrl != null && page < 10 && collected.size < maxTracks) {
+            if (page > 0) delay(120)
+            val requestUrl = withAuthQuery(appendClientId(nextUrl, clientId), includeAuth = true)
+            val resp = runCatching {
+                host.http(HttpRequest(requestUrl, headers = apiHeaders(includeAuth = true)))
+            }.getOrNull() ?: break
+            if (!resp.ok) break
+
+            val root = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: break
+            val collection = root["collection"] as? JsonArray ?: break
+            for (element in collection) {
+                val wrapper = element as? JsonObject ?: continue
+                val trackObj = (wrapper["track"] as? JsonObject) ?: wrapper
+                val scTrack = parseTrackObject(trackObj, allowShortTracks = true) ?: continue
+                rememberDirectTrack(scTrack)
+                if (scTrack.catalog.id !in collected) {
+                    collected[scTrack.catalog.id] = scTrack.toPublicItem()
+                    if (collected.size >= maxTracks) break
+                }
+            }
+
+            val rawNext = root.string("next_href")?.takeIf { it.startsWith("$ApiBase/") }
+            nextUrl = if (rawNext != null && rawNext != nextUrl) rawNext else null
+            page++
+        }
+        return collected.values.toList()
+    }
+
+    /** Fetches the signed-in user's owned & liked playlists, hydrating any stub track IDs. */
+    suspend fun fetchUserPlaylists(maxPlaylists: Int = 50): List<SoundCloudPlaylistItem> {
+        if (!isUserSignedIn()) return emptyList()
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val user = currentUser()?.takeIf { it.id.isNotBlank() } ?: fetchMeInternal(clientId) ?: return emptyList()
+        if (user.id.isBlank()) return emptyList()
+
+        val playlistsById = LinkedHashMap<String, SoundCloudPlaylistItem>()
+        val primaryUrl = "$ApiBase/users/${enc(user.id)}/playlists/liked_and_owned?client_id=${enc(clientId)}&limit=50&linked_partitioning=1"
+        val fallbackUrl = "$ApiBase/users/${enc(user.id)}/playlists?client_id=${enc(clientId)}&limit=50&linked_partitioning=1"
+
+        var nextUrl: String? = primaryUrl
+        var usedFallback = false
+        var page = 0
+
+        while (nextUrl != null && page < 4 && playlistsById.size < maxPlaylists) {
+            if (page > 0) delay(120)
+            val requestUrl = withAuthQuery(appendClientId(nextUrl, clientId), includeAuth = true)
+            var resp = runCatching {
+                host.http(HttpRequest(requestUrl, headers = apiHeaders(includeAuth = true)))
+            }.getOrNull()
+
+            if ((resp == null || !resp.ok) && page == 0 && !usedFallback) {
+                usedFallback = true
+                delay(120)
+                val fbRequestUrl = withAuthQuery(fallbackUrl, includeAuth = true)
+                resp = runCatching {
+                    host.http(HttpRequest(fbRequestUrl, headers = apiHeaders(includeAuth = true)))
+                }.getOrNull()
+            }
+            if (resp == null || !resp.ok) break
+
+            val root = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: break
+            val collection = root["collection"] as? JsonArray ?: break
+            for (element in collection) {
+                if (playlistsById.size >= maxPlaylists) break
+                val wrapper = element as? JsonObject ?: continue
+                val plObj = (wrapper["playlist"] as? JsonObject) ?: wrapper
+                if (plObj.string("kind") != "playlist" && plObj["tracks"] !is JsonArray) continue
+
+                val playlistId = (plObj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+                if (playlistId in playlistsById) continue
+                val title = plObj.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+
+                val entries = (plObj["tracks"] as? JsonArray).orEmpty()
+                val fullById = HashMap<String, ScTrack>()
+                val orderedIds = mutableListOf<String>()
+                val missingIds = mutableListOf<String>()
+
+                for (entry in entries) {
+                    val tObj = entry as? JsonObject ?: continue
+                    val tid = (tObj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+                    orderedIds += tid
+                    val cached = directTracks[tid]
+                    if (cached != null) {
+                        fullById[tid] = cached
+                    } else if (tObj["title"] != null && tObj["media"] is JsonObject) {
+                        parseTrackObject(tObj, allowShortTracks = true)?.let { parsed ->
+                            rememberDirectTrack(parsed)
+                            fullById[tid] = parsed
+                        }
+                    } else if (tid !in missingIds) {
+                        missingIds += tid
+                    }
+                }
+
+                if (missingIds.isNotEmpty()) {
+                    fullById.putAll(hydrateTracks(missingIds, clientId))
+                }
+
+                val tracks = orderedIds.distinct().mapNotNull { fullById[it]?.toPublicItem() }
+                if (tracks.isEmpty()) continue
+
+                val plUser = plObj["user"] as? JsonObject
+                val artwork = upgradeArtwork(plObj.string("artwork_url"))
+                    ?: tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+
+                playlistsById[playlistId] = SoundCloudPlaylistItem(
+                    id = playlistId,
+                    title = title,
+                    artworkUrl = artwork,
+                    permalinkUrl = plObj.string("permalink_url"),
+                    authorName = plUser?.string("username")?.takeIf { it.isNotBlank() }
+                        ?: plUser?.string("full_name")?.takeIf { it.isNotBlank() },
+                    authorAvatarUrl = upgradeArtwork(plUser?.string("avatar_url")),
+                    authorProfileUrl = plUser?.string("permalink_url"),
+                    tracks = tracks,
+                )
+            }
+
+            val rawNext = root.string("next_href")?.takeIf { it.startsWith("$ApiBase/") }
+            nextUrl = if (rawNext != null && rawNext != nextUrl) rawNext else null
+            page++
+        }
+        return playlistsById.values.toList()
+    }
+
+    private suspend fun hydrateTracks(ids: List<String>, clientId: String): Map<String, ScTrack> {
+        val hydrated = HashMap<String, ScTrack>(ids.size)
+        for ((chunkIdx, chunk) in ids.distinct().chunked(50).withIndex()) {
+            if (chunkIdx > 0) delay(120)
+            val url = withAuthQuery(
+                "$ApiBase/tracks?ids=${enc(chunk.joinToString(","))}&client_id=${enc(clientId)}",
+                includeAuth = true,
+            )
+            val resp = runCatching {
+                host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
+            }.getOrNull() ?: continue
+            if (!resp.ok) continue
+            val arr = runCatching { json.parseToJsonElement(resp.text) as? JsonArray }.getOrNull() ?: continue
+            for (elem in arr) {
+                val obj = elem as? JsonObject ?: continue
+                val parsed = parseTrackObject(obj, allowShortTracks = true) ?: continue
+                rememberDirectTrack(parsed)
+                hydrated[parsed.catalog.id] = parsed
+            }
+        }
+        return hydrated
     }
 
     /** Direct playback by SoundCloud track ID (used by the dedicated SoundCloud hub screen). */
@@ -297,7 +564,7 @@ class SoundCloudModule : SourceModule {
             ?: return ResolveResult.Unavailable("SoundCloud client_id unavailable")
 
         val scTrack = directTracks[scTrackId] ?: run {
-            val url = "$ApiBase/tracks/${enc(scTrackId)}?client_id=${enc(clientId)}"
+            val url = withAuthQuery("$ApiBase/tracks/${enc(scTrackId)}?client_id=${enc(clientId)}", includeAuth = true)
             var resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
             if (resp != null && (resp.code == 401 || resp.code == 403)) {
                 clientId = obtainClientId(forceRefresh = true)
@@ -308,7 +575,7 @@ class SoundCloudModule : SourceModule {
             if (resp == null || !resp.ok) return ResolveResult.NotFound("SoundCloud track $scTrackId unavailable")
             val obj = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull()
                 ?: return ResolveResult.NotFound("Invalid SoundCloud track response")
-            parseTrackObject(obj)?.also { rememberDirectTrack(it) }
+            parseTrackObject(obj, allowShortTracks = true)?.also { rememberDirectTrack(it) }
                 ?: return ResolveResult.NotFound("SoundCloud track $scTrackId not streamable")
         }
 
@@ -351,7 +618,7 @@ class SoundCloudModule : SourceModule {
         val scTrack = matches[key] ?: run {
             val query = "${TrackMatcher.core(track.title)} ${track.artists.firstOrNull().orEmpty()}".trim()
             var response = runCatching {
-                host.http(HttpRequest(searchUrl(query, clientId!!, 12), headers = apiHeaders(includeAuth = true)))
+                host.http(HttpRequest(withAuthQuery(searchUrl(query, clientId!!, 12), includeAuth = true), headers = apiHeaders(includeAuth = true)))
             }.getOrNull()
 
             // Refresh client_id once if SoundCloud rotated it
@@ -473,11 +740,15 @@ class SoundCloudModule : SourceModule {
         }.getOrNull() ?: return null
         if (!homeResp.ok) return null
 
+        InlineClientIdPattern.find(homeResp.text)?.groupValues?.getOrNull(1)?.let { inlineId ->
+            if (inlineId.length in 16..40) return inlineId
+        }
+
         val scriptUrls = ScriptUrlPattern.findAll(homeResp.text)
             .map { it.groupValues[1] }
             .toList()
             .asReversed()
-            .take(5)
+            .take(12)
 
         for (scriptUrl in scriptUrls) {
             val jsResp = runCatching {
@@ -497,7 +768,7 @@ class SoundCloudModule : SourceModule {
         trackAuthorization: String?,
     ): String? {
         val separator = if ('?' in transcodingUrl) '&' else '?'
-        val url = buildString {
+        val baseUrl = buildString {
             append(transcodingUrl)
             append(separator)
             append("client_id=").append(enc(clientId))
@@ -505,9 +776,11 @@ class SoundCloudModule : SourceModule {
                 append("&track_authorization=").append(enc(trackAuthorization))
             }
         }
-        var resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+        var resp = runCatching {
+            host.http(HttpRequest(withAuthQuery(baseUrl, includeAuth = true), headers = apiHeaders(includeAuth = true)))
+        }.getOrNull()
         if (resp != null && (resp.code == 401 || resp.code == 403) && isUserSignedIn()) {
-            resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+            resp = runCatching { host.http(HttpRequest(baseUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
         }
         if (resp == null || !resp.ok) return null
         val obj = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: return null
@@ -523,17 +796,17 @@ class SoundCloudModule : SourceModule {
         }
     }
 
-    private fun parseNestedTracks(text: String): List<ScTrack> {
+    private fun parseNestedTracks(text: String, allowShortTracks: Boolean = false): List<ScTrack> {
         val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyList()
         val collection = root["collection"] as? JsonArray ?: return emptyList()
         return collection.mapNotNull { element ->
             val wrapper = element as? JsonObject ?: return@mapNotNull null
             val trackObj = (wrapper["track"] as? JsonObject) ?: wrapper
-            parseTrackObject(trackObj)
+            parseTrackObject(trackObj, allowShortTracks = allowShortTracks)
         }
     }
 
-    private fun parseTrackObject(obj: JsonObject): ScTrack? {
+    private fun parseTrackObject(obj: JsonObject, allowShortTracks: Boolean = false): ScTrack? {
         if (obj.string("kind") != "track") return null
         val policy = obj.string("policy").orEmpty()
         // Skip 30-second Go+ previews ("SNIP") and blocked tracks ("BLOCK") unless user is signed in
@@ -543,7 +816,8 @@ class SoundCloudModule : SourceModule {
 
         val durationMs = (obj["duration"] as? JsonPrimitive)?.longOrNull ?: 0L
         val fullDurationMs = (obj["full_duration"] as? JsonPrimitive)?.longOrNull ?: durationMs
-        if (durationMs < 15_000L || (fullDurationMs > 0L && durationMs * 2 < fullDurationMs)) {
+        val minDurationMs = if (allowShortTracks) 3_000L else 15_000L
+        if (durationMs < minDurationMs || (fullDurationMs > 0L && durationMs * 2 < fullDurationMs)) {
             return null
         }
 
@@ -649,29 +923,46 @@ class SoundCloudModule : SourceModule {
 
     private fun oauthToken(): String? = host.storage.get(KeyOAuthToken)?.takeIf { it.isNotBlank() }
 
+    private fun authScheme(): String = host.storage.get(KeyAuthScheme)?.takeIf { it.isNotBlank() } ?: "OAuth"
+
     private fun apiHeaders(includeAuth: Boolean): Map<String, String> {
         val token = if (includeAuth) oauthToken() else null
-        return if (token != null) baseApiHeaders + ("Authorization" to "OAuth $token") else baseApiHeaders
+        val scheme = authScheme()
+        return if (token != null && scheme != "Query") {
+            baseApiHeaders + ("Authorization" to "$scheme $token")
+        } else {
+            baseApiHeaders
+        }
     }
 
-    private fun extractAuthToken(raw: String): String? {
-        val trimmed = raw.trim()
-        val token = when {
-            trimmed.startsWith("OAuth ", ignoreCase = true) -> trimmed.substring(6).trim()
-            trimmed.startsWith("Bearer ", ignoreCase = true) -> trimmed.substring(7).trim()
-            else -> return null
-        }
-        return token.takeIf { it.length >= 10 && !it.equals("null", true) && !it.equals("undefined", true) }
+    private fun withAuthQuery(url: String, includeAuth: Boolean): String {
+        if (!includeAuth || authScheme() != "Query") return url
+        val token = oauthToken() ?: return url
+        if (url.contains("oauth_token=")) return url
+        val sep = if ('?' in url) '&' else '?'
+        return "$url${sep}oauth_token=${enc(token)}"
+    }
+
+    private fun appendClientId(url: String, clientId: String): String {
+        if (url.contains("client_id=")) return url
+        val sep = if ('?' in url) '&' else '?'
+        return "$url${sep}client_id=${enc(clientId)}"
+    }
+
+    private fun sanitizeCandidateToken(raw: String): String? {
+        val token = raw.trim().trim('"')
+        if (token.length < 10) return null
+        if (token.equals("null", ignoreCase = true) || token.equals("undefined", ignoreCase = true)) return null
+        if (token.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) return null
+        return token
     }
 
     private fun extractCookieToken(cookies: String): String? {
         for (pair in cookies.split(';')) {
             val key = pair.substringBefore('=').trim()
             if (key.equals("oauth_token", ignoreCase = true)) {
-                val value = pair.substringAfter('=', "").trim().trim('"')
-                if (value.length >= 10 && !value.equals("null", true) && !value.equals("undefined", true)) {
-                    return value
-                }
+                val value = pair.substringAfter('=', "")
+                sanitizeCandidateToken(value)?.let { return it }
             }
         }
         return null
@@ -716,9 +1007,13 @@ class SoundCloudModule : SourceModule {
         const val OptionMp3 = "mp3"
 
         private const val KeyOAuthToken = "oauth_token"
+        private const val KeyAuthScheme = "auth_scheme"
         private const val KeyUserId = "user_id"
         private const val KeyUsername = "username"
         private const val KeyAvatarUrl = "avatar_url"
+        private const val KeyLastSyncedAt = "last_synced_at"
+        private const val KeySyncedLikesCount = "synced_likes_count"
+        private const val KeySyncedPlaylistsCount = "synced_playlists_count"
 
         private const val ApiBase = "https://api-v2.soundcloud.com"
         private const val ClientIdTtlMs = 6L * 60 * 60 * 1000
@@ -726,6 +1021,7 @@ class SoundCloudModule : SourceModule {
         private const val UnreachableRetryMs = 5L * 60 * 1000
         private const val MaxCacheEntries = 256
 
+        private val InlineClientIdPattern = Regex(""""clientId"\s*:\s*"([A-Za-z0-9]{16,40})"""")
         private val ScriptUrlPattern = Regex("""src="(https://a-v2\.sndcdn\.com/assets/[^"]+\.js)"""")
         private val ClientIdPattern = Regex("""client_id\s*[:=]\s*["']([a-zA-Z0-9]{24,40})["']""")
 
