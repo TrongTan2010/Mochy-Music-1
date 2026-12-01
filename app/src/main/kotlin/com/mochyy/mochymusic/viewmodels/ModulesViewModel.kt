@@ -104,9 +104,12 @@ class ModulesViewModel @Inject constructor(
     val checkingUpdate: StateFlow<String?> = _checkingUpdate.asStateFlow()
 
     init {
-        modules.refresh()
-        // a quiet look for newer copies each time the modules open; each source is only really asked a few times a day
-        viewModelScope.launch { runCatching { registry.checkUpdates(force = false) } }
+        // Offload module discovery/refresh to IO so instantiating ModulesViewModel (e.g. from Home) never blocks the main thread
+        viewModelScope.launch(Dispatchers.IO) {
+            modules.refresh()
+            // a quiet look for newer copies each time the modules open; each source is only really asked a few times a day
+            runCatching { registry.checkUpdates(force = false) }
+        }
     }
 
     /** asks one module's github project or link for a newer copy right now */

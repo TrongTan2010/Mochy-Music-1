@@ -81,6 +81,8 @@ class App : Application(), SingletonImageLoader.Factory {
 
         // Start warming DataStore cache immediately on IO so UI/settings never block the main thread
         PreferencesCache.start(this, applicationScope)
+        // Warm Liquid Glass shader off the main thread so the first Compose frame never stalls compiling AGSL/GLSL
+        com.mochyy.mochymusic.ui.component.BuiltInLiquidGlass.warmUp(applicationScope)
         // Clean up leftover transfer folders off the main thread
         applicationScope.launch(Dispatchers.IO) {
             runCatching { com.mochyy.mochymusic.playback.StoragePlaces.cleanUpLeftovers(this@App) }

@@ -261,7 +261,7 @@ internal fun MiniWavyProgressBar(
         val layerAlpha = (1f - progressProvider() / 0.22f).coerceIn(0f, 1f)
         if (layerAlpha <= 0.01f) return@Canvas
 
-        val c = dockCollapse().coerceIn(0f, 1f)
+        val c = com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f))
         val extraStart = if (pillFrame.merged) 0f else DockOrbClearance.toPx() * c
         val extraEnd = if (pillFrame.merged || !showCollapsedSearch) 0f else DockOrbClearance.toPx() * c
         // Stay cleanly inside the flat bottom chord of the 60dp capsule

@@ -656,9 +656,9 @@ fun MorphingCover(
                 statusTopPx = statusBarTop.toPx(),
                 dpPx = density.density,
                 coverOffset = { currentCoverOffset() },
-                dockShiftPx = { if (pillFrame.merged) 0f else dockOrbClearancePx * dockCollapse().coerceIn(0f, 1f) },
-                dockEndShiftPx = { if (pillFrame.merged || !showCollapsedSearch) 0f else dockOrbClearancePx * dockCollapse().coerceIn(0f, 1f) },
-                compactThreeSlot = { if (pillFrame.merged || !showCollapsedSearch) 0f else dockCollapse().coerceIn(0f, 1f) },
+                dockShiftPx = { if (pillFrame.merged) 0f else dockOrbClearancePx * com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) },
+                dockEndShiftPx = { if (pillFrame.merged || !showCollapsedSearch) 0f else dockOrbClearancePx * com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) },
+                compactThreeSlot = { if (pillFrame.merged || !showCollapsedSearch) 0f else com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) },
             )
         }
     }

@@ -527,6 +527,21 @@ class MainActivity : ComponentActivity() {
         val enableHighRefreshRate by rememberPreference(EnableHighRefreshRateKey, defaultValue = true)
         val context = LocalContext.current
 
+        LaunchedEffect(Unit) {
+            if (getAutoUpdateCheckSetting(context)) {
+                delay(2000L)
+                val channel = com.mochyy.mochymusic.core.updater.updateChannel(context)
+                val release = com.mochyy.mochymusic.core.updater.getLatestRelease(channel).getOrNull()
+                val isAvailable = release != null &&
+                    com.mochyy.mochymusic.core.updater.isNewerThanInstalled(release.version)
+                saveUpdateAvailableState(context, isAvailable)
+
+                if (release != null && isAvailable && getUpdateNotificationsSetting(context)) {
+                    com.mochyy.mochymusic.ui.screens.update.maybeNotifyUpdate(context, release)
+                }
+            }
+        }
+
         // "Keep screen on" (the player's menu, or a chevron button): the phone doesn't sleep while
         // Mochy is on screen. A window flag only holds while the app is in front, which is the point.
         val keepScreenOn by rememberPreference(com.mochyy.mochymusic.constants.KeepScreenOn, defaultValue = false)
@@ -1032,9 +1047,16 @@ class MainActivity : ComponentActivity() {
                                 defaultValue = true,
                             )
                             var dockCollapsed by remember { mutableStateOf(false) }
-                            LaunchedEffect(currentRoute) { dockCollapsed = false }
+                            val dockScrollAccum = remember { floatArrayOf(0f) }
+                            LaunchedEffect(currentRoute) {
+                                dockCollapsed = false
+                                dockScrollAccum[0] = 0f
+                            }
                             LaunchedEffect(playerBottomSheetState.isDismissed) {
-                                if (playerBottomSheetState.isDismissed) dockCollapsed = false
+                                if (playerBottomSheetState.isDismissed) {
+                                    dockCollapsed = false
+                                    dockScrollAccum[0] = 0f
+                                }
                             }
                             val dockCollapseState = animateFloatAsState(
                                 targetValue = if (
@@ -1043,18 +1065,19 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                // Lively iOS 26 elastic spring: soft overshoot on collapse & expand, silky settle
+                                // Crisp iOS 26 spring: smooth elastic finish without bouncing the Mini-Player back into the dock
                                 animationSpec = spring(
-                                    dampingRatio = 0.62f,
-                                    stiffness = 320f,
+                                    dampingRatio = 0.78f,
+                                    stiffness = 340f,
                                     visibilityThreshold = 0.0005f,
                                 ),
                                 label = "dockScrollCollapse",
                             )
                             val dockCollapseProvider = remember(dockCollapseState) { { dockCollapseState.value } }
-                            val dockCollapseScrollConnection = remember {
+                            val dockCollapseScrollConnection = remember(density, dockScrollAccum) {
+                                val collapseThresholdPx = with(density) { 48.dp.toPx() }
+                                val expandThresholdPx = with(density) { 24.dp.toPx() }
                                 object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-                                    private var accum = 0f
                                     override fun onPreScroll(
                                         available: androidx.compose.ui.geometry.Offset,
                                         source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
@@ -1062,16 +1085,19 @@ class MainActivity : ComponentActivity() {
                                         // Only morph/collapse the dock when a song is loaded (mini-player active)
                                         if (playerBottomSheetState.isDismissed) {
                                             if (dockCollapsed) dockCollapsed = false
-                                            accum = 0f
+                                            dockScrollAccum[0] = 0f
                                             return androidx.compose.ui.geometry.Offset.Zero
                                         }
                                         val dy = available.y
                                         if (dy < 0f) {
-                                            accum = if (accum > 0f) dy else accum + dy
-                                            if (accum < -38f) dockCollapsed = true
+                                            // Require deliberate user scroll to collapse so residual fling momentum never collapses on route switches
+                                            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                                                dockScrollAccum[0] = if (dockScrollAccum[0] > 0f) dy else dockScrollAccum[0] + dy
+                                                if (dockScrollAccum[0] < -collapseThresholdPx) dockCollapsed = true
+                                            }
                                         } else if (dy > 0f) {
-                                            accum = if (accum < 0f) dy else accum + dy
-                                            if (accum > 20f) dockCollapsed = false
+                                            dockScrollAccum[0] = if (dockScrollAccum[0] < 0f) dy else dockScrollAccum[0] + dy
+                                            if (dockScrollAccum[0] > expandThresholdPx) dockCollapsed = false
                                         }
                                         return androidx.compose.ui.geometry.Offset.Zero
                                     }
@@ -1237,17 +1263,17 @@ class MainActivity : ComponentActivity() {
                                                     .launchRise(order = 3)
                                                     .graphicsLayer {
                                                         val progress = playerBottomSheetState.progress.coerceIn(0f, 1f)
-                                                        val rawCollapse = dockCollapseProvider() * (1f - progress)
-                                                        if (kotlin.math.abs(rawCollapse) > 0.0005f) {
-                                                            // Aligns the 60dp Mini-Player capsule vertically with the Home & Search Orbs,
-                                                            // keeping a soft elastic overshoot on both collapse and expand
+                                                        val rawCollapse = dockCollapseProvider()
+                                                        val clamped = rawCollapse.coerceIn(0f, 1f) * (1f - progress)
+                                                        val dropT = com.mochyy.mochymusic.ui.component.miniPlayerDropCollapseT(clamped)
+                                                        val overshoot = (rawCollapse - 1f).coerceAtLeast(0f) * (1f - progress)
+                                                        if (dropT > 0.0005f || overshoot > 0.0005f) {
+                                                            // Staggered descent: Mini-Player drops into the dock row only after the dock shrinks to orb width,
+                                                            // and rises clear above the dock before the 4-tab bar widens back open.
                                                             val dropPx = (MiniPlayerHeight + MiniPlayerBottomSpacing + 10.dp).toPx()
-                                                            val elastic = when {
-                                                                rawCollapse > 1f -> 1f + (rawCollapse - 1f) * 0.55f
-                                                                rawCollapse < 0f -> rawCollapse * 0.45f
-                                                                else -> rawCollapse
-                                                            }
-                                                            translationY = dropPx * elastic
+                                                            translationY = dropPx * (dropT + overshoot * 0.35f)
+                                                        } else {
+                                                            translationY = 0f
                                                         }
                                                     },
                                             )
@@ -1532,6 +1558,8 @@ class MainActivity : ComponentActivity() {
 
                     // "share song" from any menu opens here, over the app and the player
                     com.mochyy.mochymusic.ui.player.share.song.SongShareHost()
+
+                    HomeUpdatePrompt(currentRoute = currentRoute)
 
                     // holding the id card on the Mochy page opens this, the card flies into it
                     com.mochyy.mochymusic.ui.screens.profiles.ProfileSheetHost(profileSheet)

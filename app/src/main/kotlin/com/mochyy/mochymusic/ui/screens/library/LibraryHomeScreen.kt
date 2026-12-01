@@ -203,13 +203,6 @@ fun LibraryHomeScreen(
             when (tab) {
                 LibraryTab.All -> {
                     libraryProgressCards(downloads, localImports, openTransfer)
-                    item(key = "soundcloud_hub_card") {
-                        SoundCloudLibraryEntryCard(
-                            onClick = { navController.navigate(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudRoute) },
-                            modifier = Modifier.padding(horizontal = SearchHorizontalPadding),
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                    }
                     libraryAllTab(
                         pinnedItems = pinnedItems,
                         songs = songs,
@@ -463,78 +456,4 @@ private fun playShelf(
             startIndex = startIndex.coerceAtLeast(0),
         ),
     )
-}
-
-@Composable
-private fun SoundCloudLibraryEntryCard(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scOrange = Color(0xFFFF5500)
-    val scOrangeSoft = Color(0xFFFF7A33)
-    val shape = RoundedCornerShape(20.dp)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        scOrange.copy(alpha = 0.22f),
-                        Color(0xFF1C1816),
-                    )
-                )
-            )
-            .border(
-                width = 0.8.dp,
-                color = scOrange.copy(alpha = 0.35f),
-                shape = shape,
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Brush.linearGradient(listOf(scOrange, scOrangeSoft))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.radio),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(21.dp),
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "SoundCloud",
-                fontFamily = com.mochyy.mochymusic.ui.theme.InterFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.5.sp,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Tìm nhạc, thịnh hành & bài đã thích",
-                fontFamily = com.mochyy.mochymusic.ui.theme.InterFontFamily,
-                fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.68f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            painter = painterResource(R.drawable.navigate_next),
-            contentDescription = null,
-            tint = scOrangeSoft,
-            modifier = Modifier.size(20.dp),
-        )
-    }
 }

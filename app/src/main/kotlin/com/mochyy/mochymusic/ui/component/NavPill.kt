@@ -240,11 +240,13 @@ private fun Modifier.navPillGesture(
     if (tabCount == 0) return@pointerInput
     val maxSlot = (tabCount - 1).toFloat()
     var moveJob: Job? = null
+    var liftJob: Job? = null
     var settleJob: Job? = null
     coroutineScope {
         // If pointerInput restarted mid-drag (e.g., tabCount changed), reset any lingering lift/pull.
         if (pill.lift.targetValue != 0f || pill.verticalPullDp.targetValue != 0f || pill.dragVelocity.targetValue != 0f) {
-            launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
+            liftJob?.cancel()
+            liftJob = launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
             launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
             launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
         }
@@ -260,23 +262,24 @@ private fun Modifier.navPillGesture(
                 val startRaw = rawSlotAt(down.position.x)
                 var lastHovered = startRaw.roundToInt().coerceIn(0, tabCount - 1)
                 inGesture = true
-                launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
+                liftJob?.cancel()
+                liftJob = launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
                 moveJob?.cancel()
-                moveJob = launch { pill.dragTo(startRaw.coerceIn(0f, maxSlot)) }
+                moveJob = launch { pill.dragTo(lastHovered.toFloat()) }
 
                 var dragging = false
                 var lifted = false
                 var travelX = 0f
                 var totalDy = 0f
                 var x = down.position.x
-                // Low drag activation threshold so scrubbing feels effortless right away like iOS 26
-                val dragThreshold = viewConfiguration.touchSlop * 0.45f
+                // Balanced drag threshold so normal taps never get hijacked while sideways scrubs still feel instant
+                val dragThreshold = viewConfiguration.touchSlop * 0.75f
 
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) {
-                        lifted = event.type == PointerEventType.Release && !change.isConsumed
+                        lifted = event.type == PointerEventType.Release
                         break
                     }
                     val delta = change.positionChange()
@@ -313,7 +316,8 @@ private fun Modifier.navPillGesture(
                 inGesture = false
 
                 // Finger lifted or gesture ended normally: softly drop lens & reset elastic offsets
-                launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
+                liftJob?.cancel()
+                liftJob = launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
                 launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
                 launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
 
@@ -331,6 +335,10 @@ private fun Modifier.navPillGesture(
                     if (lit in 0 until tabCount) {
                         moveJob = launch { pill.moveTo(lit.toFloat()) }
                     }
+                } else if (lifted && abs(totalDy) > viewConfiguration.touchSlop && abs(totalDy) <= size.height * 0.85f) {
+                    // Finger wiggled vertically past touchSlop (cancelling NavTab.clickable) but released cleanly on the dock
+                    moveJob = launch { pill.moveTo(target.toFloat()) }
+                    onPick(target)
                 } else {
                     moveJob = launch { pill.moveTo(target.toFloat()) }
                     settleJob = launch {
@@ -344,6 +352,7 @@ private fun Modifier.navPillGesture(
             if (inGesture) {
                 // Cancelled mid-drag (e.g., tabCount changed or dock disposed): snap cleanly back to rest
                 moveJob?.cancel()
+                liftJob?.cancel()
                 withContext(NonCancellable) {
                     pill.lift.snapTo(0f)
                     pill.verticalPullDp.snapTo(0f)

@@ -1886,6 +1886,7 @@ fun HomeScreen(
                             ),
                             color = Color.White,
                             maxLines = 1,
+                            modifier = Modifier.launchRise(order = 0, distance = HomeTopBarRise),
                         )
                     }
 
@@ -1991,18 +1992,17 @@ private fun HomeSoundCloudShelf(
     val playerConnection = LocalPlayerConnection.current
     val database = com.mochyy.mochymusic.LocalDatabase.current
     val scope = rememberCoroutineScope()
-    val scModule = remember(modulesViewModel) {
-        modulesViewModel.moduleInstance(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
-            as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
-    }
 
     val initialSnapshot = remember { HomeSoundCloudCache.snapshot }
     var tracks by remember { mutableStateOf(initialSnapshot?.tracks.orEmpty()) }
     var shelfSubtitle by remember { mutableStateOf(initialSnapshot?.subtitle) }
     var loading by remember { mutableStateOf(initialSnapshot == null) }
 
-    LaunchedEffect(scModule) {
-        val mod = scModule ?: run {
+    LaunchedEffect(modulesViewModel) {
+        val mod = withContext(Dispatchers.IO) {
+            modulesViewModel.moduleInstance(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
+                as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
+        } ?: run {
             loading = false
             return@LaunchedEffect
         }

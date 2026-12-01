@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.modules.skin.ActiveGlass
 import com.mochyy.mochymusic.modules.skin.SkinGlassFallback
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -192,6 +193,17 @@ internal object BuiltInLiquidGlass {
     }
 
     private val staticFallback = SkinGlassFallback(sheen = 0.14f)
+
+    /** Pre-compiles or transpiles the Liquid Glass shader on a background thread so cold start never stalls the first frame. */
+    fun warmUp(scope: kotlinx.coroutines.CoroutineScope) {
+        scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                compiledNativeShader
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                compiledFallbackShader
+            }
+        }
+    }
 
     /**
      * Returns a memoized [ActiveGlass] backed by the built-in optical Liquid Glass shader.

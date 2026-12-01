@@ -273,7 +273,7 @@ fun AppNavigationBar(
     val density = LocalDensity.current
     val glassPill = remember(pill, tabCount, density, collapseProgress) {
         { bar: Size ->
-            if (collapseProgress() >= 0.35f) null
+            if (collapseProgress() >= 0.25f) null
             else pill.forGlass(bar, with(density) { NavRowPadding.toPx() }, tabCount, density)
         }
     }
@@ -285,10 +285,10 @@ fun AppNavigationBar(
     val orbIconPainter = coil3.compose.rememberAsyncImagePainter(model = leftOrbScreen.iconIdActive)
     val searchOrbPainter = coil3.compose.rememberAsyncImagePainter(model = Screens.Search.iconIdActive)
     val orbClickable by remember(collapseProgress) {
-        androidx.compose.runtime.derivedStateOf { collapseProgress() >= 0.45f }
+        androidx.compose.runtime.derivedStateOf { collapseProgress() >= 0.55f }
     }
     val searchOrbMounted by remember(collapseProgress, showCollapsedSearch) {
-        androidx.compose.runtime.derivedStateOf { showCollapsedSearch && collapseProgress() > 0.25f }
+        androidx.compose.runtime.derivedStateOf { showCollapsedSearch && collapseProgress() > 0.45f }
     }
 
     val customDockCorner = UiCustomTheme.dockCornerDp.dp
@@ -303,14 +303,16 @@ fun AppNavigationBar(
                 .padding(horizontal = 22.dp, vertical = 8.dp)
                 .align(Alignment.TopStart)
                 // Morphs layout bounds smoothly between full-width 64dp dock and 58dp circular Home orb on the left.
-                // Using exact morphed width ensures touches to the right reach the adjacent compact Mini-Player!
+                // Uses staggered dockWidthCollapseT so the dock shrinks to orb width BEFORE the Mini-Player descends
+                // and widens back ONLY AFTER the Mini-Player has risen clear above it (zero overlap).
                 .layout { measurable, constraints ->
                     val c = collapseProgress().coerceIn(0f, 1f)
+                    val wT = dockWidthCollapseT(c)
                     val fullW = constraints.maxWidth
                     val fullH = NavBarHeight.roundToPx()
                     val orbPx = DockOrbSize.roundToPx()
-                    val targetW = (fullW + (orbPx - fullW) * c).toInt().coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
-                    val targetH = (fullH + (orbPx - fullH) * c).toInt().coerceIn(orbPx, fullH.coerceAtLeast(orbPx))
+                    val targetW = (fullW + (orbPx - fullW) * wT).toInt().coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
+                    val targetH = (fullH + (orbPx - fullH) * wT).toInt().coerceIn(orbPx, fullH.coerceAtLeast(orbPx))
                     val placeable = measurable.measure(Constraints.fixed(targetW, targetH))
                     val topOffset = ((fullH - targetH) / 2f).toInt()
                     layout(targetW, fullH) {
@@ -362,15 +364,15 @@ fun AppNavigationBar(
                     .fillMaxSize()
                     .graphicsLayer {
                         val c = collapseProgress().coerceIn(0f, 1f)
-                        alpha = (1f - c * 2.4f).coerceIn(0f, 1f)
-                        val s = 1f - 0.14f * c
+                        alpha = (1f - c / 0.32f).coerceIn(0f, 1f)
+                        val s = 1f - 0.14f * dockWidthCollapseT(c)
                         scaleX = s
                         scaleY = s
                     }
                     .padding(horizontal = NavRowPadding)
-                    .navHighlight(pill, tabCount) { moduleGlass?.drawsPill != true && collapseProgress() < 0.35f }
+                    .navHighlight(pill, tabCount) { moduleGlass?.drawsPill != true && collapseProgress() < 0.25f }
                     .navPillDrag(pill, tabCount, selectedIndex) { index ->
-                        if (collapseProgress() < 0.45f) {
+                        if (collapseProgress() < 0.35f) {
                             navigationItems.getOrNull(index)?.let { onItemClick(it, index == selectedIndex) }
                         }
                     },
@@ -383,7 +385,7 @@ fun AppNavigationBar(
                         screen = screen,
                         isSelected = screen.route == selectedTabRoute,
                         onItemClick = { s, selected ->
-                            if (collapseProgress() < 0.45f) onItemClick(s, selected)
+                            if (collapseProgress() < 0.35f) onItemClick(s, selected)
                         },
                         onDoubleTap = onSearchDoubleTap.takeIf { screen == Screens.Search },
                         showLabel = !slimNav,
@@ -393,28 +395,30 @@ fun AppNavigationBar(
                 }
             }
 
-            // Collapsed floating left Home/Dock Orb content with soft Luminous Coral glow & elastic pop
+            // Collapsed floating left Home/Dock Orb content anchored to the left 58dp circle so it never drifts across the widening dock
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.CenterStart)
+                    .size(DockOrbSize)
                     .graphicsLayer {
                         val raw = collapseProgress()
                         val c = raw.coerceIn(0f, 1f)
                         val bounce = (raw - 1f).coerceAtLeast(0f)
-                        val vis = ((c - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                        val vis = ((c - 0.48f) / 0.52f).coerceIn(0f, 1f)
                         alpha = vis
-                        val s = 0.62f + 0.38f * vis + 0.85f * bounce
+                        val s = 0.68f + 0.32f * vis + 0.65f * bounce
                         scaleX = s
                         scaleY = s
                     }
                     .drawBehind {
                         val c = collapseProgress().coerceIn(0f, 1f)
-                        if (c > 0.35f) {
+                        val vis = ((c - 0.48f) / 0.52f).coerceIn(0f, 1f)
+                        if (vis > 0.01f) {
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        AppleMusicAccent.copy(alpha = 0.28f * c),
+                                        AppleMusicAccent.copy(alpha = 0.28f * vis),
                                         Color.Transparent,
                                     ),
                                     center = center,
@@ -456,13 +460,13 @@ fun AppNavigationBar(
                         val raw = collapseProgress()
                         val c = raw.coerceIn(0f, 1f)
                         val bounce = (raw - 1f).coerceAtLeast(0f)
-                        val vis = ((c - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                        val vis = ((c - 0.48f) / 0.52f).coerceIn(0f, 1f)
                         alpha = vis
-                        // Springs in from the right with a crisp iOS 26 elastic pop past 1.0x
-                        val s = 0.55f + 0.45f * vis + 0.95f * bounce
+                        // Springs in from the right once the Mini-Player has cleared the right edge
+                        val s = 0.62f + 0.38f * vis + 0.65f * bounce
                         scaleX = s
                         scaleY = s
-                        translationX = (1f - vis) * 16.dp.toPx() - bounce * 24.dp.toPx()
+                        translationX = (1f - vis) * 14.dp.toPx() - bounce * 18.dp.toPx()
                     }
                     .liquidGlassPress(expandedScale = 1.22f, maxTilt = 6.5f, cornerRadiusFraction = 0.5f, enabled = orbClickable)
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
@@ -552,11 +556,13 @@ internal fun RowScope.NavTab(
         Screens.Settings -> "Cài đặt"
     }
 
-    // Live combined highlight: either this tab is selected OR the dragged iOS 26 glass droplet is gliding over it
+    // Live combined highlight: when the glass droplet is lifted, smoothly hand highlight to the focused tab so two tabs never glow red at once.
+    // Read exclusively in graphicsLayer/draw scopes so dragging across dock buttons causes ZERO recompositions.
     val combinedLit = remember(pill, tabIndex, lit) {
         {
             val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
-            maxOf(lit.value, lens)
+            val liftWeight = if (pill != null) 1f - pill.lift.value.coerceIn(0f, 1f) else 1f
+            maxOf(lit.value * liftWeight, lens)
         }
     }
 
@@ -598,21 +604,51 @@ internal fun RowScope.NavTab(
             }
             if (showLabel) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
+                TabLabel(
                     text = labelText,
-                    fontSize = 10.sp,
-                    lineHeight = 11.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = lerp(
-                        Color.White.copy(alpha = UnlitIconAlpha),
-                        AppleMusicAccent,
-                        combinedLit().coerceIn(0f, 1f),
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    isSelected = isSelected,
+                    lit = combinedLit,
                 )
             }
         }
+    }
+}
+
+/** Draw-phase label crossfade so dock scrubbing never triggers composition on NavTab labels. */
+@Composable
+private fun TabLabel(
+    text: String,
+    isSelected: Boolean,
+    lit: () -> Float,
+) {
+    val weight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+    Box(contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            lineHeight = 11.sp,
+            fontWeight = weight,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer {
+                alpha = UnlitIconAlpha * (1f - lit().coerceIn(0f, 1f))
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
+        )
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = AppleMusicAccent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer {
+                alpha = lit().coerceIn(0f, 1f)
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
+        )
     }
 }
 

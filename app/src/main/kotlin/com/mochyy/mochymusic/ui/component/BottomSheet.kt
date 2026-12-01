@@ -389,7 +389,7 @@ fun BottomSheet(
                         .height(state.expandedBound)
                         .graphicsLayer {
                             val p = state.progress.coerceIn(0f, 1f)
-                            val c = if (pillFrame.merged) 0f else dockCollapse().coerceIn(0f, 1f) * (1f - p)
+                            val c = if (pillFrame.merged) 0f else miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
                             val extraStart = DockOrbClearance * c
                             val extraEnd = if (showCollapsedSearch) DockOrbClearance * c else 0.dp
                             sheetClipShape.cr = androidx.compose.ui.unit.lerp(pillCorner, 0.dp, p).toPx()
@@ -407,7 +407,7 @@ fun BottomSheet(
                             // the pill's hairline fades out as it opens (it used to drop in one frame at 5%); the wide bar draws its own round both halves
                             val edge = 1f - p / PillEdgeFadeEnd
                             if (edge > 0f && !pillFrame.merged && moduleGlass?.outline != false) {
-                                val c = dockCollapse().coerceIn(0f, 1f) * (1f - p)
+                                val c = miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
                                 val extraEnd = if (showCollapsedSearch) DockOrbClearance * c else 0.dp
                                 val left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, p) + DockOrbClearance * c).toPx()
                                 val right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, p) + extraEnd).toPx()
@@ -819,7 +819,7 @@ private fun BoxScope.PillShadow(
                 modifier = Modifier
                     .layout { measurable, constraints ->
                         val p = state.progress.coerceIn(0f, 1f)
-                        val c = dockCollapse().coerceIn(0f, 1f) * (1f - p)
+                        val c = miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
                         val leftPx = (pillFrame.start + DockOrbClearance * c).roundToPx()
                         val rightPx = (pillFrame.end + if (showCollapsedSearch) DockOrbClearance * c else 0.dp).roundToPx()
                         val w = (constraints.maxWidth - leftPx - rightPx).coerceAtLeast(1)

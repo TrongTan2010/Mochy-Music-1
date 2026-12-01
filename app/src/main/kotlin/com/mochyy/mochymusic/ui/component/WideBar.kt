@@ -75,6 +75,20 @@ val DockOrbSize = 58.dp
 val DockOrbGap = 8.dp
 val DockOrbClearance = DockOrbSize + DockOrbGap
 
+private fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
+    val t = ((c - start) / (end - start)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Staggered 2-phase dock collapse choreography so the Mini-Player never collides over the 4-tab dock:
+ * - Collapsing (0 -> 1): dock shrinks to left orb (0..0.50), Mini-Player narrows (0.15..0.60), then drops into the row (0.45..1.0).
+ * - Expanding  (1 -> 0): Mini-Player lifts completely clear above the dock row first (1.0..0.45), then the dock widens back (0.50..0.0).
+ */
+internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.50f)
+internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.15f, 0.60f)
+internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.45f, 1f)
+
 /**
  * 0f = full 4-tab dock + full-width Mini-Player stacked above it.
  * 1f = collapsed row: floating glass Home Orb on the left + compact Mini-Player capsule (+ optional Search Orb on the right).

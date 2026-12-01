@@ -15,6 +15,10 @@ import java.net.URL
 const val GithubOwner = "realidkroo"
 const val GithubRepo = "Mochy-Music"
 
+const val UpdateReleasesOwner = "TrongTan2010"
+const val UpdateReleasesRepo = "Mochy-Music-1"
+const val UpdateReleasesRepoUrl = "https://github.com/$UpdateReleasesOwner/$UpdateReleasesRepo"
+
 const val GithubProfileUrl = "https://github.com/$GithubOwner"
 const val GithubRepoUrl = "https://github.com/$GithubOwner/$GithubRepo"
 const val InstagramUrl = "https://www.instagram.com/furfurrfoxx/"
@@ -24,7 +28,7 @@ const val ThreadsUrl = "https://www.threads.net/@furfurrfoxx"
 const val DiscordUrl = "https://discord.gg/NTmqVphbRY"
 
 private const val ReleasesApi =
-    "https://api.github.com/repos/$GithubOwner/$GithubRepo/releases?per_page=20"
+    "https://api.github.com/repos/$UpdateReleasesOwner/$UpdateReleasesRepo/releases?per_page=20"
 
 data class GithubRelease(
     val title: String,
@@ -84,10 +88,7 @@ fun parseFullVersion(text: String): FullVersion {
 
 private const val CacheTtlMillis = 15L * 60L * 1000L
 
-// older releases in this repo are the app under its old id, so "downgrade" to one would add a second app instead
-private val FirstReleaseWithThisId = FullVersion(major = 8, minor = 2, patch = 3)
-
-// from 10.0.0 on the releases are the new mochy (byos, com.mochy.mochymusic), a separate app this one can't update into, so only the migration sheet looks at them
+// from 10.0.0 on the releases are the new mochy (byos, com.mochy.mochymusic), a separate app this one can't update into
 private val FirstNewMochyRelease = FullVersion(major = 10, minor = 0, patch = 0)
 
 /** A release with the version it was parsed to, so it can be compared without parsing again. */
@@ -128,17 +129,33 @@ private suspend fun getReleases(force: Boolean): Result<List<ParsedRelease>> {
 // release only sees releases; nightly sees the prereleases and the releases, and takes the newest of all
 private fun ParsedRelease.inChannel(channel: UpdateChannel) = channel == UpdateChannel.Nightly || !release.isNightly
 
-/** Version/update checks disabled for this build. */
+/** The newest release on [channel], whatever is installed. */
 suspend fun getLatestRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> =
-    Result.success(null)
+    getReleases(force).map { list ->
+        list.filter { it.inChannel(channel) && it.version.copy(buildNumber = 0) < FirstNewMochyRelease }
+            .maxByOrNull { it.version }
+            ?.release
+    }
 
-/** Version/update checks disabled for this build. */
+/** Upstream 10.0.0 migration is not used on this fork. */
 suspend fun getNewMochyRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> =
     Result.success(null)
 
-/** Version/update checks disabled for this build. */
-suspend fun getPreviousRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> =
-    Result.success(null)
+/**
+ * What "Downgrade to" offers, null when there's none: on release, the newest release before the
+ * installed version; on nightly, the nightly before this one.
+ */
+suspend fun getPreviousRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> {
+    val installed = installedFullVersion()
+    return getReleases(force).map { list ->
+        when {
+            channel == UpdateChannel.Release && installedIsNightly -> null
+            channel == UpdateChannel.Release -> list.filter { !it.release.isNightly && it.version < installed }
+            !installedIsNightly -> null
+            else -> list.filter { it.release.isNightly && it.version < installed }
+        }?.maxByOrNull { it.version }?.release
+    }
+}
 
 private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(Dispatchers.IO) {
     runCatching {
@@ -148,7 +165,13 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "mochy-android")
         }
-        val json = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = try {
+            val code = connection.responseCode
+            if (code !in 200..299) error("GitHub returned HTTP $code")
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
         val releases = JSONArray(json)
         val appArch = runCatching { BuildConfig.ARCHITECTURE }.getOrDefault("universal")
 
@@ -162,7 +185,6 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
                 val fullVer = parseFullVersion("$title $tag")
 
                 if (fullVer.major == 0 && fullVer.minor == 0 && fullVer.patch == 0) continue
-                if (fullVer.copy(buildNumber = 0) < FirstReleaseWithThisId) continue
 
                 val displayVersion = if (fullVer.buildNumber > 0) "${fullVer.name} (${fullVer.buildNumber})" else fullVer.name
 
@@ -219,7 +241,7 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
                             tag = tag,
                             version = displayVersion,
                             body = release.optString("body").orEmpty(),
-                            htmlUrl = release.optString("html_url").orEmpty().ifBlank { "$GithubRepoUrl/releases" },
+                            htmlUrl = release.optString("html_url").orEmpty().ifBlank { "$UpdateReleasesRepoUrl/releases" },
                             apkUrl = apkUrl,
                             apkName = apkName,
                             apkSizeBytes = apkSize,
@@ -233,7 +255,13 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
     }
 }
 
-fun isNewerThanInstalled(candidateVersionText: String): Boolean = false
+private fun installedFullVersion(): FullVersion {
+    val parsed = parseFullVersion(BuildConfig.VERSION_NAME)
+    return if (parsed.buildNumber == 0) parsed.copy(buildNumber = BuildConfig.VERSION_CODE) else parsed
+}
+
+fun isNewerThanInstalled(candidateVersionText: String): Boolean =
+    parseFullVersion(candidateVersionText) > installedFullVersion()
 
 suspend fun downloadApk(
     context: Context,
@@ -248,6 +276,9 @@ suspend fun downloadApk(
         if (isDownloaded(context, release, other) && ApkVerifier.verifyUpdateApk(context, target, other)) {
             onProgress(1f)
             return@runCatching target
+        }
+        ApkVerifier.updatesDir(context).listFiles()?.forEach { existing ->
+            if (existing.isFile && existing.name != target.name) runCatching { existing.delete() }
         }
         if (target.exists()) target.delete()
 
