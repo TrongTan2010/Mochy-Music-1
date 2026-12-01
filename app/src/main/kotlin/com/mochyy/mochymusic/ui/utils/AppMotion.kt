@@ -10,6 +10,10 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,10 +36,25 @@ object AppMotion {
 
     private var systemScale by mutableFloatStateOf(1f)
 
+    /** true when Android's ANIMATOR_DURATION_SCALE is turned off (0f). */
+    val isSystemReducedMotion: Boolean
+        get() = systemScale <= 0f
+
+    /** true when either in-app animations are disabled or system ANIMATOR_DURATION_SCALE == 0f. */
+    val isReducedMotion: Boolean
+        get() = !enabled || systemScale <= 0f
+
     /** handed to the window's recomposer, so every animation in the app reads it each frame */
     val durationScale: MotionDurationScale = object : MotionDurationScale {
         override val scaleFactor: Float
-            get() = if (!enabled) 0f else systemScale / speed.coerceAtLeast(0.1f)
+            get() = when {
+                !enabled -> 0f
+                // When the system disables animations (ANIMATOR_DURATION_SCALE == 0f), keep a
+                // 1f scale for our explicit 120ms reduced-motion crossfades in MochyMotionTokens
+                // while skipping spatial bounces/slides everywhere else.
+                systemScale <= 0f -> 1f
+                else -> systemScale / speed.coerceAtLeast(0.1f)
+            }
     }
 
     // keeps android's animator duration scale in step, the way compose's own scale did before we replaced it
@@ -59,22 +78,44 @@ fun animationSpeedLabel(speed: Float): String {
     return "${text}x"
 }
 
-/** [transition], or no transition at all while animations are switched off */
+private fun reducedFadeIn(): EnterTransition =
+    fadeIn(tween(MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
+
+private fun reducedFadeOut(): ExitTransition =
+    fadeOut(tween(MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
+
+/** [transition], a fast 120ms crossfade under system reduced motion, or none while in-app animations are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.motionEnter(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition?,
-): EnterTransition? = if (AppMotion.enabled) transition() else EnterTransition.None
+): EnterTransition? = when {
+    !AppMotion.enabled -> EnterTransition.None
+    AppMotion.isSystemReducedMotion -> reducedFadeIn()
+    else -> transition()
+}
 
-/** [transition], or no transition at all while animations are switched off */
+/** [transition], a fast 120ms crossfade under system reduced motion, or none while in-app animations are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.motionExit(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition?,
-): ExitTransition? = if (AppMotion.enabled) transition() else ExitTransition.None
+): ExitTransition? = when {
+    !AppMotion.enabled -> ExitTransition.None
+    AppMotion.isSystemReducedMotion -> reducedFadeOut()
+    else -> transition()
+}
 
-/** The NavHost's own defaults, which can't be null: [transition], or none while animations are off */
+/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while animations are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.defaultMotionEnter(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition,
-): EnterTransition = if (AppMotion.enabled) transition() else EnterTransition.None
+): EnterTransition = when {
+    !AppMotion.enabled -> EnterTransition.None
+    AppMotion.isSystemReducedMotion -> reducedFadeIn()
+    else -> transition()
+}
 
-/** The NavHost's own defaults, which can't be null: [transition], or none while animations are off */
+/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while animations are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.defaultMotionExit(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition,
-): ExitTransition = if (AppMotion.enabled) transition() else ExitTransition.None
+): ExitTransition = when {
+    !AppMotion.enabled -> ExitTransition.None
+    AppMotion.isSystemReducedMotion -> reducedFadeOut()
+    else -> transition()
+}

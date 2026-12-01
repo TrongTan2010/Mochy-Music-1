@@ -911,6 +911,11 @@ class SoundCloudModule : SourceModule {
         directTracks[value.catalog.id] = value
     }
 
+    fun clearMissFor(track: TrackQuery) {
+        val key = "${track.title}|${track.artists.joinToString(",")}"
+        misses.remove(key)
+    }
+
     private fun rememberMiss(key: String) {
         if (misses.size >= MaxCacheEntries) misses.clear()
         misses[key] = System.currentTimeMillis()

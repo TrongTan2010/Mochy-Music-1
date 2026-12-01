@@ -526,7 +526,7 @@ fun MorphingCover(
     val mirrorsOff = ambientBackdrop && !frostedCover
     val feedsAmbient = ambient != null && !alternateStyle
     if (feedsAmbient && ambient != null) {
-        FollowPicture(ambient, trackInfo.thumbnailUrl)
+        FollowPicture(ambient, trackInfo.thumbnailUrl, trackId = trackInfo.mediaId)
         LaunchedEffect(isVideoActive) { if (!isVideoActive) ambient.endLive() }
     }
     val currentOnVideoShowing by androidx.compose.runtime.rememberUpdatedState(onVideoShowingChange)
@@ -554,8 +554,10 @@ fun MorphingCover(
                     var lastNs = 0L
                     while (currentProgressProvider() < 0.08f) {
                         androidx.compose.runtime.withFrameNanos { now ->
+                            // 30fps is silky-smooth for the tiny 44dp spinning record while cutting redraw overhead on 120Hz screens
+                            if (lastNs != 0L && now - lastNs < 32_000_000L) return@withFrameNanos
                             if (lastNs != 0L) {
-                                val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                                val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
                                 miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
                             }
                             lastNs = now
@@ -799,19 +801,22 @@ fun MorphingCover(
         }
 
         val isEdgeToEdge = coverStyle == PlayerCoverStyle.EDGE_TO_EDGE
-        // a record player stays put when paused: the record stops, the arm says where it is
+        // a record player stays put when paused: the record stops, the arm stays where it is
+        // standard full-player album art bounces 1.0f (playing) <-> 0.88f (paused) with ArtworkBounceSpring
         val targetPauseScale = when {
             coverStyle == PlayerCoverStyle.TURNTABLE -> 1.0f
-            isPlaying -> if (isEdgeToEdge) 1.05f else 1.0f
-            else -> if (isEdgeToEdge) 1.0f else 0.94f
+            isPlaying -> if (isEdgeToEdge) 1.05f else com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+            else -> if (isEdgeToEdge) 1.0f else com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
         }
-        val animatedPauseScale by animateFloatAsState(
+        val animatedPauseScaleState = animateFloatAsState(
             targetValue = targetPauseScale,
-            animationSpec = tween(400, easing = FastOutSlowInEasing),
+            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+            ),
             label = "pauseScale"
         )
         // the moving cover's blurred copy and mirror are drawn behind it zoomed the same, so they meet the sharp one exactly
-        val coverMagnify = remember { { animatedPauseScale } }
+        val coverMagnify = remember(animatedPauseScaleState) { { animatedPauseScaleState.value } }
 
         SheetBackdrop(
             progressProvider = progressProvider,
@@ -869,7 +874,7 @@ fun MorphingCover(
                 animationSpec = tween(650, easing = FastOutSlowInEasing),
                 label = "reflectionKept",
             )
-            val magnify = remember { { animatedPauseScale } }
+            val magnify = remember(animatedPauseScaleState) { { animatedPauseScaleState.value } }
             Box(
                 modifier = Modifier.reflectionLayout(
                     progressProvider = progressProvider,
@@ -939,7 +944,7 @@ fun MorphingCover(
                             translationY = -18.dp.toPx() * hidden
                         }
 
-                        val pauseScale = lerpF(1f, animatedPauseScale, p)
+                        val pauseScale = lerpF(1f, animatedPauseScaleState.value, p)
                         scaleX = pauseScale
                         scaleY = pauseScale
                         val spinWeight = if (miniSpinCover && !isVideoActive) (1f - p / 0.14f).coerceIn(0f, 1f) else 0f

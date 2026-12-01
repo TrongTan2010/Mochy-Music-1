@@ -140,7 +140,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.mochyy.mochymusic.ui.utils.stableStatusBarsPadding
 
-private const val ActiveLineViewportFraction = 0.055f
+private const val ActiveLineViewportFraction = 0.24f
 
 /**
  * Floor under [ActiveLineViewportFraction], and in practice the value that wins: the active line
@@ -498,9 +498,11 @@ fun LyricsScreen(
                 androidx.compose.animation.core.animate(
                     initialValue = 0f,
                     targetValue = distance,
-                    animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = 0.82f,
-                        stiffness = 175f,
+                    animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                        androidx.compose.animation.core.spring(
+                            dampingRatio = 0.86f,
+                            stiffness = 220f,
+                        ),
                     ),
                 ) { value, _ ->
                     val consumed = scrollBy(value - previous)

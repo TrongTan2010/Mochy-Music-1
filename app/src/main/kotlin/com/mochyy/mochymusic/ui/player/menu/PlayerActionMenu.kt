@@ -87,7 +87,10 @@ import com.mochyy.mochymusic.ui.menu.AddToPlaylistDialog
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 
@@ -703,9 +706,14 @@ private fun QuickPlaybackSourceRow(songId: String?, onDismiss: () -> Unit) {
         title = if (isSoundCloud) "Đổi bài này sang YouTube Music" else "Phát bài này bằng SoundCloud",
         enabled = songId != null && !songId.startsWith("LOCAL_"),
         onClick = {
-            service.sourceModules.setEnabled(targetId, true)
-            service.providerSwitch.force(targetId)
+            val connScope = playerConnection.scope
             onDismiss()
+            connScope.launch {
+                withContext(Dispatchers.IO) {
+                    service.sourceModules.setEnabled(targetId, true)
+                }
+                service.providerSwitch.force(targetId, notifyToast = true)
+            }
         },
         trailing = {
             val badgeColor = if (isSoundCloud) Color(0xFFFF5500) else com.mochyy.mochymusic.ui.component.AppleMusicAccent

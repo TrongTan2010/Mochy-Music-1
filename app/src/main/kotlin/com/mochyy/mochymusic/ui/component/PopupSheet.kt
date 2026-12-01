@@ -334,11 +334,14 @@ private const val MaxSheetHeightFraction = 0.86f
  * the default (0.01) ended every animation by snapping the last 1% - ~20px on a tall sheet -
  * which showed as a hitch right as the sheet settled.
  */
-private val PopupSpring = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessLow,
-    visibilityThreshold = 0.0005f,
-)
+private val PopupSpring
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        spring(
+            dampingRatio = 0.88f,
+            stiffness = 420f,
+            visibilityThreshold = 0.0005f,
+        ),
+    )
 
 /** How much the app behind every sheet zooms out. */
 private const val BackdropRecede = 0.08f
@@ -758,13 +761,32 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
                 val index = frames.indexOf(frame)
                 if (index < 0) return@graphicsLayer
                 val depth = frames.depthAbove(index)
-                translationY = frames.restingTopOf(index, metrics) - metrics.layoutTop(frame.heightPx) +
-                    frame.offset * metrics.travel(size.height)
-                val scale = 1f - (1f - RecedeScale) * depth.coerceAtMost(2f)
+                val enter = (1f - frame.offset).coerceIn(0f, 1f)
+                val floatingModal = centred || metrics.floating
+                translationY = if (floatingModal && com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                    frames.restingTopOf(index, metrics) - metrics.layoutTop(frame.heightPx)
+                } else {
+                    frames.restingTopOf(index, metrics) - metrics.layoutTop(frame.heightPx) +
+                        frame.offset * metrics.travel(size.height)
+                }
+                val recedeScale = 1f - (1f - RecedeScale) * depth.coerceAtMost(2f)
+                // Floating/centered popups start from 0.94f + alpha 0f (never 0f scale)
+                val enterScale = if (floatingModal && !com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                    val base = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PopupInitialScale
+                    base + (1f - base) * enter
+                } else {
+                    1f
+                }
+                val scale = recedeScale * enterScale
                 scaleX = scale
                 scaleY = scale
-                alpha = 1f - (depth - 1f).coerceIn(0f, 1f)
-                transformOrigin = TransformOrigin(0.5f, 0f)
+                val baseAlpha = 1f - (depth - 1f).coerceIn(0f, 1f)
+                alpha = if (floatingModal || com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                    baseAlpha * enter
+                } else {
+                    baseAlpha
+                }
+                transformOrigin = if (floatingModal) TransformOrigin.Center else TransformOrigin(0.5f, 0f)
                 this.shape = shape
                 clip = true
             }

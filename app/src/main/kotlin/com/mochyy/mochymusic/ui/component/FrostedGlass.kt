@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.constants.ChromeGlassStyle
 import com.mochyy.mochymusic.constants.ChromeGlassStyleKey
 import com.mochyy.mochymusic.constants.DisableBlurKey
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
 
@@ -40,9 +41,20 @@ import com.mochyy.mochymusic.utils.rememberPreference
 /** How much of the chrome colour covers the blurred app. */
 private const val FrostTintAlpha = 0.68f
 
-/** Specular rim thickness in real pixels for Liquid Glass capsules. */
-private const val ChromeOutlineWidthPx = 2.4f
-private val ChromeOutlineStroke = Stroke(ChromeOutlineWidthPx)
+/** Minimum dark translucent tint alpha when blur is unavailable (API < 31 or blur off) so text keeps >= 4.5:1 WCAG contrast. */
+private const val FallbackHighContrastAlpha = 0.88f
+
+/** Specular rim thickness (0.75.dp) for floating Liquid Glass capsules, with a single cached Stroke per density. */
+private val ChromeOutlineWidth = MochyMotionTokens.LiquidGlassSpecularBorderWidth
+private var cachedOutlineWidthPx = -1f
+private var cachedOutlineStroke = Stroke(2.25f)
+private fun chromeOutlineStrokeFor(widthPx: Float): Stroke {
+    if (widthPx != cachedOutlineWidthPx) {
+        cachedOutlineWidthPx = widthPx
+        cachedOutlineStroke = Stroke(widthPx)
+    }
+    return cachedOutlineStroke
+}
 private val ChromeOutlineBrush = Brush.verticalGradient(
     0f to Color.White.copy(alpha = 0.38f),
     0.45f to Color.White.copy(alpha = 0.10f),
@@ -136,18 +148,27 @@ fun FrostedChromeGlass(
     val color = if (pureBlack) Color.Black else GlassChromeColor
     // the grain only matters on the finer, high quality glass
     val grain = LocalBlurQuality.current == com.mochyy.mochymusic.constants.BlurQuality.HIGH
+    val (blurOff) = rememberPreference(DisableBlurKey, defaultValue = false)
+    val liveBlurActive = !blurOff && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val tintAlpha = if (liveBlurActive) {
+        UiCustomTheme.glassOpacity.coerceIn(0.32f, 0.92f)
+    } else {
+        // Older APIs / blur disabled: translucent dark fallback guaranteeing >= 4.5:1 contrast for icons & labels
+        maxOf(UiCustomTheme.glassOpacity, FallbackHighContrastAlpha).coerceIn(FallbackHighContrastAlpha, 0.94f)
+    }
     Box(
         modifier = modifier.drawWithContent {
             drawContent()
             drawRect(brush = LiquidGlassSheenBrush)
-            if (grain) drawRect(brush = FrostGrainBrush, alpha = FrostGrainAlpha)
+            if (grain && liveBlurActive) drawRect(brush = FrostGrainBrush, alpha = FrostGrainAlpha)
         }
     ) {
         GlassPillBackground(
             state = state,
+            // Fixed blur radius on API 31+ (never animated per frame)
             blurRadius = { GlassChromeBlurRadius },
-            tint = color.copy(alpha = UiCustomTheme.glassOpacity.coerceIn(0.32f, 0.92f)),
-            foundationColor = color,
+            tint = color.copy(alpha = tintAlpha),
+            foundationColor = if (liveBlurActive) color else color.copy(alpha = FallbackHighContrastAlpha),
             accentWash = accentWash,
             // Only reaches the margin's outer edge now, too far out to show.
             tileMode = android.graphics.Shader.TileMode.CLAMP,
@@ -193,17 +214,19 @@ fun DrawScope.drawChromeOutline(
     alpha: Float = 1f,
 ) {
     val safeAlpha = alpha.coerceIn(0f, 1f)
-    if (safeAlpha <= 0f || size.width <= ChromeOutlineWidthPx || size.height <= ChromeOutlineWidthPx) return
-    val half = ChromeOutlineWidthPx / 2f
+    val outlineWidthPx = ChromeOutlineWidth.toPx()
+    if (safeAlpha <= 0f || size.width <= outlineWidthPx || size.height <= outlineWidthPx) return
+    val half = outlineWidthPx / 2f
+    val outlineStroke = chromeOutlineStrokeFor(outlineWidthPx)
     val outlineTopLeft = Offset(topLeft.x + half, topLeft.y + half)
-    val outlineSize = Size(size.width - ChromeOutlineWidthPx, size.height - ChromeOutlineWidthPx)
+    val outlineSize = Size(size.width - outlineWidthPx, size.height - outlineWidthPx)
     val outlineCorner = CornerRadius((cornerRadius - half).coerceAtLeast(0f))
     drawRoundRect(
         brush = ChromeOutlineBrush,
         topLeft = outlineTopLeft,
         size = outlineSize,
         cornerRadius = outlineCorner,
-        style = ChromeOutlineStroke,
+        style = outlineStroke,
         alpha = safeAlpha,
     )
     if (UiCustomTheme.dynamicDockColor && UiCustomTheme.detectedSongDockTint != null) {
@@ -214,7 +237,7 @@ fun DrawScope.drawChromeOutline(
             topLeft = outlineTopLeft,
             size = outlineSize,
             cornerRadius = outlineCorner,
-            style = ChromeOutlineStroke,
+            style = outlineStroke,
         )
     }
 }

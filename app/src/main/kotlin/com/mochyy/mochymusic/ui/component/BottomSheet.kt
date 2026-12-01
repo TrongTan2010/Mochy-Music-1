@@ -75,6 +75,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.constants.NavigationBarAnimationSpec
+import com.mochyy.mochymusic.ui.utils.AppMotion
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
@@ -84,11 +86,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 
-// iOS 26 fluid sheet spring: snappy response with a soft organic settle
-private val PlayerSheetAnimationSpec = spring<Dp>(
-    dampingRatio = 0.84f,
-    stiffness = 320f
-)
+// Apple Music fluid sheet spring via shared motion tokens (interruptible, reduced-motion aware)
+private val PlayerSheetAnimationSpec
+    get() = MochyMotionTokens.dpSpec(MochyMotionTokens.PlayerMorphDpSpring)
 
 /**
  * How far past the touch slop a drag has to go, summed over the whole drag, before the sheet
@@ -200,6 +200,10 @@ fun BottomSheet(
     onTouchActivity: ((touching: Boolean) -> Unit)? = null,
     // false while what's on the open sheet handles every swipe itself; the sheet then leaves them all alone
     dragsWhenOpen: () -> Boolean = { true },
+    /** Progress where secondary full-player controls begin fading in while opening (default: final 35%). */
+    contentRevealStart: Float = MochyMotionTokens.PlayerSecondaryRevealStart,
+    /** Progress floor where secondary controls finish fading out immediately when pulling down. */
+    contentCollapseFadeFloor: Float = MochyMotionTokens.PlayerSecondaryCollapseFadeFloor,
     sharedContent: @Composable (BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -756,8 +760,18 @@ fun BottomSheet(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-
-                                    alpha = ((state.progress.coerceIn(0f, 1f) - 0.25f) / 0.60f).coerceIn(0f, 1f)
+                                    val p = state.progress.coerceIn(0f, 1f)
+                                    alpha = if (AppMotion.isReducedMotion) {
+                                        ((p - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                                    } else if (!state.isExpandedOrExpanding || state.isHeld) {
+                                        // Fade secondary controls out immediately on pull-down so they never overlap morphing text/cover
+                                        val span = (1f - contentCollapseFadeFloor).coerceAtLeast(0.05f)
+                                        ((p - contentCollapseFadeFloor) / span).coerceIn(0f, 1f)
+                                    } else {
+                                        // Fade secondary controls in only during the final 35% of opening
+                                        val span = (1f - contentRevealStart).coerceAtLeast(0.05f)
+                                        ((p - contentRevealStart) / span).coerceIn(0f, 1f)
+                                    }
                                 }
                         ) {
                             content()
@@ -1039,10 +1053,17 @@ class BottomSheetState(
         isHeld = false
         val distance = abs((target - from).value)
         val toward = if (target < from) -velocity else velocity
-        // critically damped: at least as quick as the finger was going, so it never overshoots and never stalls
+        // Interruptible PlayerMorphSpring (0.86f / 360f); fast flicks raise stiffness so they never stall
         val omega = maxOf(SettleOmega, if (distance > 0.5f && toward > 0f) toward / distance else 0f)
             .coerceAtMost(MaxSettleOmega)
-        val spec = spring<Dp>(dampingRatio = 1f, stiffness = omega * omega)
+        val spec = if (AppMotion.isReducedMotion) {
+            MochyMotionTokens.ReducedMotionDpTween
+        } else {
+            spring<Dp>(
+                dampingRatio = MochyMotionTokens.PlayerMorphDpSpring.dampingRatio,
+                stiffness = maxOf(MochyMotionTokens.PlayerMorphDpSpring.stiffness, omega * omega),
+            )
+        }
         coroutineScope.launch { animatable.animateTo(target, spec, initialVelocity = velocity.dp) }
     }
 

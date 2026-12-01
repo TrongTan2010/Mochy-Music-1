@@ -42,6 +42,7 @@ import com.mochyy.mochymusic.ui.component.LocalDockCollapseProgress
 import com.mochyy.mochymusic.ui.component.LocalDockCollapsedSearchEnabled
 import com.mochyy.mochymusic.ui.component.MiniPillFrame
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
+import com.mochyy.mochymusic.ui.component.damageBoundary
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.abs
@@ -88,7 +89,9 @@ private fun rememberWaveClock(active: Boolean, running: Boolean): WaveClockState
                         break
                     }
                     withFrameMillis { now ->
-                        val dt = if (lastMs == 0L) 0.016f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.05f)
+                        // Cap ambient Mini-Player waves/equalizer to ~30fps: silky smooth to the eye while cutting GPU redraws by 50-75%
+                        if (lastMs != 0L && now - lastMs < 32L) return@withFrameMillis
+                        val dt = if (lastMs == 0L) 0.033f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.06f)
                         val curTarget = if (runningState) 1f else 0f
                         val cur = state.scale
                         if (abs(curTarget - cur) > 0.002f) {
@@ -138,6 +141,9 @@ internal fun MiniM3TonalWave(
     val heightPx = with(density) { pillFrame.height.toPx() }
     val pathFront = remember { Path() }
     val pathBack = remember { Path() }
+    val crestStroke = remember(density) {
+        Stroke(width = with(density) { 1.3.dp.toPx() }, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
 
     Canvas(
         modifier = Modifier
@@ -153,6 +159,7 @@ internal fun MiniM3TonalWave(
                     placeable.place(left, 0)
                 }
             }
+            .damageBoundary()
     ) {
         val layerAlpha = (1f - progressProvider() / 0.22f).coerceIn(0f, 1f)
         if (layerAlpha <= 0.01f) return@Canvas
@@ -167,9 +174,9 @@ internal fun MiniM3TonalWave(
         val liveScale = (0.18f + 0.82f * waveScale).coerceIn(0f, 1f)
         val ampBack = 2.5.dp.toPx() * liveScale
         val ampFront = 3.2.dp.toPx() * liveScale
-        val steps = 40
+        val steps = 24
 
-        // Soft back echo wave tucked near the bottom edge
+        // Soft back echo wave tucked near the bottom edge (zero Brush allocation per frame)
         val backBaseY = h * 0.80f
         val backWaveLen = 48.dp.toPx()
         pathBack.reset()
@@ -184,12 +191,7 @@ internal fun MiniM3TonalWave(
         pathBack.close()
         drawPath(
             path = pathBack,
-            brush = Brush.verticalGradient(
-                0f to accent.copy(alpha = (0.12f + 0.10f * waveScale) * layerAlpha),
-                1f to accent.copy(alpha = 0.02f * layerAlpha),
-                startY = h * 0.70f,
-                endY = h,
-            ),
+            color = accent.copy(alpha = (0.09f + 0.07f * waveScale) * layerAlpha),
         )
 
         // Front tonal wave with delicate glowing crest along the bottom rim
@@ -205,19 +207,14 @@ internal fun MiniM3TonalWave(
         drawPath(
             path = pathFront,
             color = accent.copy(alpha = (0.20f + 0.34f * waveScale) * layerAlpha),
-            style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = crestStroke,
         )
         pathFront.lineTo(w, h)
         pathFront.lineTo(0f, h)
         pathFront.close()
         drawPath(
             path = pathFront,
-            brush = Brush.verticalGradient(
-                0f to accent.copy(alpha = (0.18f + 0.14f * waveScale) * layerAlpha),
-                1f to accent.copy(alpha = 0.04f * layerAlpha),
-                startY = h * 0.74f,
-                endY = h,
-            ),
+            color = accent.copy(alpha = (0.13f + 0.09f * waveScale) * layerAlpha),
         )
     }
 }
@@ -251,12 +248,17 @@ internal fun MiniWavyProgressBar(
     val dockCollapse = LocalDockCollapseProgress.current
     val showCollapsedSearch = LocalDockCollapsedSearchEnabled.current
     val wavePath = remember { Path() }
+    val density = LocalDensity.current
+    val waveStroke = remember(density) {
+        Stroke(width = with(density) { 2.4.dp.toPx() }, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
 
     Canvas(
         modifier = Modifier
             .zIndex(3f)
             .fillMaxWidth()
             .height(pillFrame.height)
+            .damageBoundary()
     ) {
         val layerAlpha = (1f - progressProvider() / 0.22f).coerceIn(0f, 1f)
         if (layerAlpha <= 0.01f) return@Canvas
@@ -288,7 +290,7 @@ internal fun MiniWavyProgressBar(
             if (wavy && waveScale > 0.01f && drawableLen > 2.dp.toPx()) {
                 val wavelength = 12.dp.toPx()
                 val amplitude = 2.6.dp.toPx() * waveScale
-                val step = 1.3.dp.toPx()
+                val step = 2.6.dp.toPx()
                 wavePath.reset()
                 var px = 0f
                 var first = true
@@ -308,7 +310,7 @@ internal fun MiniWavyProgressBar(
                 drawPath(
                     path = wavePath,
                     color = accent.copy(alpha = 0.96f * layerAlpha),
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    style = waveStroke,
                 )
             } else {
                 drawLine(
@@ -354,28 +356,26 @@ internal fun MiniWaveEqualizerBars() {
     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
     val waveClock = rememberWaveClock(active = true, running = isPlaying)
     val accent = AppleMusicAccent
-    Canvas(modifier = Modifier.size(width = 9.5.dp, height = 9.5.dp)) {
+    Canvas(modifier = Modifier.size(width = 9.5.dp, height = 9.5.dp).damageBoundary()) {
         val barW = 2.dp.toPx()
         val gap = (size.width - barW * 3f) / 2f
         val p = (waveClock.clockMs % 100_000L) / 1000f * 6.5f
-        val heights = if (isPlaying) {
-            floatArrayOf(
-                0.35f + 0.62f * abs(sin(p)),
-                0.30f + 0.70f * abs(sin(p * 1.25f + 1.4f)),
-                0.35f + 0.58f * abs(sin(p * 0.9f + 2.7f)),
-            )
-        } else {
-            floatArrayOf(0.28f, 0.45f, 0.28f)
-        }
-        for (i in 0..2) {
-            val h = (size.height * heights[i]).coerceAtLeast(barW)
-            val x = i * (barW + gap)
+        val cr = CornerRadius(barW / 2f, barW / 2f)
+        val barColor = if (isPlaying) accent else Color.White.copy(alpha = 0.45f)
+        val h0 = if (isPlaying) 0.35f + 0.62f * abs(sin(p)) else 0.28f
+        val h1 = if (isPlaying) 0.30f + 0.70f * abs(sin(p * 1.25f + 1.4f)) else 0.45f
+        val h2 = if (isPlaying) 0.35f + 0.58f * abs(sin(p * 0.9f + 2.7f)) else 0.28f
+        val drawBar = { idx: Int, ratio: Float ->
+            val h = (size.height * ratio).coerceAtLeast(barW)
             drawRoundRect(
-                color = if (isPlaying) accent else Color.White.copy(alpha = 0.45f),
-                topLeft = Offset(x, size.height - h),
+                color = barColor,
+                topLeft = Offset(idx * (barW + gap), size.height - h),
                 size = Size(barW, h),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                cornerRadius = cr,
             )
         }
+        drawBar(0, h0)
+        drawBar(1, h1)
+        drawBar(2, h2)
     }
 }

@@ -69,6 +69,7 @@ import com.mochyy.mochymusic.ui.component.agslRenderEffect
 import com.mochyy.mochymusic.ui.component.createAgslShader
 import com.mochyy.mochymusic.ui.component.damageBoundary
 import com.mochyy.mochymusic.ui.component.setAgslUniform
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 
 enum class LyricsLineState { ACTIVE, UPCOMING, PAST, DEFAULT }
 
@@ -132,9 +133,9 @@ internal fun blurEffectForRadius(radius: Float): androidx.compose.ui.graphics.Re
         .also { BlurEffectCache[step] = it }
 }
 
-private const val UpcomingAlpha = 0.5f
-private const val PastAlpha = 0.24f
-private const val DefaultAlpha = 0.38f
+private const val UpcomingAlpha = MochyMotionTokens.LyricInactiveAlpha
+private const val PastAlpha = MochyMotionTokens.LyricInactiveAlpha
+private const val DefaultAlpha = MochyMotionTokens.LyricInactiveAlpha
 
 /** How bright a line rests in [state]. The lyrics share starts its flying copy from here too. */
 internal fun restingAlphaOf(state: LyricsLineState): Float = when (state) {
@@ -144,12 +145,12 @@ internal fun restingAlphaOf(state: LyricsLineState): Float = when (state) {
     LyricsLineState.DEFAULT -> DefaultAlpha
 }
 
-/** How big a line rests in [state]: the line being sung is zoomed in a little. */
+/** How big a line rests in [state]: active line sits at 1.0f, resting lines at 0.94f anchored to TransformOrigin(0f, 0.5f). */
 internal fun restingScaleOf(state: LyricsLineState): Float = when (state) {
-    LyricsLineState.ACTIVE -> 1.06f
-    LyricsLineState.UPCOMING -> 0.98f
-    LyricsLineState.PAST -> 0.93f
-    LyricsLineState.DEFAULT -> 0.95f
+    LyricsLineState.ACTIVE -> MochyMotionTokens.LyricActiveScale
+    LyricsLineState.UPCOMING -> MochyMotionTokens.LyricInactiveScale
+    LyricsLineState.PAST -> MochyMotionTokens.LyricInactiveScale
+    LyricsLineState.DEFAULT -> MochyMotionTokens.LyricInactiveScale
 }
 
 /** The text style of a line without its karaoke sweep, from the theme's [base]. */
@@ -268,35 +269,42 @@ fun LyricsGlowLine(
 
     // every ease below starts only when its target changes and stays as State<Float> so animations
     // invalidate draw/graphicsLayer without recomposing the entire lyric row at 60-120 Hz
-    val animSpec = tween<Float>(durationMillis = 600)
-    val alphaState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetAlpha, animSpec)
-    val scaleState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetScale, animSpec)
+    val fadeSpec = MochyMotionTokens.floatSpec(
+        tween(durationMillis = 260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+    )
+    val scaleSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.PlayerMorphSpring)
+    val alphaState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetAlpha, fadeSpec)
+    val scaleState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetScale, scaleSpec)
     // how sung the line is: the wave's strength, and the plain copy's share while it soft-lights
     val waveAmplitudeState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(
         target = if (state == LyricsLineState.ACTIVE) 1f else 0f,
-        spec = animSpec,
+        spec = fadeSpec,
     )
 
     // Only lines without word timing move as a whole; word-synced ones rise word by word.
     val wholeLineRise = wordMotion && entry.words.isNullOrEmpty()
     val dropState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(
         target = if (state == LyricsLineState.ACTIVE || !wholeLineRise) 0f else 1f,
-        spec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessVeryLow,
+        spec = MochyMotionTokens.floatSpec(
+            androidx.compose.animation.core.spring(
+                dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessVeryLow,
+            ),
         ),
     )
 
     val blurRadiusState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(
         target = BlurStageRadii[blurStage.coerceIn(0, BlurStageRadii.lastIndex)],
-        spec = tween(durationMillis = 350),
+        spec = fadeSpec,
     )
 
     val baseColor = LocalContentColor.current
     // eased with the alpha and scale, and read only while drawing so the fade doesn't recompose the line every frame
     val lineColor = com.mochyy.mochymusic.ui.utils.animateColorOnChange(
         target = if (state == LyricsLineState.ACTIVE) Color.White else baseColor,
-        spec = tween(durationMillis = 600),
+        spec = MochyMotionTokens.colorSpec(
+            tween(durationMillis = 260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        ),
     )
     val textColor = remember(lineColor) { ColorProducer { lineColor.value } }
     val unsungAlpha = if (blend != null) TintedUnsungAlpha else ActiveUnsungAlpha

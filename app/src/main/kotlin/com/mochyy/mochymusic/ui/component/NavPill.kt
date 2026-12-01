@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import com.mochyy.mochymusic.ui.utils.smoothFrames
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -51,9 +52,9 @@ private val NavHighlightGap = 4.dp
 // half the gap is the row's padding and half is inside each slot, so the pill sits as far from the ends as from the top and bottom
 internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 
-// iOS 26 Liquid Glass droplet springs: front edge shoots ahead with elastic overshoot while back edge stretches smoothly behind
-private val NavHighlightLead = spring<Float>(dampingRatio = 0.68f, stiffness = 540f)
-private val NavHighlightTrail = spring<Float>(dampingRatio = 0.72f, stiffness = 240f)
+// Floating Liquid Glass tab pill slide springs backed by MochyMotionTokens.DockSlideSpring (0.88f / 420f)
+private val NavHighlightLead = MochyMotionTokens.DockSlideSpring
+private val NavHighlightTrail = spring<Float>(dampingRatio = 0.88f, stiffness = 320f)
 
 // Direct 1:1 elastic finger tracking while scrubbing across dock buttons (lead clings to finger, trail creates liquid inertia)
 private val DragLeadSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 1450f)
@@ -123,8 +124,10 @@ internal class NavPillState(initial: Int) {
     // the new tab's page is built on the frame the pill is moving, so its springs run on capped frames and glide through that instead of jumping
     suspend fun moveTo(target: Float) = smoothFrames {
         val movingRight = target > (start.value + end.value) / 2f
-        launch { start.animateTo(target, if (movingRight) NavHighlightTrail else NavHighlightLead) }
-        end.animateTo(target, if (movingRight) NavHighlightLead else NavHighlightTrail)
+        val leadSpec = MochyMotionTokens.floatSpec(NavHighlightLead)
+        val trailSpec = MochyMotionTokens.floatSpec(NavHighlightTrail)
+        launch { start.animateTo(target, if (movingRight) trailSpec else leadSpec) }
+        end.animateTo(target, if (movingRight) leadSpec else trailSpec)
     }
 
     // Direct elastic follow while a finger actively scrubs across dock buttons
@@ -140,8 +143,9 @@ internal class NavPillState(initial: Int) {
 internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     val pill = remember { NavPillState(selectedIndex) }
     LaunchedEffect(selectedIndex) {
+        val fadeSpec = MochyMotionTokens.floatSpec(tween(180))
         if (selectedIndex < 0) {
-            smoothFrames { pill.shown.animateTo(0f, tween(200)) }
+            smoothFrames { pill.shown.animateTo(0f, fadeSpec) }
             return@LaunchedEffect
         }
         val target = selectedIndex.toFloat()
@@ -150,7 +154,7 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
             pill.start.snapTo(target)
             pill.end.snapTo(target)
         }
-        launch { smoothFrames { pill.shown.animateTo(1f, tween(200)) } }
+        launch { smoothFrames { pill.shown.animateTo(1f, fadeSpec) } }
         pill.moveTo(target)
     }
     return pill

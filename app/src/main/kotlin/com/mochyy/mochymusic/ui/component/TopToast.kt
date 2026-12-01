@@ -136,13 +136,22 @@ fun TopToastHost(modifier: Modifier = Modifier) {
             targetState = toast,
             contentKey = { it?.id },
             transitionSpec = {
-                (
-                    slideInVertically(spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium)) { -it - 40 } +
-                        fadeIn(tween(160)) +
-                        scaleIn(tween(320, easing = ToastEase), initialScale = 0.92f)
-                    ) togetherWith (
-                    slideOutVertically(tween(260, easing = ToastEase)) { -it - 40 } + fadeOut(tween(200))
-                    ) using SizeTransform(clip = false) { _, _ -> tween(1) }
+                if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                    fadeIn(tween(com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ReducedMotionCrossfadeMillis)) togetherWith
+                        fadeOut(tween(com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ReducedMotionCrossfadeMillis)) using
+                        SizeTransform(clip = false) { _, _ -> tween(1) }
+                } else {
+                    (
+                        slideInVertically(spring(dampingRatio = 0.86f, stiffness = 420f)) { -it - 40 } +
+                            fadeIn(tween(160)) +
+                            scaleIn(
+                                animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockSlideSpring,
+                                initialScale = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PopupInitialScale,
+                            )
+                        ) togetherWith (
+                        slideOutVertically(tween(220, easing = ToastEase)) { -it - 40 } + fadeOut(tween(180))
+                        ) using SizeTransform(clip = false) { _, _ -> tween(1) }
+                }
             },
             // full width, top-centred: with nothing left to show the box shrinks, and an exiting pill
             // would otherwise be re-aligned into the shrinking box and jump sideways before it leaves

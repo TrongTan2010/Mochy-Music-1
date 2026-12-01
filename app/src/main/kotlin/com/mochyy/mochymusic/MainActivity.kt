@@ -1065,11 +1065,9 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                // Crisp iOS 26 spring: smooth elastic finish without bouncing the Mini-Player back into the dock
-                                animationSpec = spring(
-                                    dampingRatio = 0.78f,
-                                    stiffness = 340f,
-                                    visibilityThreshold = 0.0005f,
+                                // Smooth DockSlideSpring (0.88f / 420f) with 120ms crossfade fallback on reduced motion
+                                animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockSlideSpring,
                                 ),
                                 label = "dockScrollCollapse",
                             )
@@ -1346,7 +1344,7 @@ class MainActivity : ComponentActivity() {
                                             } else 0f
                                             if (p > 0.001f) {
                                                 val eased = p * p * (3f - 2f * p)
-                                                val motionOn = com.mochyy.mochymusic.ui.utils.AppMotion.enabled
+                                                val motionOn = !com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion
                                                 val scale = if (motionOn) 1f - 0.065f * eased else 1f - 0.06f * p
                                                 scaleX = scale
                                                 scaleY = scale
@@ -2051,11 +2049,15 @@ private fun DynamicAccentColorDriver() {
     }
     val smoothActiveAccent by androidx.compose.animation.animateColorAsState(
         targetValue = targetActiveAccent,
-        animationSpec = tween(durationMillis = 550),
+        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.colorSpec(
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.AmbientColorTween,
+        ),
         label = "dynamicSongAccent",
     )
     androidx.compose.runtime.SideEffect {
-        com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor = smoothActiveAccent
+        if (com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor.toArgb() != smoothActiveAccent.toArgb()) {
+            com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor = smoothActiveAccent
+        }
     }
 }
 

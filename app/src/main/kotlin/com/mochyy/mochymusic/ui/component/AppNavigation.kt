@@ -60,6 +60,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.size
 import com.mochyy.mochymusic.LocalGlassState
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 
 @Immutable
 private data class NavItemState(
@@ -536,8 +537,7 @@ internal fun RowScope.NavTab(
     val lastTap = remember { longArrayOf(0L) }
     val lit = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        // iOS 26 SF-Symbol spring bounce when a tab lights up
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 440f),
+        animationSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.DockSlideSpring),
         label = "nav_tab_lit"
     )
 
@@ -570,7 +570,7 @@ internal fun RowScope.NavTab(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .pressBounce(interactionSource, pressedScale = 0.88f)
+            .pressBounce(interactionSource, pressedScale = MochyMotionTokens.TactilePressedScale)
             .clickable(
                 interactionSource = interactionSource,
                 indication = RemoteFocus,

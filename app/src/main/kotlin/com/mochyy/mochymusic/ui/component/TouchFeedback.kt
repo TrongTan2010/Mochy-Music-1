@@ -27,6 +27,8 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.ui.utils.AppMotion
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import kotlinx.coroutines.launch
 
 /** the pressed row from the Figma: #1E1E1E on the black pages, and the same lift on any darker colour */
@@ -172,24 +174,27 @@ fun Modifier.backdropClick(onClick: () -> Unit = {}): Modifier =
 @Composable
 fun Modifier.pressBounce(
     interactionSource: InteractionSource,
-    pressedScale: Float = 0.88f,
+    pressedScale: Float = MochyMotionTokens.TactilePressedScale,
 ): Modifier {
     val scale = remember { Animatable(1f) }
     LaunchedEffect(interactionSource, pressedScale) {
         var pressed = 0
         interactionSource.interactions.collect { interaction ->
+            if (AppMotion.isReducedMotion) {
+                if (scale.value != 1f) scale.snapTo(1f)
+                return@collect
+            }
             when (interaction) {
                 is PressInteraction.Press -> {
                     pressed++
-                    launch { scale.animateTo(pressedScale, spring(dampingRatio = 0.95f, stiffness = 1400f)) }
+                    launch { scale.animateTo(pressedScale, MochyMotionTokens.TactilePressSpring) }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     pressed = (pressed - 1).coerceAtLeast(0)
                     if (pressed == 0) {
                         launch {
-                            if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(55))
-                            // Confident iOS 26 tactile recovery: single crisp overshoot and silky settle
-                            scale.animateTo(1f, spring(dampingRatio = 0.54f, stiffness = 460f))
+                            if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(45))
+                            scale.animateTo(1f, MochyMotionTokens.TactilePressSpring)
                         }
                     }
                 }

@@ -100,7 +100,6 @@ internal fun AppleMusicPlayerStyle(
     val tones = rememberStyleTones()
     val track = rememberStyleTrack()
     val ambient = rememberAmbientColors()
-    FollowPicture(ambient, track.artwork)
     val backdropClock = rememberBackdropClock(running = !preview)
 
     val transport = connection?.uiState?.transportState?.collectAsState()?.value
@@ -111,6 +110,7 @@ internal fun AppleMusicPlayerStyle(
     val isPlaying = transport?.isPlaying == true
     val isLiked = currentSong?.song?.liked == true
     val mediaId = currentSong?.id ?: connection?.mediaMetadata?.value?.id
+    FollowPicture(ambient, track.artwork, trackId = mediaId)
     val sourceBadge = remember(mediaId, playingFromMap) {
         val from = mediaId?.let { playingFromMap[it] }
         when {
@@ -123,12 +123,19 @@ internal fun AppleMusicPlayerStyle(
     val durationMs = (progressState?.duration ?: 0L).coerceAtLeast(0L)
     val rawPositionMs = (progressState?.position ?: 0L).coerceAtLeast(0L)
 
-    // Hero cover gently scales up when playing and settles back when paused (signature Apple Music spring)
-    val coverScale by animateFloatAsState(
-        targetValue = if (isPlaying || preview) 1f else 0.86f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+    // Hero cover bounces 1.0f (playing) <-> 0.88f (paused) via ArtworkBounceSpring; read inside graphicsLayer for 0 recompositions
+    val coverScaleState = animateFloatAsState(
+        targetValue = if (isPlaying || preview) {
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+        } else {
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
+        },
+        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+        ),
         label = "appleCoverBreath",
     )
+    val coverScaleProvider = remember(coverScaleState) { { coverScaleState.value } }
 
     StyleFrame(
         preview = preview,
@@ -176,7 +183,7 @@ internal fun AppleMusicPlayerStyle(
                 ) {
                     AppleMusicHeroCover(
                         artworkUrl = track.artwork,
-                        scale = coverScale,
+                        scaleProvider = coverScaleProvider,
                         modifier = Modifier
                             .fillMaxHeight(0.84f)
                             .aspectRatio(1f),
@@ -285,7 +292,7 @@ internal fun AppleMusicPlayerStyle(
                     val coverSize = minOf(maxWidth, maxHeight)
                     AppleMusicHeroCover(
                         artworkUrl = track.artwork,
-                        scale = coverScale,
+                        scaleProvider = coverScaleProvider,
                         modifier = Modifier.size(coverSize),
                     )
                 }
@@ -336,7 +343,7 @@ internal fun AppleMusicPlayerStyle(
 @Composable
 private fun AppleMusicHeroCover(
     artworkUrl: String?,
-    scale: Float,
+    scaleProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(com.mochyy.mochymusic.ui.component.UiCustomTheme.playerCoverCornerDp.dp)
@@ -344,8 +351,9 @@ private fun AppleMusicHeroCover(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleProvider()
+                scaleX = s
+                scaleY = s
             }
             .shadow(
                 elevation = 24.dp,

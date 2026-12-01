@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +58,10 @@ import com.mochyy.mochymusic.ui.player.menu.LocalMenuSheetClose
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.player.menu.MenuSheetSurface
 import com.mochyy.mochymusic.utils.rememberPreference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 
 private val YouTubeQualities = listOf(AudioQuality.AUTO, AudioQuality.HIGH, AudioQuality.MEDIUM, AudioQuality.LOW)
@@ -79,10 +83,19 @@ fun ForceProviderSheet(currentProviderId: String?, onDismiss: () -> Unit) {
     val entries by modules.entries.collectAsState()
     val state by service.providerSwitch.state.collectAsState()
     val (youTubeQuality, setYouTubeQuality) = rememberPreference(AudioQualityKey, AudioQuality.AUTO.name)
+    val sheetScope = rememberCoroutineScope()
     // only what's switched on (and signed in) is offered: a provider that's off couldn't play it anyway
     val providers = remember(order, youTubeOn, entries) { order.filter { modules.isUsable(it) } }
+    val providerMeta = remember(providers, entries) {
+        providers.associateWith { id ->
+            val module = modules.module(id)
+            val choice = module?.choices?.firstOrNull { it.id.contains("quality", ignoreCase = true) }
+            val picked = choice?.let { c -> modules.picks(id)[c.id] ?: c.options.firstOrNull()?.id }
+            Triple(modules.nameOf(id), choice, picked)
+        }
+    }
 
-    LaunchedEffect(Unit) { modules.refresh() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { modules.refresh() } }
     DisposableEffect(Unit) { onDispose { service.providerSwitch.acknowledge() } }
 
     MenuSheetSurface(onDismiss = onDismiss, wrapHeight = true) { _ ->
@@ -109,12 +122,10 @@ fun ForceProviderSheet(currentProviderId: String?, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 SwitchStatus(state, nameOf = modules::nameOf)
                 providers.forEach { id ->
-                    val module = modules.module(id)
-                    val choice = module?.choices?.firstOrNull { it.id.contains("quality", ignoreCase = true) }
-                    val picked = choice?.let { c -> modules.picks(id)[c.id] ?: c.options.firstOrNull()?.id }
+                    val (name, choice, picked) = providerMeta[id] ?: Triple(modules.nameOf(id), null, null)
                     ProviderChoiceRow(
                         providerId = id,
-                        name = modules.nameOf(id),
+                        name = name,
                         isCurrent = id == currentProviderId,
                         busy = state is ProviderSwitchState.Working,
                         options = when {
@@ -124,10 +135,16 @@ fun ForceProviderSheet(currentProviderId: String?, onDismiss: () -> Unit) {
                         },
                         selectedOption = if (id == SourceModules.YouTubeId) youTubeQuality else picked,
                         onPick = { option ->
-                            if (option != null) {
-                                if (id == SourceModules.YouTubeId) setYouTubeQuality(option) else choice?.let { modules.setPick(id, it.id, option) }
+                            sheetScope.launch {
+                                if (option != null) {
+                                    if (id == SourceModules.YouTubeId) {
+                                        setYouTubeQuality(option)
+                                    } else {
+                                        choice?.let { c -> withContext(Dispatchers.IO) { modules.setPick(id, c.id, option) } }
+                                    }
+                                }
+                                service.providerSwitch.force(id)
                             }
-                            service.providerSwitch.force(id)
                         },
                     )
                     Spacer(Modifier.height(8.dp))

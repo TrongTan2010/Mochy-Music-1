@@ -139,9 +139,15 @@ fun StyleLyricsPage(
             val endInset = safeInsets.calculateEndPadding(direction)
             val bottomInset = safeInsets.calculateBottomPadding()
 
-            val coverScale by animateFloatAsState(
-                targetValue = if (isPlaying) 1f else 0.90f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+            val coverScaleState = animateFloatAsState(
+                targetValue = if (isPlaying) {
+                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+                } else {
+                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
+                },
+                animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+                ),
                 label = "styleLyricsCoverBreath",
             )
             val coverShape = RoundedCornerShape(UiCustomTheme.playerCoverCornerDp.dp)
@@ -176,8 +182,9 @@ fun StyleLyricsPage(
                             modifier = Modifier
                                 .size(coverSide)
                                 .graphicsLayer {
-                                    scaleX = coverScale
-                                    scaleY = coverScale
+                                    val s = coverScaleState.value
+                                    scaleX = s
+                                    scaleY = s
                                 }
                                 .shadow(
                                     elevation = 22.dp,

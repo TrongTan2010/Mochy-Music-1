@@ -5843,6 +5843,38 @@ class MusicService :
         // offline: no provider is asked; the song plays if it's cached, and is skipped if not.
         // An imported file is never looked for online, even one whose file has gone missing.
         if (com.mochyy.mochymusic.utils.OfflineMode.isOn || mediaId.startsWith("LOCAL_")) return null
+        forcedRoutes[mediaId]?.let { forced ->
+            if (forced.providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) {
+                val ytId = forced.youtubeVideoId
+                if (ytId == null) return youTubeRoute(mediaId)
+                val ytData = withContext(Dispatchers.IO) {
+                    YTPlayerUtils.playerResponseForPlayback(
+                        ytId,
+                        audioQuality = audioQuality,
+                        connectivityManager = connectivityManager,
+                        preferStudio = studioForVideos,
+                    ).getOrNull()
+                }
+                if (ytData != null) {
+                    val youTube = com.mochyy.mochymusic.modules.SourceModules.YouTubeId
+                    val cacheKey = "${ModuleCacheKeyPrefix}$youTube|$ytId"
+                    moduleStreamHeaders[cacheKey] = ytData.streamHeaders
+                    resolvedSourceIds[mediaId] = youTube
+                    forgetModuleFacts(mediaId)
+                    notePlayingFrom(mediaId, PlayingFrom(youTube, "YouTube Music"))
+                    return com.mochyy.mochymusic.playback.custom.CustomStreamResult(
+                        streamUrl = ytData.streamUrl,
+                        source = "YouTube Music",
+                        cacheKey = cacheKey,
+                    )
+                }
+                forcedRoutes.remove(mediaId)
+            } else {
+                forcedModuleStream(mediaId, forced)?.let { return it }
+                // the picked provider doesn't have it any more: the usual order takes over
+                forcedRoutes.remove(mediaId)
+            }
+        }
         if (mediaId.startsWith("SC_")) {
             val scModule = sourceModules.module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
                 as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
@@ -5861,12 +5893,6 @@ class MusicService :
                 }
             }
             throw com.mochyy.mochymusic.playback.custom.NoProviderException("Không thể phát bài hát này từ SoundCloud")
-        }
-        forcedRoutes[mediaId]?.let { forced ->
-            if (forced.providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) return youTubeRoute(mediaId)
-            forcedModuleStream(mediaId, forced)?.let { return it }
-            // the picked provider doesn't have it any more: the usual order takes over
-            forcedRoutes.remove(mediaId)
         }
         val skip = recentFailures(mediaId)
         // a fresh lookup: a notice from one that never got to play no longer holds
@@ -5981,20 +6007,54 @@ class MusicService :
 
         override fun resumePlayback() = player.play()
 
-        override suspend fun resolve(providerId: String, mediaId: String): ForcedRoute? = withContext(Dispatchers.IO) {
+        override fun providerName(providerId: String): String = sourceModules.nameOf(providerId)
+
+        override fun notifySwitchStatus(message: String) {
+            com.mochyy.mochymusic.ui.component.TopToaster.show(message)
+        }
+
+        override suspend fun resolve(providerId: String, mediaId: String): ResolveOutcome = withContext(Dispatchers.IO) {
             if (providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) {
-                YTPlayerUtils.playerResponseForPlayback(mediaId, null, audioQuality, connectivityManager).getOrNull()
-                    ?: return@withContext null
-                return@withContext ForcedRoute(providerId, null)
+                val directYtId = if (!mediaId.startsWith("SC_")) com.mochyy.mochymusic.utils.youtubeIdOrNull(mediaId) else null
+                val targetYtId = directYtId ?: run {
+                    val track = trackQueryOf(mediaId) ?: return@withContext ResolveOutcome.NotFound
+                    val query = "${track.title} ${track.artists.firstOrNull().orEmpty()}".trim()
+                    if (query.isBlank()) return@withContext ResolveOutcome.NotFound
+                    val songs = YouTube.search(query, YouTube.SearchFilter.FILTER_SONG)
+                        .getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
+                    songs.firstOrNull()?.id ?: return@withContext ResolveOutcome.NotFound
+                }
+                YTPlayerUtils.playerResponseForPlayback(targetYtId, null, audioQuality, connectivityManager).getOrNull()
+                    ?: return@withContext ResolveOutcome.RetryableError
+                return@withContext ResolveOutcome.Found(
+                    ForcedRoute(providerId, null, youtubeVideoId = if (directYtId == null) targetYtId else null)
+                )
             }
-            val module = sourceModules.module(providerId) ?: return@withContext null
-            resolveWith(module, mediaId)?.let { ForcedRoute(providerId, it) }
+            val module = sourceModules.module(providerId) ?: return@withContext ResolveOutcome.NotFound
+            val track = trackQueryOf(mediaId) ?: return@withContext ResolveOutcome.NotFound
+            if (module is com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule) {
+                module.clearMissFor(track)
+            }
+            when (val result = module.resolve(track, sourceModules.picks(module.info.id))) {
+                is com.mochyy.mochymusic.module.ResolveResult.Found -> {
+                    val stream = com.mochyy.mochymusic.modules.security.ModuleUrlGuard.sanitizeStream(result.stream)
+                        ?.takeIf { com.mochyy.mochymusic.modules.DeviceDecoders.canPlay(it) }
+                        ?: return@withContext ResolveOutcome.NotFound
+                    ResolveOutcome.Found(ForcedRoute(providerId, stream))
+                }
+                is com.mochyy.mochymusic.module.ResolveResult.NotFound -> ResolveOutcome.NotFound
+                else -> ResolveOutcome.RetryableError
+            }
         }
 
         override fun switchTo(mediaId: String, route: ForcedRoute, play: Boolean) {
             forcedRoutes[mediaId] = route
             failedSources.remove(mediaId)
             failedSourcesAt.remove(mediaId)
+            songUrlCache.remove(mediaId)
+            if (route.providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId && route.youtubeVideoId == null) {
+                bypassCacheForQualityChange.add(mediaId)
+            }
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             // stopping releases the song's source; preparing again fetches it, now from the picked provider
