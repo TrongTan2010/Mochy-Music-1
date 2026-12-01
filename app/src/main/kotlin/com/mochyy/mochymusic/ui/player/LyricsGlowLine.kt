@@ -116,6 +116,25 @@ private const val BlurQuantStepPx = 0.5f
 private val BlurEffectCache: Array<androidx.compose.ui.graphics.RenderEffect?> =
     arrayOfNulls((BlurStageRadii.max() / BlurQuantStepPx).toInt() + 2)
 
+/** Dedicated cached Gaussian RenderEffect pool (API 31+, DECAL) for wide Apple Music lyric glow halos. */
+private const val GlowBlurMaxPx = 48
+private val GlowBlurEffectCache: Array<androidx.compose.ui.graphics.RenderEffect?> =
+    arrayOfNulls(GlowBlurMaxPx + 1)
+
+internal fun glowBlurEffectForRadius(radiusPx: Float): androidx.compose.ui.graphics.RenderEffect? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radiusPx <= 0.5f) return null
+    val step = radiusPx.roundToInt().coerceIn(1, GlowBlurMaxPx)
+    GlowBlurEffectCache[step]?.let { return it }
+    val r = step.toFloat()
+    return android.graphics.RenderEffect
+        .createBlurEffect(r, r, android.graphics.Shader.TileMode.DECAL)
+        .asComposeRenderEffect()
+        .also { GlowBlurEffectCache[step] = it }
+}
+
+/** Room around active lyric text so wide Gaussian glow halos fade smoothly to 0 without box clipping. */
+private val GlowBleed = 20.dp
+
 // a lyric line's or a note's own blur, so it goes with element blur switched off
 internal fun blurEffectForRadius(radius: Float): androidx.compose.ui.graphics.RenderEffect? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radius <= 0.05f) return null
@@ -358,16 +377,25 @@ fun LyricsGlowLine(
         lineHeightStyle = if (hasRuby) rubyLineHeightStyle(rubyPlacement) else null,
         textAlign = textAlign,
     ).withLetterMotionFeatures(wordMotion)
-    // Luminous Apple Music glow color blending crisp white with subtle album accent tint
+    // Authentic Apple Music optical glow: crisp luminous white warmed subtly with album accent (18%)
     val glowStrength = com.mochyy.mochymusic.ui.component.UiCustomTheme.lyricsGlowStrength
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val activeGlowColor = remember(accentColor) {
-        androidx.compose.ui.graphics.lerp(Color.White, accentColor, 0.25f)
+        androidx.compose.ui.graphics.lerp(Color.White, accentColor, 0.18f)
     }
-    val activeTextShadow = remember(activeGlowColor, glowStrength) {
+    val activeTextShadow = remember(activeGlowColor, glowStrength, density) {
         if (glowStrength <= 0.02f) null else androidx.compose.ui.graphics.Shadow(
-            color = activeGlowColor.copy(alpha = (0.58f * glowStrength).coerceIn(0f, 0.85f)),
+            color = activeGlowColor.copy(alpha = (0.50f * glowStrength).coerceIn(0f, 0.82f)),
             offset = Offset.Zero,
-            blurRadius = (18f * glowStrength).coerceIn(4f, 26f),
+            blurRadius = with(density) { (5.5.dp.toPx() * glowStrength).coerceIn(6f, 28f) },
+        )
+    }
+    val legacyLineGlowShadow = remember(activeGlowColor, glowStrength, density) {
+        if (glowStrength <= 0.02f || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) null
+        else androidx.compose.ui.graphics.Shadow(
+            color = activeGlowColor.copy(alpha = (0.78f * glowStrength).coerceIn(0f, 0.95f)),
+            offset = Offset.Zero,
+            blurRadius = with(density) { (12.dp.toPx() * glowStrength).coerceIn(12f, 44f) },
         )
     }
     // kept above the sweep/plain switch, so the line already has its bold breaks the moment it goes plain again
@@ -490,6 +518,7 @@ fun LyricsGlowLine(
                 baseColor = unsungColor,
 
                 highlightColor = Color.White,
+                glowColor = activeGlowColor,
                 // The reading is drawn below, in one place for both paths. It used to move into
                 // the karaoke block when the line went active (above any backing vocal, and at a
                 // dimmer colour) and back out when it ended, so it jumped every line change.
@@ -505,14 +534,45 @@ fun LyricsGlowLine(
             // active line moves. Needs its own layout capture — the karaoke path's holder only
             // exists while the sweep is running.
             val plainLayout = remember(leadText) { arrayOfNulls<TextLayoutResult>(1) }
-            // Expand bleed room around active line-synced text so soft glow shadow never clips into a box
+            val lineGlowColorProducer = remember(activeGlowColor) { ColorProducer { activeGlowColor } }
+            val showLineGlow = litOrLingering && glowStrength > 0.02f
+            // Apple Music dual-layer optical halo behind active line-synced lyrics (true Gaussian RenderEffect on API 31+)
             Box(
-                modifier = if (state == LyricsLineState.ACTIVE && activeTextShadow != null) {
-                    Modifier.layerBleed(MotionBleed).padding(MotionBleed)
+                modifier = if (showLineGlow) {
+                    Modifier.layerBleed(GlowBleed).padding(GlowBleed)
                 } else {
                     Modifier
                 },
             ) {
+                if (showLineGlow) {
+                    BasicText(
+                        text = steadyWrap.text,
+                        style = leadStyle.copy(
+                            fontWeight = effectiveSungWeight,
+                            shadow = legacyLineGlowShadow,
+                        ),
+                        color = lineGlowColorProducer,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier
+                            .layerBleed(GlowBleed)
+                            .graphicsLayer {
+                                val suppressed = suppressEffectsProvider()
+                                val amp = waveAmplitudeState.value
+                                val strength = com.mochyy.mochymusic.ui.component.UiCustomTheme.lyricsGlowStrength
+                                alpha = if (suppressed || strength <= 0.02f) {
+                                    0f
+                                } else {
+                                    (amp * 0.68f * strength).coerceIn(0f, 0.95f)
+                                }
+                                renderEffect = if (suppressed || amp <= 0.01f || strength <= 0.02f) {
+                                    null
+                                } else {
+                                    glowBlurEffectForRadius((8.5.dp.toPx() * strength).coerceIn(10f, 44f))
+                                }
+                            }
+                            .padding(GlowBleed),
+                    )
+                }
                 BasicText(
                     // same characters as the lead text, with a line break wherever the bold line wraps
                     text = steadyWrap.text,
@@ -929,12 +989,12 @@ private const val BloomCutoff = 0.01f
 /** Style 1 without AGSL (API < 33): a soft light behind a held word stands in for the bloom. */
 private const val FakeGlowAlpha = 0.28f
 
-private const val BloomRadiusPx = 4.2f
+private const val BloomRadiusDp = 3.6f
 
-private const val BloomStrength = 2.25f
+private const val BloomStrength = 1.85f
 
-private const val BloomLagChars = 1.6f
-private const val BloomSpanChars = 4.2f
+private const val BloomLagChars = 1.8f
+private const val BloomSpanChars = 5.4f
 
 /**
  * Style 1 shader: bloom only. Words are moved by drawing (see [rememberWordMotionModifier]), so
@@ -992,11 +1052,17 @@ half4 main(float2 coord) {
             + sampleIn(coord + float2(-bloomR, -bloomR));
     half weight = 0.25;
     if (highQuality > 0.5) {
-        b += sampleIn(coord + float2(bloomR, 0.0))
-           + sampleIn(coord - float2(bloomR, 0.0))
-           + sampleIn(coord + float2(0.0, bloomR))
-           + sampleIn(coord - float2(0.0, bloomR));
-        weight = 0.125;
+        // Dual-ring optical bloom: tight inner ring + wide outer Apple Music aura
+        float outerR = bloomR * 2.0;
+        b += sampleIn(coord + float2(outerR, 0.0)) * 0.72
+           + sampleIn(coord - float2(outerR, 0.0)) * 0.72
+           + sampleIn(coord + float2(0.0, outerR)) * 0.72
+           + sampleIn(coord - float2(0.0, outerR)) * 0.72
+           + sampleIn(coord + float2(outerR * 0.72, outerR * 0.72)) * 0.55
+           + sampleIn(coord + float2(outerR * 0.72, -outerR * 0.72)) * 0.55
+           + sampleIn(coord + float2(-outerR * 0.72, outerR * 0.72)) * 0.55
+           + sampleIn(coord + float2(-outerR * 0.72, -outerR * 0.72)) * 0.55;
+        weight = 0.11;
     }
     return c + b * (bloom * bbell * weight);
 }
@@ -1120,6 +1186,7 @@ internal fun KaraokeSweepText(
     // read while drawing, so a fading line doesn't recompose every frame
     baseColor: ColorProducer,
     highlightColor: Color,
+    glowColor: Color = highlightColor,
     subLine: String? = null,
     fontSize: androidx.compose.ui.unit.TextUnit = LyricsFontSize,
     lineHeight: androidx.compose.ui.unit.TextUnit = LyricsLineHeight,
@@ -1221,10 +1288,122 @@ internal fun KaraokeSweepText(
             )
 
             if (reached) {
-                // Keep clean text inside clipPath(sung) so glow is rendered solely by the outer unclipped bloom shader
+                val glowStrength = com.mochyy.mochymusic.ui.component.UiCustomTheme.lyricsGlowStrength
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val sungEdgeShadow = remember(glowColor, glowStrength, density) {
+                    if (glowStrength <= 0.02f) null else androidx.compose.ui.graphics.Shadow(
+                        color = glowColor.copy(alpha = (0.42f * glowStrength).coerceIn(0f, 0.72f)),
+                        offset = Offset.Zero,
+                        blurRadius = with(density) { (4.5.dp.toPx() * glowStrength).coerceIn(5f, 22f) },
+                    )
+                }
+                val legacyWordGlowShadow = remember(glowColor, glowStrength, density) {
+                    if (glowStrength <= 0.02f || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) null
+                    else androidx.compose.ui.graphics.Shadow(
+                        color = glowColor.copy(alpha = (0.76f * glowStrength).coerceIn(0f, 0.95f)),
+                        offset = Offset.Zero,
+                        blurRadius = with(density) { (11.dp.toPx() * glowStrength).coerceIn(12f, 40f) },
+                    )
+                }
+                val drawSweepClip: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = {
+                    val layout = layoutHolder[0]
+                    val h = head.offset.floatValue
+                    val len = text.length
+                    if (layout != null && h > 0f && len > 0) {
+                        val reach = GlowBleed.toPx()
+                        val lastLine = layout.lineCount - 1
+                        fun topOf(line: Int) = layout.getLineTop(line) - if (line == 0) reach else 0f
+                        fun bottomOf(line: Int) =
+                            layout.getLineBottom(line) + if (line == lastLine) reach else 0f
+
+                        val headOffset = h.toInt().coerceIn(0, len)
+                        val headLine = layout.shownLineFor(headOffset.coerceAtMost(len - 1))
+                        val rtl = layout.isRtlLine(headLine)
+                        val flow = if (rtl) -1f else 1f
+
+                        val headX = layout.sweepHeadX(h, headOffset, headLine, len, rtl)
+                        probe?.headX = headX
+                        val lineTop = topOf(headLine)
+                        val lineBottom = bottomOf(headLine)
+
+                        val softFrom = layout.getHorizontalPosition(
+                            (headOffset - EdgeSoftChars).coerceAtLeast(layout.getLineStart(headLine)),
+                            true,
+                        )
+                        val softMax = fontPx(layout) * LatinLetterEm
+                        val fromX = if ((headX - softFrom) * flow > 0f) {
+                            headX - flow * minOf((headX - softFrom) * flow, softMax)
+                        } else {
+                            headX - EdgeSoftPx * flow
+                        }
+                        val toX = headX + EdgeLeadPx * flow
+
+                        sung.rewind()
+                        for (line in 0..headLine) {
+                            var left = layout.getLineLeft(line) - reach
+                            var right = layout.getLineRight(line) + reach
+                            if (line == headLine && headOffset < len) {
+                                if (rtl) left = maxOf(toX, left) else right = minOf(toX, right)
+                            }
+                            if (right > left) {
+                                sung.addRect(Rect(left, topOf(line), right, bottomOf(line)))
+                            }
+                        }
+
+                        val contentScope = this
+                        clipPath(sung) { contentScope.drawContent() }
+
+                        if (headOffset < len) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to Color.Black,
+                                    1f to Color.Transparent,
+                                    startX = fromX,
+                                    endX = toX,
+                                ),
+                                topLeft = Offset(minOf(fromX, toX), lineTop),
+                                size = Size(kotlin.math.abs(toX - fromX), lineBottom - lineTop),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    }
+                }
+
+                // Layer 1: Authentic Apple Music Gaussian optical halo following the sung sweep in real time (API 31+ GPU blur, API < 31 wide soft shadow)
+                if (glowStrength > 0.02f) {
+                    Text(
+                        text = text,
+                        style = style.copy(shadow = legacyWordGlowShadow),
+                        color = glowColor,
+                        fontWeight = fontWeight,
+                        textAlign = textAlign,
+                        overflow = TextOverflow.Clip,
+                        softWrap = !singleLine,
+                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                        modifier = Modifier
+                            .layerBleed(GlowBleed)
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                val amp = waveAmplitudeProvider().coerceIn(0f, 1f)
+                                val strength = com.mochyy.mochymusic.ui.component.UiCustomTheme.lyricsGlowStrength
+                                val noteBoost = head.glow.floatValue.coerceIn(0f, 1f)
+                                alpha = if (strength <= 0.02f) 0f else (amp * (0.58f + 0.34f * noteBoost) * strength).coerceIn(0f, 1f)
+                                renderEffect = if (amp <= 0.01f || strength <= 0.02f) {
+                                    null
+                                } else {
+                                    val radiusPx = (7.5.dp.toPx() + 3.5.dp.toPx() * noteBoost) * strength.coerceIn(0.4f, 1.4f)
+                                    glowBlurEffectForRadius(radiusPx)
+                                }
+                            }
+                            .padding(GlowBleed)
+                            .drawWithContent(drawSweepClip),
+                    )
+                }
+
+                // Layer 2: Crisp luminous foreground glyphs clipped smoothly to the sung sweep
                 Text(
                     text = text,
-                    style = style,
+                    style = style.copy(shadow = sungEdgeShadow),
                     color = highlightColor,
                     fontWeight = fontWeight,
                     textAlign = textAlign,
@@ -1232,80 +1411,10 @@ internal fun KaraokeSweepText(
                     softWrap = !singleLine,
                     maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                     modifier = Modifier
-                        // Room around the text, as for the effect layer: an offscreen layer keeps only
-                        // what's inside it, and glyph ink that reaches past the line's ends (a "y"
-                        // tail, an "f" hook) was lit on the dim copy but cut on the lit one.
-                        .layerBleed(MotionBleed)
+                        .layerBleed(GlowBleed)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .padding(MotionBleed)
-                        .drawWithContent {
-                            val layout = layoutHolder[0] ?: return@drawWithContent
-                            val h = head.offset.floatValue
-                            if (h <= 0f) return@drawWithContent
-                            val len = text.length
-                            if (len == 0) return@drawWithContent
-                            val reach = MotionBleed.toPx()
-                            val lastLine = layout.lineCount - 1
-                            // The sung area reaches into the room around the text on the outside edges
-                            // only - between lines it stops exactly at the boundary, so it never lights
-                            // the top of the line below.
-                            fun topOf(line: Int) = layout.getLineTop(line) - if (line == 0) reach else 0f
-                            fun bottomOf(line: Int) =
-                                layout.getLineBottom(line) + if (line == lastLine) reach else 0f
-
-                            val headOffset = h.toInt().coerceIn(0, len)
-                            val headLine = layout.shownLineFor(headOffset.coerceAtMost(len - 1))
-                            val rtl = layout.isRtlLine(headLine)
-                            // the way the sweep travels on screen: right to left for arabic, hebrew...
-                            val flow = if (rtl) -1f else 1f
-
-                            val headX = layout.sweepHeadX(h, headOffset, headLine, len, rtl)
-                            probe?.headX = headX
-                            val lineTop = topOf(headLine)
-                            val lineBottom = bottomOf(headLine)
-
-                            val softFrom = layout.getHorizontalPosition(
-                                (headOffset - EdgeSoftChars).coerceAtLeast(layout.getLineStart(headLine)),
-                                true,
-                            )
-                            // one character back, but no more than a latin letter: across a whole kanji the sung one and the one before it both sat half lit
-                            val softMax = fontPx(layout) * LatinLetterEm
-                            val fromX = if ((headX - softFrom) * flow > 0f) {
-                                headX - flow * minOf((headX - softFrom) * flow, softMax)
-                            } else {
-                                headX - EdgeSoftPx * flow
-                            }
-                            val toX = headX + EdgeLeadPx * flow
-
-                            sung.rewind()
-                            for (line in 0..headLine) {
-                                var left = layout.getLineLeft(line) - reach
-                                var right = layout.getLineRight(line) + reach
-                                // the head's own line is lit from where it starts up to the head
-                                if (line == headLine && headOffset < len) {
-                                    if (rtl) left = maxOf(toX, left) else right = minOf(toX, right)
-                                }
-                                if (right > left) {
-                                    sung.addRect(Rect(left, topOf(line), right, bottomOf(line)))
-                                }
-                            }
-
-                            clipPath(sung) { this@drawWithContent.drawContent() }
-
-                            if (headOffset < len) {
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        0f to Color.Black,
-                                        1f to Color.Transparent,
-                                        startX = fromX,
-                                        endX = toX,
-                                    ),
-                                    topLeft = Offset(minOf(fromX, toX), lineTop),
-                                    size = Size(kotlin.math.abs(toX - fromX), lineBottom - lineTop),
-                                    blendMode = BlendMode.DstIn,
-                                )
-                            }
-                        },
+                        .padding(GlowBleed)
+                        .drawWithContent(drawSweepClip),
                 )
             }
         }
@@ -1661,7 +1770,7 @@ internal fun rememberBloomModifier(
         shader.setAgslUniform("lineStart", layout.lineStartX(headLine, rtl) + o)
         shader.setAgslUniform("flowDir", if (rtl) -1f else 1f)
         shader.setAgslUniform("bloom", bloom)
-        shader.setAgslUniform("bloomR", BloomRadiusPx * pixelScale)
+        shader.setAgslUniform("bloomR", BloomRadiusDp.dp.toPx() * pixelScale)
         shader.setAgslUniform("bloomLag", charWidth * BloomLagChars)
         shader.setAgslUniform("bloomSpan", charWidth * BloomSpanChars)
         shader.setAgslUniform("highQuality", if (highBloom) 1f else 0f)
@@ -1677,7 +1786,7 @@ internal fun rememberBloomModifier(
             shader.setAgslUniform("prevEnd", 0f)
         }
 
-        renderEffect = cache.effectFor(shader, headX, amp, glow, headLine, size.width, size.height)
+        renderEffect = cache.effectFor(shader, headX, amp, glow * customGlow, headLine, size.width, size.height)
     }
 }
 
@@ -1727,7 +1836,7 @@ internal fun Modifier.sweepBloom(highBloom: Boolean, head: androidx.compose.ui.u
         shader.setAgslUniform("lineStart", at.lineStart)
         shader.setAgslUniform("flowDir", 1f)
         shader.setAgslUniform("bloom", bloom)
-        shader.setAgslUniform("bloomR", BloomRadiusPx)
+        shader.setAgslUniform("bloomR", BloomRadiusDp.dp.toPx())
         shader.setAgslUniform("bloomLag", at.charWidth * BloomLagChars)
         shader.setAgslUniform("bloomSpan", at.charWidth * BloomSpanChars)
         shader.setAgslUniform("highQuality", if (highBloom) 1f else 0f)
@@ -1803,8 +1912,10 @@ internal fun rememberLegacyWaveModifier(
         shader.setAgslUniform("baseY", layout.getLineBaseline(headLine) + o)
         shader.setAgslUniform("lineTop", layout.getLineTop(headLine) + o)
         shader.setAgslUniform("lineBottom", layout.getLineBottom(headLine) + o)
-        shader.setAgslUniform("bloom", BloomStrength * head.glow.floatValue * amp)
-        shader.setAgslUniform("bloomR", BloomRadiusPx * pixelScale)
+        val customGlow = com.mochyy.mochymusic.ui.component.UiCustomTheme.lyricsGlowStrength
+        val legacyGlow = maxOf(head.glow.floatValue, if (h > 0f) 0.48f else 0f) * customGlow
+        shader.setAgslUniform("bloom", BloomStrength * legacyGlow * amp)
+        shader.setAgslUniform("bloomR", BloomRadiusDp.dp.toPx() * pixelScale)
         shader.setAgslUniform("bloomLag", charWidth * BloomLagChars)
         shader.setAgslUniform("bloomSpan", charWidth * BloomSpanChars)
         shader.setAgslUniform("highQuality", if (highBloom) 1f else 0f)
@@ -1827,7 +1938,7 @@ internal fun rememberLegacyWaveModifier(
             shader.setAgslUniform("prevBaseY", 0f)
         }
 
-        renderEffect = cache.effectFor(shader, headX, amp, head.glow.floatValue, headLine, size.width, size.height)
+        renderEffect = cache.effectFor(shader, headX, amp, legacyGlow, headLine, size.width, size.height)
     }
 }
 
