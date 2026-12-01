@@ -272,7 +272,7 @@ fun LyricsGlowLine(
     val fadeSpec = MochyMotionTokens.floatSpec(
         tween(durationMillis = 260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
     )
-    val scaleSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.PlayerMorphSpring)
+    val scaleSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.LyricKineticSpring)
     val alphaState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetAlpha, fadeSpec)
     val scaleState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetScale, scaleSpec)
     // how sung the line is: the wave's strength, and the plain copy's share while it soft-lights
@@ -399,7 +399,7 @@ fun LyricsGlowLine(
                 val s = scaleState.value
                 scaleX = s
                 scaleY = s
-                translationY = dropState.value * LyricsWaitingDrop.toPx()
+                translationY = dropState.value * LyricsWaitingDrop.toPx() - waveAmplitudeState.value * 2.dp.toPx()
                 // The active line grows from its own anchored edge. Pinning a right-aligned line
                 // to origin 0 would make it swing left as it scaled up, away from the side it is
                 // aligned to.

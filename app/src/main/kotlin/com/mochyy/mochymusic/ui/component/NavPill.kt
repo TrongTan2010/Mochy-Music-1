@@ -26,6 +26,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -52,9 +53,9 @@ private val NavHighlightGap = 4.dp
 // half the gap is the row's padding and half is inside each slot, so the pill sits as far from the ends as from the top and bottom
 internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 
-// Floating Liquid Glass tab pill slide springs backed by MochyMotionTokens.DockSlideSpring (0.88f / 420f)
-private val NavHighlightLead = MochyMotionTokens.DockSlideSpring
-private val NavHighlightTrail = spring<Float>(dampingRatio = 0.88f, stiffness = 320f)
+// Expressive iOS 26 Liquid Glass droplet springs: front edge shoots forward elastically while back edge stretches smoothly behind
+private val NavHighlightLead = MochyMotionTokens.DockDropletLeadSpring
+private val NavHighlightTrail = MochyMotionTokens.DockDropletTrailSpring
 
 // Direct 1:1 elastic finger tracking while scrubbing across dock buttons (lead clings to finger, trail creates liquid inertia)
 private val DragLeadSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 1450f)
@@ -106,11 +107,15 @@ internal class NavPillState(initial: Int) {
         val slot = rowSize.width / tabCount
         val halfGap = with(density) { NavHighlightGap.toPx() } / 2f
         val inset = with(density) { NavHighlightInset.toPx() }
-        val pullY = with(density) { verticalPullDp.value.dp.toPx() }
+        // Keep vertical pull comfortably inside the dock inset so the droplet never clips flat on top/bottom
+        val pullY = with(density) { verticalPullDp.value.coerceIn(-2.5f, 2.5f).dp.toPx() }
+        // Always order lo <= hi so fast back-and-forth swipe reversals never invert or hide the pill
+        val lo = minOf(start.value, end.value)
+        val hi = maxOf(start.value, end.value)
         return Rect(
-            left = start.value * slot + halfGap,
+            left = lo * slot + halfGap,
             top = inset + pullY,
-            right = (end.value + 1f) * slot - halfGap,
+            right = (hi + 1f) * slot - halfGap,
             bottom = rowSize.height - inset + pullY,
         )
     }
@@ -170,8 +175,8 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     // Elastic droplet refraction: swells like a magnifying glass drop when held & stretches along drag motion
     val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.3f)
     val energy = (lift + stretch * 0.45f + vel * 0.35f).coerceIn(0f, 1.5f)
-    val growX = (lift * 4.2.dp.toPx() + stretch * 1.8.dp.toPx() + vel * 2.2.dp.toPx())
-    val growY = (lift * 3.8.dp.toPx() + stretch * 1.1.dp.toPx() - vel * 0.7.dp.toPx()).coerceAtLeast(0f)
+    val growX = (lift * 4.2.dp.toPx() + stretch * 2.0.dp.toPx() + vel * 2.2.dp.toPx())
+    val growY = (lift * 3.0.dp.toPx() + stretch * 0.9.dp.toPx() - vel * 0.6.dp.toPx()).coerceIn(0f, 4.2.dp.toPx())
     val topLeft = Offset(rect.left - growX, rect.top - growY)
     val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
     val cr = CornerRadius(pillSize.height / 2f)
@@ -244,6 +249,7 @@ private fun Modifier.navPillGesture(
     if (tabCount == 0) return@pointerInput
     val maxSlot = (tabCount - 1).toFloat()
     var moveJob: Job? = null
+    var velJob: Job? = null
     var liftJob: Job? = null
     var settleJob: Job? = null
     coroutineScope {
@@ -276,22 +282,23 @@ private fun Modifier.navPillGesture(
                 var travelX = 0f
                 var totalDy = 0f
                 var x = down.position.x
-                // Balanced drag threshold so normal taps never get hijacked while sideways scrubs still feel instant
-                val dragThreshold = viewConfiguration.touchSlop * 0.75f
+                // Responsive drag threshold: taps stay crisp, horizontal scrubs engage right away
+                val dragThreshold = viewConfiguration.touchSlop * 0.55f
 
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) {
-                        lifted = event.type == PointerEventType.Release
+                        lifted = event.type == PointerEventType.Release || change.changedToUpIgnoreConsumed()
+                        if (dragging) change.consume()
                         break
                     }
                     val delta = change.positionChange()
-                    travelX += delta.x
+                    travelX += abs(delta.x)
                     totalDy += delta.y
                     x = change.position.x
 
-                    if (!dragging && abs(travelX) > dragThreshold) {
+                    if (!dragging && travelX > dragThreshold) {
                         dragging = true
                     }
                     if (dragging) {
@@ -305,14 +312,15 @@ private fun Modifier.navPillGesture(
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         }
                         val velNorm = (delta.x / slot.coerceAtLeast(1f) * 3.2f).coerceIn(-1.2f, 1.2f)
-                        val pullDp = rubberBandVerticalDp(totalDy, density)
+                        val pullDp = rubberBandVerticalDp(totalDy, density).coerceIn(-2.5f, 2.5f)
+                        velJob?.cancel()
+                        velJob = launch {
+                            pill.dragVelocity.snapTo(velNorm)
+                            pill.dragVelocity.animateTo(0f, tween(130))
+                        }
                         moveJob?.cancel()
                         moveJob = launch {
-                            launch {
-                                pill.dragVelocity.snapTo(velNorm)
-                                pill.dragVelocity.animateTo(0f, tween(120))
-                            }
-                            launch { pill.verticalPullDp.snapTo(pullDp) }
+                            pill.verticalPullDp.snapTo(pullDp)
                             pill.dragTo(rubberPos)
                         }
                     }
@@ -321,6 +329,7 @@ private fun Modifier.navPillGesture(
 
                 // Finger lifted or gesture ended normally: softly drop lens & reset elastic offsets
                 liftJob?.cancel()
+                velJob?.cancel()
                 liftJob = launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
                 launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
                 launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
@@ -356,6 +365,7 @@ private fun Modifier.navPillGesture(
             if (inGesture) {
                 // Cancelled mid-drag (e.g., tabCount changed or dock disposed): snap cleanly back to rest
                 moveJob?.cancel()
+                velJob?.cancel()
                 liftJob?.cancel()
                 withContext(NonCancellable) {
                     pill.lift.snapTo(0f)

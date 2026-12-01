@@ -104,12 +104,7 @@ half4 main(float2 fragCoord) {
         pillMask = (1.0 - smoothstep(-1.0, 1.0, pd)) * clamp(pillShown, 0.0, 1.0);
 
         if (pillMask > 0.005) {
-            float2 pn;
-            if (quality > 0.5) {
-                pn = sdfNormal(pLocal, pb, pr);
-            } else {
-                pn = normalize(pLocal + float2(0.0001, 0.0001));
-            }
+            float2 pn = sdfNormal(pLocal, pb, pr);
             float pBevelW = clamp(9.0 * max(density, 1.0), 6.0, pr);
             float pBevelT = clamp(1.0 - pEdge / pBevelW, 0.0, 1.0);
             float pDome = pBevelT * pBevelT * (3.0 - 2.0 * pBevelT);

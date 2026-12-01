@@ -74,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
@@ -1997,8 +1998,10 @@ private fun HomeSoundCloudShelf(
     var tracks by remember { mutableStateOf(initialSnapshot?.tracks.orEmpty()) }
     var shelfSubtitle by remember { mutableStateOf(initialSnapshot?.subtitle) }
     var loading by remember { mutableStateOf(initialSnapshot == null) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(modulesViewModel) {
+    LaunchedEffect(modulesViewModel, reloadNonce) {
+        val forceReload = reloadNonce > 0
         val mod = withContext(Dispatchers.IO) {
             modulesViewModel.moduleInstance(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
                 as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
@@ -2008,11 +2011,14 @@ private fun HomeSoundCloudShelf(
         }
         val signedIn = withContext(Dispatchers.IO) { runCatching { mod.isUserSignedIn() }.getOrDefault(false) }
         val cached = HomeSoundCloudCache.snapshot
-        if (cached != null && cached.signedIn == signedIn && cached.tracks.isNotEmpty()) {
+        if (!forceReload && cached != null && cached.signedIn == signedIn && cached.tracks.isNotEmpty()) {
             tracks = cached.tracks
             shelfSubtitle = cached.subtitle
             loading = false
             return@LaunchedEffect
+        }
+        if (forceReload) {
+            HomeSoundCloudCache.snapshot = null
         }
         if (com.mochyy.mochymusic.utils.OfflineMode.isOn) {
             tracks = cached?.takeIf { it.signedIn == signedIn }?.tracks.orEmpty()
@@ -2048,11 +2054,38 @@ private fun HomeSoundCloudShelf(
     val mediaMetadataState = playerConnection?.mediaMetadata?.collectAsState()
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        HomeSectionTitle(
-            title = "SoundCloud",
-            label = shelfSubtitle,
-            onClick = onOpenSoundCloud,
-        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HomeSectionTitle(
+                title = "SoundCloud",
+                label = shelfSubtitle,
+                onClick = onOpenSoundCloud,
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = HomeContentInset, bottom = 6.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.09f))
+                    .clickable(enabled = !loading) { reloadNonce++ },
+            ) {
+                if (loading) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = Color(0xFFFF7A33),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.refresh),
+                        contentDescription = "Tải lại SoundCloud",
+                        tint = Color.White.copy(alpha = 0.82f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
 
         when {
             tracks.isNotEmpty() -> {

@@ -354,6 +354,11 @@ private fun AppleMusicHeroCover(
                 val s = scaleProvider()
                 scaleX = s
                 scaleY = s
+                // Subtle sculptural elevation lift as the cover expands when playing (0dp paused -> -4dp playing)
+                val liftT = ((s - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
+                    (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
+                    .coerceIn(0f, 1.2f)
+                translationY = -4.dp.toPx() * liftT
             }
             .shadow(
                 elevation = 24.dp,

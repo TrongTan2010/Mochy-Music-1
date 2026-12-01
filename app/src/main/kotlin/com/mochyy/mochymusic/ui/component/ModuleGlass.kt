@@ -18,19 +18,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.constants.BlurQuality
 import com.mochyy.mochymusic.modules.skin.ActiveGlass
@@ -69,9 +65,6 @@ internal fun ModuleChromeGlass(
             ?: androidx.compose.material3.MaterialTheme.colorScheme.primary
         ).toArgb()
     val low = LocalBlurQuality.current == BlurQuality.LOW
-    // Half-resolution optical pass on LOW (mid-range/4GB devices) cuts GPU blur + AGSL fill-rate by 75% (4x faster)
-    // while keeping identical physical dp refraction and bevel proportions.
-    val downscale = if (low) 2 else 1
     // low quality blurs a little less, the shader hears the quality and can skip its own extras
     val blurPx = with(density) { glass.blurDp.dp.toPx() } * (if (low) 0.7f else 1f)
     // the shader may read this far past the bar, and the blur needs room past that so the edge isn't made up
@@ -88,33 +81,20 @@ internal fun ModuleChromeGlass(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .layout { measurable, constraints ->
-                    val fw = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
-                    val fh = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
-                    val sw = ((fw + downscale - 1) / downscale).coerceAtLeast(1)
-                    val sh = ((fh + downscale - 1) / downscale).coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(sw, sh))
-                    layout(fw, fh) { placeable.place(0, 0) }
-                }
                 .graphicsLayer {
                     clip = true
-                    scaleX = downscale.toFloat()
-                    scaleY = downscale.toFloat()
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    val invScale = 1f / downscale.toFloat()
-                    val scaledMargin = margin * invScale
-                    val fullBarW = (size.width * downscale - margin * 2f).coerceAtLeast(1f)
-                    val fullBarH = (size.height * downscale - margin * 2f).coerceAtLeast(1f)
-                    // read here, so the pill's slide and lift only rebuild the effect while they move and never recompose
-                    val rawLit = if (glass.drawsPill) pill?.invoke(Size(fullBarW, fullBarH)) else null
-                    // Quantize to whole scaled pixels / 2% steps so tiny float drift doesn't rebuild native RenderEffect
+                    // Run AGSL RuntimeShader at 1:1 layer coordinates so fragCoord matches size/margin/pill uniforms exactly.
+                    val barW = (size.width - margin * 2f).coerceAtLeast(1f)
+                    val barH = (size.height - margin * 2f).coerceAtLeast(1f)
+                    val rawLit = if (glass.drawsPill) pill?.invoke(Size(barW, barH)) else null
+                    // Quantize to whole pixels / 2% steps so tiny float drift doesn't rebuild native RenderEffect
                     val lit = rawLit?.let { p ->
                         ChromePill(
                             rect = Rect(
-                                left = (p.rect.left * invScale).roundToInt().toFloat(),
-                                top = (p.rect.top * invScale).roundToInt().toFloat(),
-                                right = (p.rect.right * invScale).roundToInt().toFloat(),
-                                bottom = (p.rect.bottom * invScale).roundToInt().toFloat(),
+                                left = p.rect.left.roundToInt().toFloat(),
+                                top = p.rect.top.roundToInt().toFloat(),
+                                right = p.rect.right.roundToInt().toFloat(),
+                                bottom = p.rect.bottom.roundToInt().toFloat(),
                             ),
                             shown = (p.shown * 50f).roundToInt() / 50f,
                             lift = (p.lift * 50f).roundToInt() / 50f,
@@ -127,13 +107,13 @@ internal fun ModuleChromeGlass(
                         cache.effect = glassEffect(
                             glass = glass,
                             size = size,
-                            margin = scaledMargin,
-                            density = density.density * invScale,
+                            margin = margin.toFloat(),
+                            density = density.density,
                             low = low,
                             chrome = chrome,
                             accent = accent,
                             kind = surface.kind,
-                            blur = blurPx * invScale,
+                            blur = blurPx,
                             pill = lit,
                         )
                         cache.pillRect = lit?.rect
@@ -152,11 +132,8 @@ internal fun ModuleChromeGlass(
         ) {
             val node = state.renderNode ?: return@Canvas
             if (!state.hasContent || !glassNodeHasContent(node)) return@Canvas
-            val invScale = 1f / downscale.toFloat()
-            scale(scaleX = invScale, scaleY = invScale, pivot = Offset.Zero) {
-                translate(left = -(position.x - state.rootPosition.x), top = -(position.y - state.rootPosition.y)) {
-                    drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
-                }
+            translate(left = -(position.x - state.rootPosition.x), top = -(position.y - state.rootPosition.y)) {
+                drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
             }
             // a coloured page's wash goes in under the shader, so the glass bends it like everything else
             val wash = accentWash?.invoke()

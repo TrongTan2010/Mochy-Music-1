@@ -1477,8 +1477,17 @@ private fun PlayerSheet(
 
                         .graphicsLayer {
                             val hidden = controlsHiddenState.value
-                            alpha = 1f - hidden
-                            translationY = hidden * size.height * 0.75f
+                            val p = progressProvider()
+                            val wave = if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                                1f
+                            } else {
+                                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.smoothRange(p, 0.72f, 1f)
+                            }
+                            alpha = (1f - hidden) * wave
+                            translationY = hidden * size.height * 0.75f + (1f - wave) * 20.dp.toPx()
+                            val s = 0.95f + 0.05f * wave
+                            scaleX = s
+                            scaleY = s
                             letTouchesThroughWhenHidden()
                         }
                 )
@@ -1497,8 +1506,17 @@ private fun PlayerSheet(
                     .studioPiece(studioPieces, StudioPieces.VOLUME_BAR)
                     .graphicsLayer {
                         val hidden = controlsHiddenState.value
-                        alpha = 1f - hidden
-                        translationY = hidden * size.height * 0.75f
+                        val p = progressProvider()
+                        val wave = if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                            1f
+                        } else {
+                            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.smoothRange(p, 0.72f, 1f)
+                        }
+                        alpha = (1f - hidden) * wave
+                        translationY = hidden * size.height * 0.75f + (1f - wave) * 20.dp.toPx()
+                        val s = 0.95f + 0.05f * wave
+                        scaleX = s
+                        scaleY = s
                         letTouchesThroughWhenHidden()
                     }
                 FlagshipBottomBar(

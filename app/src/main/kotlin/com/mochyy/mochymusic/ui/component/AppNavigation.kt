@@ -537,7 +537,7 @@ internal fun RowScope.NavTab(
     val lastTap = remember { longArrayOf(0L) }
     val lit = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        animationSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.DockSlideSpring),
+        animationSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.DockTabPopSpring),
         label = "nav_tab_lit"
     )
 

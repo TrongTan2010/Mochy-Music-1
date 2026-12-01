@@ -1065,9 +1065,9 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                // Smooth DockSlideSpring (0.88f / 420f) with 120ms crossfade fallback on reduced motion
+                                // Elastic iOS 26 dock morph spring with 120ms crossfade fallback on reduced motion
                                 animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockSlideSpring,
+                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockCollapseSpring,
                                 ),
                                 label = "dockScrollCollapse",
                             )

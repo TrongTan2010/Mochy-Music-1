@@ -28,12 +28,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,6 +97,7 @@ private data class SoundCloudShelf(
     val tracks: List<SoundCloudTrackItem>,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SoundCloudScreen(
     navController: NavController,
@@ -118,17 +124,25 @@ fun SoundCloudScreen(
 
     var loadingShelves by remember { mutableStateOf(true) }
     var loadingSearch by remember { mutableStateOf(false) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    val pullToRefreshState = rememberPullToRefreshState()
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val hasCustomAppBg = UiCustomTheme.applyBgToApp && !UiCustomTheme.customBgPath.isNullOrBlank()
 
+    fun triggerReload() {
+        if (loadingShelves || loadingSearch) return
+        scViewModel.refresh()
+        reloadNonce++
+    }
+
     LaunchedEffect(Unit) {
         scViewModel.refresh()
     }
 
-    // Refresh liked shelf whenever signed-in state changes (e.g. after logging in via Integrations)
-    LaunchedEffect(scModule, isSignedIn) {
+    // Refresh liked shelf whenever signed-in state changes or user taps reload
+    LaunchedEffect(scModule, isSignedIn, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
         if (isSignedIn) {
             likedTracks = withContext(Dispatchers.IO) {
@@ -139,10 +153,10 @@ fun SoundCloudScreen(
         }
     }
 
-    // Load a few focused Home-style SoundCloud shelves in parallel
-    LaunchedEffect(scModule) {
+    // Load a few focused Home-style SoundCloud shelves in parallel (re-runs when reloadNonce increments)
+    LaunchedEffect(scModule, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
-        if (shelves.isNotEmpty()) {
+        if (reloadNonce == 0 && shelves.isNotEmpty()) {
             loadingShelves = false
             return@LaunchedEffect
         }
@@ -170,12 +184,14 @@ fun SoundCloudScreen(
                 )
             }
         }
-        shelves = loaded
+        if (loaded.isNotEmpty() || reloadNonce > 0) {
+            shelves = loaded
+        }
         loadingShelves = false
     }
 
-    // Debounced search
-    LaunchedEffect(scModule, query) {
+    // Debounced search (also re-runs on explicit reload)
+    LaunchedEffect(scModule, query, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
@@ -184,7 +200,7 @@ fun SoundCloudScreen(
             return@LaunchedEffect
         }
         loadingSearch = true
-        delay(360)
+        delay(if (reloadNonce > 0) 80 else 360)
         searchTracks = withContext(Dispatchers.IO) {
             runCatching { mod.searchCatalog(trimmed, limit = 25) }.getOrDefault(emptyList())
         }
@@ -231,10 +247,17 @@ fun SoundCloudScreen(
         }
     }
 
+    val isRefreshing = loadingShelves || loadingSearch
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (hasCustomAppBg) Modifier else Modifier.background(Color.Black)),
+            .then(if (hasCustomAppBg) Modifier else Modifier.background(Color.Black))
+            .pullToRefresh(
+                isRefreshing = isRefreshing && (allShelves.isNotEmpty() || isSearching),
+                state = pullToRefreshState,
+                onRefresh = { triggerReload() },
+            ),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -298,6 +321,36 @@ fun SoundCloudScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            // Reload orb -> refreshes SoundCloud charts, shelves, likes, or active search
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.11f))
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (isRefreshing) SoundCloudOrange.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
+                                        shape = CircleShape,
+                                    )
+                                    .clickable(enabled = !isRefreshing) { triggerReload() },
+                            ) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(
+                                        color = SoundCloudOrangeSoft,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.refresh),
+                                        contentDescription = "Tải lại SoundCloud",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+
                             // Search orb
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -546,6 +599,65 @@ fun SoundCloudScreen(
                         }
                     }
                 }
+            } else if (allShelves.isEmpty()) {
+                item(key = "shelves_empty") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = HorizontalInset, vertical = 32.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF171413))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.radio),
+                            contentDescription = null,
+                            tint = SoundCloudOrangeSoft,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Không tải được danh sách SoundCloud",
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Kiểm tra mạng rồi bấm tải lại để cập nhật nhạc mới",
+                            fontFamily = InterFontFamily,
+                            fontSize = 12.5.sp,
+                            color = Color.White.copy(alpha = 0.58f),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(SoundCloudOrange)
+                                .clickable { triggerReload() }
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.refresh),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Tải lại",
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
             } else {
                 // Home-style horizontal rounded-cover shelves
                 allShelves.forEach { shelf ->
@@ -611,6 +723,16 @@ fun SoundCloudScreen(
                 }
             }
         }
+
+        PullToRefreshDefaults.Indicator(
+            state = pullToRefreshState,
+            isRefreshing = isRefreshing && (allShelves.isNotEmpty() || isSearching),
+            containerColor = Color(0xFF1F1B1A),
+            color = SoundCloudOrange,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = statusTop + 6.dp),
+        )
     }
 }
 

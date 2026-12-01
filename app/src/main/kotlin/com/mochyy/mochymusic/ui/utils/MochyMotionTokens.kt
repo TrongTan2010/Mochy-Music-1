@@ -1,4 +1,4 @@
-// Shared Apple Music 60fps motion tokens and reduced-motion helpers used across Mochy Music.
+// Shared iOS 26 Liquid Glass / Apple Music 60fps motion tokens and reduced-motion helpers.
 
 package com.mochyy.mochymusic.ui.utils
 
@@ -37,16 +37,58 @@ object MochyMotionTokens {
         stiffness = 320f,
     )
 
-    /** Tactile button press/release spring (0.94f pressed <-> 1.0f rest). */
+    /** Tactile button press-down spring. */
     val TactilePressSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.75f,
         stiffness = 500f,
     )
 
-    /** Floating Liquid Glass dock tab pill glide and collapse spring. */
+    /** Expressive iOS 26 elastic release rebound for tactile buttons. */
+    val TactileBounceSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.56f,
+        stiffness = 480f,
+    )
+
+    /** Standard floating dock glide spring. */
     val DockSlideSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.88f,
         stiffness = 420f,
+    )
+
+    /** iOS 26 Liquid Glass droplet lead/trail springs: front edge shoots ahead while tail stretches fluidly behind. */
+    val DockDropletLeadSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.64f,
+        stiffness = 560f,
+    )
+    val DockDropletTrailSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 230f,
+    )
+
+    /** Lively SF-Symbol icon pop spring when a dock tab becomes active. */
+    val DockTabPopSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.56f,
+        stiffness = 460f,
+    )
+
+    /** Rubbery scroll-collapse morph spring between 4-tab dock and [Home Orb][Mini-Player][Search Orb]. */
+    val DockCollapseSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.74f,
+        stiffness = 340f,
+        visibilityThreshold = 0.0005f,
+    )
+
+    /** Kinetic active lyric line pop spring. */
+    val LyricKineticSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 280f,
+    )
+
+    /** Silky iOS 26 popup/sheet presentation spring with tiny visibility threshold for zero settle hitch. */
+    val PopupSheetSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.80f,
+        stiffness = 340f,
+        visibilityThreshold = 0.0005f,
     )
 
     /** Ambient backdrop and dynamic song accent crossfade curve. */
@@ -66,17 +108,17 @@ object MochyMotionTokens {
     const val ArtworkPlayingScale: Float = 1.0f
     const val ArtworkPausedScale: Float = 0.88f
 
-    const val TactilePressedScale: Float = 0.94f
+    const val TactilePressedScale: Float = 0.90f
 
     /** Popups and floating sheets never animate from scale(0f); they begin at 0.94f + alpha 0f. */
     const val PopupInitialScale: Float = 0.94f
 
     /** Word-by-word synced lyrics active/inactive resting scale and alpha. */
-    const val LyricActiveScale: Float = 1.0f
+    const val LyricActiveScale: Float = 1.045f
     const val LyricInactiveScale: Float = 0.94f
     const val LyricInactiveAlpha: Float = 0.42f
 
-    /** Secondary full-player controls fade in only over the final 35% of opening (0.65 -> 1.0). */
+    /** Secondary full-player controls fade/rise in over the final 35% of opening (0.65 -> 1.0). */
     const val PlayerSecondaryRevealStart: Float = 0.65f
 
     /** Pulling the full player down fades secondary controls out immediately over 1.0 -> 0.78. */
@@ -109,13 +151,20 @@ object MochyMotionTokens {
     fun colorSpec(normal: AnimationSpec<Color>): AnimationSpec<Color> =
         if (AppMotion.isReducedMotion) ReducedMotionColorTween else normal
 
+    /** Smoothstep helper for staggered player reveal layers inside graphicsLayer blocks. */
+    fun smoothRange(value: Float, start: Float, end: Float): Float {
+        val span = (end - start).coerceAtLeast(0.01f)
+        val t = ((value - start) / span).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     fun popupEnter(): EnterTransition =
         if (AppMotion.isReducedMotion) {
             fadeIn(tween(ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
         } else {
             fadeIn(tween(StandardUiTransitionMillis, easing = FastOutSlowInEasing)) +
                 scaleIn(
-                    animationSpec = DockSlideSpring,
+                    animationSpec = PopupSheetSpring,
                     initialScale = PopupInitialScale,
                 )
         }

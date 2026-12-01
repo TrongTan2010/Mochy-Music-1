@@ -761,16 +761,26 @@ fun BottomSheet(
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     val p = state.progress.coerceIn(0f, 1f)
-                                    alpha = if (AppMotion.isReducedMotion) {
+                                    val reduced = AppMotion.isReducedMotion
+                                    val reveal = if (reduced) {
                                         ((p - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                     } else if (!state.isExpandedOrExpanding || state.isHeld) {
-                                        // Fade secondary controls out immediately on pull-down so they never overlap morphing text/cover
-                                        val span = (1f - contentCollapseFadeFloor).coerceAtLeast(0.05f)
-                                        ((p - contentCollapseFadeFloor) / span).coerceIn(0f, 1f)
+                                        // Pulling down / closing: fade secondary controls out immediately so they never overlap morphing text/cover
+                                        MochyMotionTokens.smoothRange(p, contentCollapseFadeFloor, 1f)
                                     } else {
-                                        // Fade secondary controls in only during the final 35% of opening
-                                        val span = (1f - contentRevealStart).coerceAtLeast(0.05f)
-                                        ((p - contentRevealStart) / span).coerceIn(0f, 1f)
+                                        // Opening: staggered liquid rise + subtle depth scale over the final 35%
+                                        MochyMotionTokens.smoothRange(p, contentRevealStart, 1f)
+                                    }
+                                    alpha = reveal
+                                    if (!reduced && reveal < 0.999f) {
+                                        translationY = (1f - reveal) * 24.dp.toPx()
+                                        val s = 0.965f + 0.035f * reveal
+                                        scaleX = s
+                                        scaleY = s
+                                    } else {
+                                        translationY = 0f
+                                        scaleX = 1f
+                                        scaleY = 1f
                                     }
                                 }
                         ) {

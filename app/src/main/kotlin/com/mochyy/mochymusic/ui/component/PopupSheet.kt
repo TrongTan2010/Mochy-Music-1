@@ -336,11 +336,7 @@ private const val MaxSheetHeightFraction = 0.86f
  */
 private val PopupSpring
     get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-        spring(
-            dampingRatio = 0.88f,
-            stiffness = 420f,
-            visibilityThreshold = 0.0005f,
-        ),
+        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PopupSheetSpring,
     )
 
 /** How much the app behind every sheet zooms out. */

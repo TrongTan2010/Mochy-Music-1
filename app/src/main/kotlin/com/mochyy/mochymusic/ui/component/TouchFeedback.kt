@@ -194,7 +194,7 @@ fun Modifier.pressBounce(
                     if (pressed == 0) {
                         launch {
                             if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(45))
-                            scale.animateTo(1f, MochyMotionTokens.TactilePressSpring)
+                            scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring)
                         }
                     }
                 }
