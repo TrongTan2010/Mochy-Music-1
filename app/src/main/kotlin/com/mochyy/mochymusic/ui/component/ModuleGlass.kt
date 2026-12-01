@@ -58,7 +58,10 @@ internal fun ModuleChromeGlass(
     pill: ((Size) -> ChromePill?)? = null,
 ) {
     val density = LocalDensity.current
-    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary.toArgb()
+    val accent = (
+        (if (UiCustomTheme.dynamicDockColor) UiCustomTheme.detectedSongAccent else null)
+            ?: androidx.compose.material3.MaterialTheme.colorScheme.primary
+        ).toArgb()
     val low = LocalBlurQuality.current == BlurQuality.LOW
     // low quality blurs a little less, the shader hears the quality and can skip its own extras
     val blurPx = with(density) { glass.blurDp.dp.toPx() } * (if (low) 0.7f else 1f)
@@ -100,7 +103,7 @@ internal fun ModuleChromeGlass(
                 },
         ) {
             val node = state.renderNode ?: return@Canvas
-            if (!glassNodeHasContent(node)) return@Canvas
+            if (!state.hasContent || !glassNodeHasContent(node)) return@Canvas
             translate(left = -(position.x - state.rootPosition.x), top = -(position.y - state.rootPosition.y)) {
                 drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
             }

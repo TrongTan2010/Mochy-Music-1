@@ -156,7 +156,7 @@ import com.mochyy.mochymusic.ui.component.RemoteFocus
 // the album, artist and generated pages line up on the same inset and type
 internal val PlaylistInset = 24.dp
 internal val PlaylistTracking = (-0.06).em
-internal val PillContent = com.mochyy.mochymusic.ui.component.AppleMusicAccent
+internal val PillContent: Color get() = com.mochyy.mochymusic.ui.component.AppleMusicAccent
 internal val PillFill = Color.White.copy(alpha = 0.12f)
 internal val TrackShape = RoundedCornerShape(9.dp)
 

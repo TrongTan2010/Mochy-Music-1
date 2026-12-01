@@ -79,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import com.mochyy.mochymusic.ui.component.liquidGlassCard
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -186,6 +187,7 @@ import com.mochyy.mochymusic.ui.screens.setup.onboarding.ProfileIdCard
 import com.mochyy.mochymusic.ui.screens.update.UpdateHeadline
 import com.mochyy.mochymusic.ui.screens.update.rememberUpdateState
 import com.mochyy.mochymusic.ui.screens.update.showAboutSheet
+import com.mochyy.mochymusic.ui.screens.update.showBetaUpdateSheet
 import com.mochyy.mochymusic.ui.screens.update.showUpdateSheet
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.ui.utils.stableSystemBars
@@ -839,10 +841,43 @@ fun ProfileScreen(navController: NavController) {
                             zoomOutState.dismissAll()
                             navController.navigate("developer_space?person=$personIndex")
                         }
+                        val forkUpdateState by com.mochyy.mochymusic.core.updater.ForkBetaUpdater.state.collectAsState()
+                        LaunchedEffect(Unit) {
+                            com.mochyy.mochymusic.core.updater.ForkBetaUpdater.checkAsync(
+                                force = false,
+                                surfaceError = false,
+                            )
+                        }
+                        val openBetaSheet: () -> Unit = {
+                            if (!zoomOutState.isVisible) {
+                                zoomOutState.showBetaUpdateSheet()
+                            }
+                        }
+                        val readyInfo = (forkUpdateState as? com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready)?.info
                         VersionCard(
-                            updateHeadline = null,
-                            onCardClick = { zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace) },
-                            onPillClick = { zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace) },
+                            updateHeadline = if (readyInfo?.hasUpdate == true) {
+                                "Có bản beta mới: ${readyInfo.latestVersionName}"
+                            } else null,
+                            forkUpdateState = forkUpdateState,
+                            onCardClick = openBetaSheet,
+                            onPillClick = {
+                                if (!zoomOutState.isVisible) {
+                                    zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace)
+                                }
+                            },
+                            onCheckUpdateClick = {
+                                if (forkUpdateState !is com.mochyy.mochymusic.core.updater.ForkUpdateState.Checking) {
+                                    if (readyInfo?.hasUpdate == true) {
+                                        openBetaSheet()
+                                    } else {
+                                        com.mochyy.mochymusic.core.updater.ForkBetaUpdater.checkAsync(
+                                            force = true,
+                                            surfaceError = true,
+                                        )
+                                    }
+                                }
+                            },
+                            onChangelogClick = openBetaSheet,
                         )
                         Spacer(Modifier.height(16.dp))
                         DeveloperCard(onClick = { navController.navigate("developer_space") })
@@ -1054,11 +1089,12 @@ private fun widthScale(cardWidthDp: Float): Float = (cardWidthDp / 320f).coerceI
 private fun ListeningTimeCard(totalMs: Long, onViewStats: () -> Unit) {
     val totalMinutes = (totalMs / 60_000L).coerceAtLeast(0L)
     val hours = totalMinutes / 60
+    val cardShape = RoundedCornerShape(22.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(onClick = onViewStats)
             .padding(CardPadding),
     ) {
@@ -1115,35 +1151,107 @@ private fun TimeValue(value: String, unit: String, k: Float) {
 @Composable
 private fun VersionCard(
     updateHeadline: String?,
+    forkUpdateState: com.mochyy.mochymusic.core.updater.ForkUpdateState,
     onCardClick: () -> Unit,
     onPillClick: () -> Unit,
+    onCheckUpdateClick: () -> Unit,
+    onChangelogClick: () -> Unit,
 ) {
     BoxWithConstraints {
         val k = widthScale(maxWidth.value)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        val cardShape = RoundedCornerShape(22.dp)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(PageCard)
-                .clickable(onClick = onCardClick)
-                .padding(CardPadding),
+                .clip(cardShape)
+                .liquidGlassCard(cardShape, PageCard)
+                .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.profile_version_about_app), style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF9A9A9A)))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onCardClick),
+                ) {
+                    Text(stringResource(R.string.profile_version_about_app), style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF9A9A9A)))
+                    Text(
+                        // "7.1.1 build#1093" -> "7.1.1"
+                        BuildConfig.VERSION_NAME.substringBefore(' '),
+                        style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = figureSp(44f * k), letterSpacing = (-2).sp, color = Color.White),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (updateHeadline != null) {
+                        Text(updateHeadline, style = TextStyle(fontFamily = InterFontFamily, fontSize = 12.sp, color = Color(0xFF88FF76)), maxLines = 2)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                VersionCapsule(update = false, onAbout = onPillClick)
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.White.copy(alpha = 0.09f)),
+            )
+            Spacer(Modifier.height(6.dp))
+
+            val checkLabel = when (forkUpdateState) {
+                is com.mochyy.mochymusic.core.updater.ForkUpdateState.Checking -> "Đang kiểm tra…"
+                is com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready -> if (forkUpdateState.info.hasUpdate) {
+                    "Tải ${forkUpdateState.info.latestVersionName}  →"
+                } else {
+                    "Đã mới nhất · Kiểm tra lại"
+                }
+                is com.mochyy.mochymusic.core.updater.ForkUpdateState.Failed -> "Thử kiểm tra lại"
+                is com.mochyy.mochymusic.core.updater.ForkUpdateState.Idle -> "Kiểm tra cập nhật"
+            }
+            val checkColor = when {
+                forkUpdateState is com.mochyy.mochymusic.core.updater.ForkUpdateState.Ready && forkUpdateState.info.hasUpdate ->
+                    Color(0xFF88FF76)
+                forkUpdateState is com.mochyy.mochymusic.core.updater.ForkUpdateState.Failed ->
+                    Color(0xFFFF8A80)
+                else -> Color(0xFFB4B4B4)
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text(
-                    // "7.1.1 build#1093" -> "7.1.1"
-                    BuildConfig.VERSION_NAME.substringBefore(' '),
-                    style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = figureSp(44f * k), letterSpacing = (-2).sp, color = Color.White),
+                    text = checkLabel,
+                    style = TextStyle(
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        color = checkColor,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCheckUpdateClick)
+                        .padding(vertical = 8.dp),
                 )
-                if (updateHeadline != null) {
-                    Text(updateHeadline, style = TextStyle(fontFamily = InterFontFamily, fontSize = 12.sp, color = Color(0xFF88FF76)), maxLines = 2)
-                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Thay đổi  >",
+                    style = TextStyle(
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF9A9A9A),
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onChangelogClick)
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                )
             }
-            Spacer(Modifier.width(10.dp))
-            VersionCapsule(update = updateHeadline != null, onAbout = onPillClick)
         }
     }
 }
@@ -1226,12 +1334,13 @@ private fun DeveloperCard(onClick: () -> Unit) {
         label = "devCardSpread",
     )
     val face = 30.dp
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(interactionSource = interaction, indication = RemoteFocus, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -1261,12 +1370,13 @@ private fun DeveloperCard(onClick: () -> Unit) {
 @Composable
 private fun DiscordCard(onClick: () -> Unit) {
     val face = 30.dp
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -1292,14 +1402,15 @@ private fun DiscordCard(onClick: () -> Unit) {
 
 @Composable
 private fun OpenSettingsRow(onClick: () -> Unit) {
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp),
     ) {

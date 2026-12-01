@@ -78,6 +78,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -526,10 +527,11 @@ class HomeViewModel @Inject constructor(
         }
 
         val lastPlayedLikedSongs = context.dataStore.get(LastPlayedLikedSongsTimeKey, 0L)
-        if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
+        val hasRecentLiked = System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7
+        if (hasRecentLiked) {
             val likedCount = database.likedSongsCount().first()
             val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
-                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = likedCoverImage()),
+                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = cachedLikedCoverUrl),
                 songCount = likedCount,
                 songThumbnails = listOf()
             )
@@ -538,6 +540,7 @@ class HomeViewModel @Inject constructor(
         }
 
         recentlyPlayed.value = merged.distinctBy { it.id }.take(15)
+        if (hasRecentLiked) refreshLikedCoverAsync()
     }
 
     private suspend fun loadMostPlayedForHome() {
@@ -701,7 +704,7 @@ class HomeViewModel @Inject constructor(
         if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
             val likedCount = database.likedSongsCount().first()
             val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
-                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = likedCoverImage()),
+                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = cachedLikedCoverUrl),
                 songCount = likedCount,
                 songThumbnails = listOf()
             )
@@ -709,6 +712,7 @@ class HomeViewModel @Inject constructor(
             newList.removeAll { it.id == "liked" }
             newList.add(0, likedPlaylistEntity)
             keepListening.value = newList
+            refreshLikedCoverAsync()
         }
 
         localPlaylists.value = playlists.distinctBy { it.id }
@@ -1285,6 +1289,31 @@ class HomeViewModel @Inject constructor(
                         loadAccountPlaylists()
                     }
                 }
+        }
+    }
+
+    @Volatile
+    private var cachedLikedCoverUrl: String? = null
+    private var likedCoverJob: kotlinx.coroutines.Job? = null
+
+    private fun refreshLikedCoverAsync() {
+        if (likedCoverJob?.isActive == true) return
+        likedCoverJob = viewModelScope.launch(Dispatchers.IO) {
+            val url = likedCoverImage() ?: return@launch
+            cachedLikedCoverUrl = url
+            fun patch(list: List<LocalItem>?): List<LocalItem>? {
+                if (list == null) return null
+                var changed = false
+                val updated = list.map { item ->
+                    if (item is com.mochyy.mochymusic.db.entities.Playlist && item.id == "liked" && item.playlist.thumbnailUrl != url) {
+                        changed = true
+                        item.copy(playlist = item.playlist.copy(thumbnailUrl = url))
+                    } else item
+                }
+                return if (changed) updated else list
+            }
+            recentlyPlayed.update { patch(it) }
+            keepListening.update { patch(it) }
         }
     }
 

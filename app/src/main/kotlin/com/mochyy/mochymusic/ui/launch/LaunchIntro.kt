@@ -109,6 +109,7 @@ object LaunchGate {
     }
 
     internal fun finish() {
+        holdHome = false
         introDone.value = true
     }
 
@@ -125,31 +126,33 @@ object LaunchGate {
     }
 }
 
-// Fluid flagship launch-to-Home transition timings (fast, cinematic, zero abrupt snap)
-private const val FlightMillis = 460
+// Fluid flagship launch-to-Home transition timings (fast, cinematic, zero abrupt snap); all scaled by the launch speed setting
+private const val FlightMillis = 500
 private val MoveEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private val ScaleEasing = CubicBezierEasing(0.20f, 1f, 0.32f, 1f)
 
 // Staggered depth cascade: Top Bar -> Hero -> Shelves -> Bottom Dock & Mini-Player
-private const val RiseDelayMillis = 40
-private const val RiseMillis = 420
-private const val RiseStaggerMillis = 55
+// Finishes right as the logo lands (30 + 360 + 3*35 = 495ms ~= FlightMillis) so nothing holds after landing
+private const val RiseDelayMillis = 30
+private const val RiseMillis = 360
+private const val RiseStaggerMillis = 35
 private const val RiseOrders = 4
 private const val RiseTotalMillis = RiseMillis + (RiseOrders - 1) * RiseStaggerMillis
 private val RiseEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val RiseDistance = 28.dp
 
-// Short cap so Home lays out cleanly for exact logo landing without stalling startup
-private const val EssentialsTimeoutMillis = 480L
+// the essentials (player, theme, Home's first composition) get up to this long while the mark
+// stands still, so the heaviest frame never lands mid-flight; then the intro plays regardless
+private const val EssentialsTimeoutMillis = 650L
 
-// the splash steps aside once the first frame is up; a launch with no splash at all moves on after this
+// the splash steps aside once the first frame is up; a launch whose exit callback never fires moves on quickly
 private const val SplashTimeoutMillis = 240L
 
 // soft motion blur through the middle of the curved flight
 private const val BlurPeak = 5.5f
 
 // the anime icon bouncing out into the mark, ripple and all
-private const val PreludeMillis = 280
+private const val PreludeMillis = 700
 
 // concentric sonar pulse around the centered logo on the pure black splash before flight
 private const val SonarIntroMillis = 760
@@ -182,7 +185,14 @@ class LaunchIntroState internal constructor(
     val plays: Boolean,
     // the anime icon the splash showed (android 13+); null starts from the filled mark as always
     internal val icon: AppIcon? = null,
+    // the launch animation speed from Customisation: 2 runs it twice as fast, 0.5 at half speed
+    speed: Float = 1f,
 ) {
+    internal val speed = speed.coerceIn(0.25f, 4f)
+
+    /** [millis] at the chosen launch speed */
+    internal fun scaled(millis: Int): Int = (millis / speed).toInt().coerceAtLeast(1)
+
     internal val prelude = Animatable(if (plays && icon != null) 0f else 1f)
     internal val sonar = Animatable(if (plays) 0f else 1f)
     internal val flight = Animatable(if (plays) 0f else 1f)
@@ -297,57 +307,61 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean, hold: 
     val iconArt = remember { state.icon?.let { LaunchIconArt(context, it) } }
 
     LaunchedEffect(state) {
-        // while Who's Listening is on screen, hold the mark still instead of letting the essentials timeout fly underneath it
-        if (currentHold) snapshotFlow { !currentHold }.first { it }
-        val shownAt = SystemClock.uptimeMillis()
-        // the system splash still covers us until the first frame is up; flying under it would
-        // spend the start of the flight where nobody can see it
-        LaunchGate.awaitSplashGone(SplashTimeoutMillis)
-        // whatever just came up draws its first (heavy) frame while the mark is still standing
-        withFrameNanos { }
-        withFrameNanos { }
-        if (state.prelude.value < 1f) {
-            state.prelude.animateTo(1f, tween(PreludeMillis, easing = LinearEasing))
-        }
-        // Run concentric sonar rings concurrently while awaiting essentials + Home logo bounds
-        var inTime = false
-        coroutineScope {
-            val sonarJob = launch {
-                state.sonar.animateTo(1f, tween(SonarIntroMillis, easing = LinearEasing))
+        try {
+            // while Who's Listening is on screen, hold the mark still instead of letting the essentials timeout fly underneath it
+            if (currentHold) snapshotFlow { !currentHold }.first { it }
+            val shownAt = SystemClock.uptimeMillis()
+            // the system splash still covers us until the first frame is up; flying under it would
+            // spend the start of the flight where nobody can see it
+            LaunchGate.awaitSplashGone(SplashTimeoutMillis)
+            // whatever just came up draws its first (heavy) frame while the mark is still standing
+            withFrameNanos { }
+            withFrameNanos { }
+            if (state.prelude.value < 1f) {
+                state.prelude.animateTo(1f, tween(state.scaled(PreludeMillis), easing = LinearEasing))
             }
-            inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
-                snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
-            } != null
-            sonarJob.join()
-        }
-        Timber.tag("LaunchIntro").d(
-            "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
-            SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
-            ready, state.homeComposed, state.markBounds != null,
-        )
-        // Release Home content hold as the brief flight begins so real cached rows appear right away
-        LaunchGate.holdHome = false
-        val flightAt = SystemClock.uptimeMillis()
-        var worstFrame = 0L
-        coroutineScope {
-            val watch = launch {
-                var last = withFrameNanos { it }
-                while (true) {
-                    val now = withFrameNanos { it }
-                    worstFrame = maxOf(worstFrame, (now - last) / 1_000_000L)
-                    last = now
+            // Run concentric sonar rings concurrently while awaiting essentials + Home logo bounds
+            var inTime = false
+            coroutineScope {
+                val sonarJob = launch {
+                    state.sonar.animateTo(1f, tween(state.scaled(SonarIntroMillis), easing = LinearEasing))
                 }
+                inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
+                    snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
+                } != null
+                sonarJob.join()
             }
-            launch { state.rise.animateTo(1f, tween(RiseTotalMillis, RiseDelayMillis, LinearEasing)) }
-            state.flight.animateTo(1f, tween(FlightMillis, easing = LinearEasing))
+            Timber.tag("LaunchIntro").d(
+                "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
+                SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
+                ready, state.homeComposed, state.markBounds != null,
+            )
+            // Release Home content hold as the brief flight begins so real cached rows appear right away
+            LaunchGate.holdHome = false
+            val flightAt = SystemClock.uptimeMillis()
+            var worstFrame = 0L
+            coroutineScope {
+                val watch = launch {
+                    var last = withFrameNanos { it }
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        worstFrame = maxOf(worstFrame, (now - last) / 1_000_000L)
+                        last = now
+                    }
+                }
+                launch { state.rise.animateTo(1f, tween(state.scaled(RiseTotalMillis), state.scaled(RiseDelayMillis), LinearEasing)) }
+                state.flight.animateTo(1f, tween(state.scaled(FlightMillis), easing = LinearEasing))
+                state.landed = true
+                watch.cancel()
+            }
+            Timber.tag("LaunchIntro").d(
+                "landed %dms after take-off, worst frame %dms", SystemClock.uptimeMillis() - flightAt, worstFrame,
+            )
+        } finally {
+            LaunchGate.finish()
             state.landed = true
-            watch.cancel()
+            state.done = true
         }
-        Timber.tag("LaunchIntro").d(
-            "landed %dms after take-off, worst frame %dms", SystemClock.uptimeMillis() - flightAt, worstFrame,
-        )
-        LaunchGate.finish()
-        state.done = true
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

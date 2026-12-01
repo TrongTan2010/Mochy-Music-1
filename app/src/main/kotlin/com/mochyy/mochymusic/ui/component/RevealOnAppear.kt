@@ -11,9 +11,11 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -39,18 +41,24 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlin.math.min
 
 private val RevealEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-private const val BonesFadeOutMs = 200
+private val Ios26RevealSpring = spring<Float>(
+    dampingRatio = 0.86f,
+    stiffness = 340f,
+    visibilityThreshold = 0.001f,
+)
+private const val BonesFadeOutMs = 180
 private const val RevealGapMs = 0
-private const val RevealFadeInMs = 460
-private val RevealSlideDistance = 22.dp
+private const val RevealFadeInMs = 380
+private val RevealSlideDistance = 18.dp
 private const val BonesWaveMs = 1450
 
 // reveals that start together (a whole page of rows landing at once) go one after another
 private const val BurstWindowMs = 120L
-private const val BurstStepMs = 48
+private const val BurstStepMs = 42
 private const val BurstMaxSteps = 6
 
 /** colour of a loading bone, before the wave modulates it */
@@ -94,9 +102,9 @@ fun rememberRevealSeenState(): RevealSeenState =
     rememberSaveable(saver = RevealSeenState.Saver) { RevealSeenState() }
 
 /**
- * bones while [data] is null, then: bones fade out, a short empty beat, and the content fades and
- * slides up into place. only the loading -> loaded switch animates, later data updates swap in
- * place so a refresh never flickers.
+ * bones while [data] is null, then: bones fade out and the content blooms softly into place with
+ * iOS 26 depth scale and slide. only the loading -> loaded switch animates, later data updates swap
+ * in place so a refresh never flickers.
  */
 @Composable
 fun <T : Any> RevealWhenLoaded(
@@ -114,6 +122,7 @@ fun <T : Any> RevealWhenLoaded(
             if (targetState != null) {
                 val delay = RevealGapMs
                 (fadeIn(tween(RevealFadeInMs, delayMillis = delay, easing = RevealEasing)) +
+                    scaleIn(Ios26RevealSpring, initialScale = 0.965f) +
                     slideInVertically(tween(RevealFadeInMs, delayMillis = delay, easing = RevealEasing)) { slidePx })
                     .togetherWith(fadeOut(tween(BonesFadeOutMs, easing = RevealEasing)))
                     .using(SizeTransform(clip = false))
@@ -131,8 +140,8 @@ fun <T : Any> RevealWhenLoaded(
 }
 
 /**
- * fades and slides an item up the first time it shows for [key]. [enabled] holds it hidden until
- * something else is ready (a screen transition settling, say) without losing the only-once part.
+ * springs an item smoothly into place with subtle depth scale the first time it shows for [key].
+ * [enabled] holds it hidden until something else is ready without losing the only-once part.
  * with [cascade], items that appear together take turns instead of all moving at once.
  */
 @Composable
@@ -152,14 +161,15 @@ fun Modifier.revealOnAppear(
         // marked up front: a fast fling that disposes the row mid-animation shouldn't replay it later
         seenState.markSeen(key)
         val wait = delayMillis + if (cascade) seenState.nextBurstDelay() else 0
-        progress.animateTo(1f, tween(RevealFadeInMs, delayMillis = wait, easing = RevealEasing))
+        if (wait > 0) delay(wait.toLong())
+        progress.animateTo(1f, Ios26RevealSpring)
     }
 
     val slidePx = with(LocalDensity.current) { RevealSlideDistance.toPx() }
     return graphicsLayer {
         val p = progress.value
-        val s = 0.97f + 0.03f * p
-        alpha = p
+        val s = 0.955f + 0.045f * p
+        alpha = p.coerceIn(0f, 1f)
         scaleX = s
         scaleY = s
         translationY = (1f - p) * slidePx

@@ -110,6 +110,7 @@ import androidx.compose.runtime.setValue
 import com.mochyy.mochymusic.ui.component.BlurEffectCache
 import com.mochyy.mochymusic.ui.component.DownscaledBlur
 import com.mochyy.mochymusic.ui.component.rememberCoverBlurAvailable
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedPlayGlyph
@@ -389,7 +390,7 @@ private fun Modifier.morphLayout(
             val shift = endpointsPx.dockShiftPx()
             val endShift = endpointsPx.dockEndShiftPx()
             val threeSlot = endpointsPx.compactThreeSlot()
-            val dockCollapsed = (shift > 1f).let { if (it) (shift / (58f * endpointsPx.dpPx)).coerceIn(0f, 1f) else 0f }
+            val dockCollapsed = (shift > 1f).let { if (it) (shift / (66f * endpointsPx.dpPx)).coerceIn(0f, 1f) else 0f }
             val skipBonus = (endpointsPx.miniSkipXPx - endpointsPx.miniPlayXPx) * threeSlot
             val likeBonus = if (com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLike) {
                 (endpointsPx.miniPlayXPx - endpointsPx.miniPrevXPx) * dockCollapsed
@@ -534,37 +535,41 @@ fun MorphingCover(
     val pillFrame = com.mochyy.mochymusic.ui.component.LocalMiniPillFrame.current
     // the wide bar's pill shrinks on a short screen, and the mini player's cover and buttons with it
     val miniScale = pillFrame.height / com.mochyy.mochymusic.constants.MiniPlayerHeight
-    val targetMiniArtWidth = if (isVideoActive) (44.dp * miniScale * 16f / 9f) else 44.dp * miniScale
-    val animatedMiniArtWidth by animateDpAsState(
-        targetValue = targetMiniArtWidth,
-        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
-        label = "miniArtWidth"
-    )
+    // Always keep the Mini-Player thumbnail a compact 44dp circle (even on video tracks) so text never gets squeezed
+    val miniArtSquare = 44.dp * miniScale
 
     val miniShowLike = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLike
     val miniSpinCover = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniSpinCover
 
-    // Smoothly rotates the circular Mini-Player cover like a tiny record while playing & collapsed
+    // Smoothly rotates the circular Mini-Player cover like a tiny record while playing, collapsed, and STARTED
     val miniSpinAngle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, miniSpinCover, isVideoActive) {
+    val currentProgressProvider by androidx.compose.runtime.rememberUpdatedState(progressProvider)
+    val spinLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(isPlaying, miniSpinCover, isVideoActive, spinLifecycle) {
         if (!isPlaying || !miniSpinCover || isVideoActive) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
-                if (progressProvider() < 0.08f && lastNs != 0L) {
-                    val dtSec = (now - lastNs) / 1_000_000_000f
-                    miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
+        spinLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            androidx.compose.runtime.snapshotFlow { currentProgressProvider() < 0.08f }
+                .collectLatest { collapsed ->
+                    if (!collapsed) return@collectLatest
+                    var lastNs = 0L
+                    while (currentProgressProvider() < 0.08f) {
+                        androidx.compose.runtime.withFrameNanos { now ->
+                            if (lastNs != 0L) {
+                                val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                                miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
+                            }
+                            lastNs = now
+                        }
+                    }
                 }
-                lastNs = now
-            }
         }
     }
 
-    val endpoints = remember(maxWidth, maxHeight, statusBarTop, coverStyle, animatedMiniArtWidth, pillFrame, miniShowLike) {
+    val endpoints = remember(maxWidth, maxHeight, statusBarTop, coverStyle, miniArtSquare, pillFrame, miniShowLike) {
         val miniHeight = pillFrame.height
-        val miniArtWidth = animatedMiniArtWidth
-        val miniArtHeight = 44.dp * miniScale
-        // 8dp concentric inset around the 44dp circular-rounded cover inside the 60dp pill (radius 30dp = 22dp + 8dp)
+        val miniArtWidth = miniArtSquare
+        val miniArtHeight = miniArtSquare
+        // 8dp concentric inset around the 44dp circular cover inside the 60dp pill (radius 30dp = 22dp + 8dp)
         val miniArtX = pillFrame.start + 8.dp
         val miniArtY = (miniHeight - miniArtHeight) / 2
 
@@ -576,9 +581,9 @@ fun MorphingCover(
         val miniPlayY = (miniHeight - miniPlaySize) / 2
         val miniPrevX = miniPlayX - 8.dp - miniSkipSize
 
-        val miniTextX = miniArtX + miniArtWidth + 12.dp
+        val miniTextX = miniArtX + miniArtWidth + 10.dp
         val firstButtonX = if (pillFrame.withPrevious || miniShowLike) miniPrevX else miniPlayX
-        val miniTextWidth = (firstButtonX - 10.dp - miniTextX).coerceAtLeast(0.dp)
+        val miniTextWidth = (firstButtonX - 8.dp - miniTextX).coerceAtLeast(0.dp)
 
         val artBox = coverArtBox(coverStyle, maxWidth, maxHeight, statusBarTop)
 
@@ -913,15 +918,6 @@ fun MorphingCover(
         // where the style itself shows. It stays composed above that, at alpha 0: built at 42% it was
         // a heavy frame in the middle of every close, and dropped there in the middle of every open.
         if (trackInfo.thumbnailUrl != null || isDiscStyle) {
-            MiniM3CoverWavyRing(
-                progressProvider = progressProvider,
-                centerProvider = {
-                    val rect = endpointsPx.artRect(progressProvider(), horizontalOffsetProvider(), lyricsProgressProvider())
-                    Offset(rect[0] + rect[2] / 2f, rect[1] + rect[3] / 2f)
-                },
-                baseRadiusPx = endpointsPx.miniArtHeightPx / 2f,
-                isPlaying = isPlaying,
-            )
             Box(
                 modifier = Modifier
                     .morphLayout(
@@ -943,8 +939,9 @@ fun MorphingCover(
                             translationY = -18.dp.toPx() * hidden
                         }
 
-                        scaleX = animatedPauseScale
-                        scaleY = animatedPauseScale
+                        val pauseScale = lerpF(1f, animatedPauseScale, p)
+                        scaleX = pauseScale
+                        scaleY = pauseScale
                         val spinWeight = if (miniSpinCover && !isVideoActive) (1f - p / 0.14f).coerceIn(0f, 1f) else 0f
                         if (spinWeight > 0.001f) {
                             val rawAngle = miniSpinAngle.floatValue
@@ -1275,6 +1272,7 @@ fun MorphingCover(
                 progressProvider = progressProvider,
                 horizontalOffsetProvider = horizontalOffsetProvider,
                 endpointsPx = endpointsPx,
+                dockCollapse = dockCollapse,
             )
 
             MiniWavyProgressBar(
@@ -1283,10 +1281,14 @@ fun MorphingCover(
                 isPlaying = isPlaying,
             )
 
+            val showPlaySlot by remember(progressProvider) { derivedStateOf { progressProvider() < 0.5f } }
+
             if (pillFrame.withPrevious) {
-                MiniPreviousButton(progressProvider = progressProvider, endpointsPx = endpointsPx, size = miniPlaySize)
+                if (showPlaySlot) {
+                    MiniPreviousButton(progressProvider = progressProvider, endpointsPx = endpointsPx, size = miniPlaySize)
+                }
             } else if (miniShowLike) {
-                val showLikeSlot by remember {
+                val showLikeSlot by remember(progressProvider, dockCollapse) {
                     derivedStateOf { progressProvider() < 0.45f && dockCollapse() < 0.45f }
                 }
                 if (showLikeSlot) {
@@ -1300,7 +1302,7 @@ fun MorphingCover(
             }
 
             // Skip button is ONLY composed when NOT hidden in 3-slot collapsed mode, so it NEVER overlaps or steals taps from Play/Pause
-            val showSkipSlot by remember {
+            val showSkipSlot by remember(progressProvider, endpointsPx) {
                 derivedStateOf { progressProvider() < 0.48f && endpointsPx.compactThreeSlot() < 0.45f }
             }
             if (showSkipSlot) {
@@ -1344,7 +1346,6 @@ fun MorphingCover(
             }
 
             // Play/Pause button placed LAST on highest zIndex with generous full-capsule-height touch hitbox
-            val showPlaySlot by remember { derivedStateOf { progressProvider() < 0.5f } }
             if (showPlaySlot) {
                 Box(
                     modifier = Modifier
@@ -1475,11 +1476,13 @@ private fun MiniSongInfo(
     progressProvider: () -> Float,
     horizontalOffsetProvider: () -> Float,
     endpointsPx: MorphEndpointsPx,
+    dockCollapse: () -> Float,
 ) {
     // The mini player's title is fully faded once the sheet is halfway open, yet it was still
     // measured at a new width (re-laying its text out) and drawn through its offscreen fade
     // layer on every frame of the rest of the open and close.
-    val miniTextShown by remember { derivedStateOf { progressProvider() < 0.5f } }
+    val miniTextShown by remember(progressProvider) { derivedStateOf { progressProvider() < 0.5f } }
+    val isCompactDock by remember(dockCollapse) { derivedStateOf { dockCollapse() > 0.35f } }
     if (miniTextShown) Box(
         modifier = Modifier
             .morphLayout(
@@ -1497,7 +1500,7 @@ private fun MiniSongInfo(
 
                 val fade = Brush.horizontalGradient(
                     0f to Color.Black,
-                    0.82f to Color.Black,
+                    0.85f to Color.Black,
                     1f to Color.Transparent,
                 )
                 onDrawWithContent {
@@ -1509,7 +1512,14 @@ private fun MiniSongInfo(
     ) {
         // the leaving and arriving songs' lines ride the row with the cover
         if (carousel == null) {
-            MiniSongLines(trackInfo.title, trackInfo.artist, trackInfo.album, Modifier, isActiveSlot = true)
+            MiniSongLines(
+                title = trackInfo.title,
+                artist = trackInfo.artist,
+                album = trackInfo.album,
+                modifier = Modifier,
+                isActiveSlot = true,
+                isCompact = isCompactDock,
+            )
         } else {
             for (slot in rememberTextSlots(carousel)) {
                 key(slot.uid) {
@@ -1519,6 +1529,7 @@ private fun MiniSongInfo(
                         album = slot.album,
                         modifier = Modifier.carouselText(carousel, slot),
                         isActiveSlot = slot.step == carousel.step,
+                        isCompact = isCompactDock,
                     )
                 }
             }
@@ -1580,21 +1591,24 @@ private fun MiniSongLines(
     album: String,
     modifier: Modifier,
     isActiveSlot: Boolean = true,
+    isCompact: Boolean = false,
 ) {
     val showVisualizer = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowVisualizer
     val showLyrics = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLyrics
+    val showProgress = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowProgress
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .wrapContentHeight(Alignment.CenterVertically),
+            .wrapContentHeight(Alignment.CenterVertically)
+            .padding(bottom = if (showProgress) 5.dp else 0.dp),
         verticalArrangement = Arrangement.Center,
     ) {
         androidx.compose.foundation.layout.Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (isActiveSlot && showVisualizer) {
+            if (isActiveSlot && showVisualizer && !isCompact) {
                 MiniWaveEqualizerBars()
             }
             Text(

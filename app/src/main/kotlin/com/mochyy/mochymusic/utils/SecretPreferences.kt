@@ -73,14 +73,26 @@ class SecretPreferences(private val raw: DataStore<Preferences>) : DataStore<Pre
             ProxyPasswordKey,
         )
 
+        // Memoize the most recent snapshot by reference identity: DataStore emits the same
+        // Preferences instance to every active collector, so 30+ startup collectors share one
+        // decrypt instead of running AES-GCM + KeyStore work dozens of times on boot.
+        private val cacheLock = Any()
+        private var cachedRaw: Preferences? = null
+        private var cachedPlain: Preferences? = null
+
         // open secrets for the app and keep SecretGuard updated so modules can't smuggle them out
-        fun unseal(stored: Preferences): Preferences {
+        fun unseal(stored: Preferences): Preferences = synchronized(cacheLock) {
+            if (cachedRaw === stored) {
+                cachedPlain?.let { return@synchronized it }
+            }
             val out = stored.toMutablePreferences()
             val active = ArrayList<String>(SecretKeys.size)
+            var hadDecryptFailure = false
             for (key in SecretKeys) {
                 val value = stored[key] ?: continue
                 val plain = SecretVault.open(value, SecretVault.SettingsDomain)
                 if (plain == null) {
+                    hadDecryptFailure = true
                     out.remove(key)
                 } else {
                     if (plain != value) out[key] = plain
@@ -88,7 +100,12 @@ class SecretPreferences(private val raw: DataStore<Preferences>) : DataStore<Pre
                 }
             }
             com.mochyy.mochymusic.modules.security.SecretGuard.register("settings", *active.toTypedArray())
-            return out.toPreferences()
+            val result = out.toPreferences()
+            if (!hadDecryptFailure) {
+                cachedRaw = stored
+                cachedPlain = result
+            }
+            result
         }
 
         fun seal(plain: Preferences, stored: Preferences): Preferences {

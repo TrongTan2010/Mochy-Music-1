@@ -57,8 +57,10 @@ internal class ModuleLooks(private val context: Context) {
             look.forEach { (name, raw) -> if (name !in wanted && Settings[name]?.normalise(raw) != null) wanted[name] = raw }
         }
         val held = readHolds()
+        val migrated = backups.getBoolean(MigratedKey, false)
+        if (wanted.isEmpty() && held.isEmpty() && migrated) return@withLock
         context.dataStore.edit { prefs ->
-            migrateOldBackups(prefs, held)
+            if (!migrated) migrateOldBackups(prefs, held)
             (held.keys - wanted.keys).forEach { name ->
                 val hold = held.remove(name) ?: return@forEach
                 val setting = Settings[name] ?: return@forEach
@@ -94,14 +96,16 @@ internal class ModuleLooks(private val context: Context) {
         held.forEach { (name, hold) -> json.put(name, JSONObject().put("own", hold.own ?: JSONObject.NULL).put("wanted", hold.wanted)) }
         backups.edit {
             clear()
+            putBoolean(MigratedKey, true)
             putString(HoldsKey, json.toString())
         }
     }
 
     // before several looks could be on, each kept its own backup under its id; those turn into holds once, assuming the look's values are still in place
     private fun migrateOldBackups(prefs: Preferences, held: MutableMap<String, Hold>) {
-        backups.all.keys.filter { it != HoldsKey }.forEach { id ->
-            val replaced = backups.getString(id, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
+        backups.all.forEach { (id, raw) ->
+            if (id == HoldsKey || id == MigratedKey) return@forEach
+            val replaced = (raw as? String)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             replaced.keys().forEach { name ->
                 val now = Settings[name]?.read(prefs) ?: return@forEach
                 if (name !in held) held[name] = Hold(own = replaced.optString(name).takeUnless { replaced.isNull(name) }, wanted = now)
@@ -128,6 +132,7 @@ internal class ModuleLooks(private val context: Context) {
 
     private companion object {
         const val HoldsKey = "held"
+        const val MigratedKey = "migrated_old_backups"
 
         inline fun <reified E : Enum<E>> enumName(raw: String): String? =
             raw.trim().uppercase().takeIf { name -> enumValues<E>().any { it.name == name } }

@@ -271,8 +271,11 @@ fun AppNavigationBar(
     // a look's glass can draw its own edge and its own pill, and then mochy leaves its hairline, shadow or highlight out
     val moduleGlass = rememberChromeModuleGlass()
     val density = LocalDensity.current
-    val glassPill = remember(pill, tabCount, density) {
-        { bar: Size -> pill.forGlass(bar, with(density) { NavRowPadding.toPx() }, tabCount, density) }
+    val glassPill = remember(pill, tabCount, density, collapseProgress) {
+        { bar: Size ->
+            if (collapseProgress() >= 0.35f) null
+            else pill.forGlass(bar, with(density) { NavRowPadding.toPx() }, tabCount, density)
+        }
     }
     val leftOrbScreen = if (showCollapsedSearch) {
         Screens.Home
@@ -312,6 +315,22 @@ fun AppNavigationBar(
                     val topOffset = ((fullH - targetH) / 2f).toInt()
                     layout(targetW, fullH) {
                         placeable.place(0, topOffset)
+                    }
+                }
+                .graphicsLayer {
+                    // Preserve the elastic spring overshoot past 0..1 as liquid squash-and-stretch on the Dock / Home Orb
+                    val raw = collapseProgress()
+                    val clamped = raw.coerceIn(0f, 1f)
+                    val bounce = raw - clamped
+                    if (bounce > 0.0005f) {
+                        // Collapsing into orb: soft horizontal squish + vertical pop, rebounding cleanly to 1f
+                        scaleX = (1f - 0.55f * bounce).coerceIn(0.88f, 1.12f)
+                        scaleY = (1f + 0.55f * bounce).coerceIn(0.88f, 1.12f)
+                    } else if (bounce < -0.0005f) {
+                        // Expanding back to full dock: subtle horizontal stretch + vertical settle
+                        val b = -bounce
+                        scaleX = (1f + 0.30f * b).coerceIn(0.92f, 1.08f)
+                        scaleY = (1f - 0.25f * b).coerceIn(0.92f, 1.08f)
                     }
                 }
                 .then(
@@ -357,7 +376,7 @@ fun AppNavigationBar(
                     },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                navigationItems.forEach { screen ->
+                navigationItems.forEachIndexed { index, screen ->
                     // lit = the tab this page belongs to. what a tap on it does (scroll to the top
                     // on the tab's own page, back to that page from deeper in) is the caller's call
                     NavTab(
@@ -368,20 +387,24 @@ fun AppNavigationBar(
                         },
                         onDoubleTap = onSearchDoubleTap.takeIf { screen == Screens.Search },
                         showLabel = !slimNav,
+                        pill = pill,
+                        tabIndex = index,
                     )
                 }
             }
 
-            // Collapsed floating left Home/Dock Orb content with soft Luminous Coral glow
+            // Collapsed floating left Home/Dock Orb content with soft Luminous Coral glow & elastic pop
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val c = collapseProgress().coerceIn(0f, 1f)
+                        val raw = collapseProgress()
+                        val c = raw.coerceIn(0f, 1f)
+                        val bounce = (raw - 1f).coerceAtLeast(0f)
                         val vis = ((c - 0.35f) / 0.65f).coerceIn(0f, 1f)
                         alpha = vis
-                        val s = 0.65f + 0.35f * vis
+                        val s = 0.62f + 0.38f * vis + 0.85f * bounce
                         scaleX = s
                         scaleY = s
                     }
@@ -430,12 +453,16 @@ fun AppNavigationBar(
                     .padding(end = 22.dp, top = 8.dp + (NavBarHeight - DockOrbSize) / 2)
                     .size(DockOrbSize)
                     .graphicsLayer {
-                        val c = collapseProgress().coerceIn(0f, 1f)
+                        val raw = collapseProgress()
+                        val c = raw.coerceIn(0f, 1f)
+                        val bounce = (raw - 1f).coerceAtLeast(0f)
                         val vis = ((c - 0.25f) / 0.75f).coerceIn(0f, 1f)
                         alpha = vis
-                        val s = 0.55f + 0.45f * vis
+                        // Springs in from the right with a crisp iOS 26 elastic pop past 1.0x
+                        val s = 0.55f + 0.45f * vis + 0.95f * bounce
                         scaleX = s
                         scaleY = s
+                        translationX = (1f - vis) * 16.dp.toPx() - bounce * 24.dp.toPx()
                     }
                     .liquidGlassPress(expandedScale = 1.22f, maxTilt = 6.5f, cornerRadiusFraction = 0.5f, enabled = orbClickable)
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
@@ -497,13 +524,16 @@ internal fun RowScope.NavTab(
     onItemClick: (Screens, Boolean) -> Unit,
     onDoubleTap: (() -> Unit)?,
     showLabel: Boolean = true,
+    pill: NavPillState? = null,
+    tabIndex: Int = -1,
 ) {
     val viewConfiguration = LocalViewConfiguration.current
     val interactionSource = remember { MutableInteractionSource() }
     val lastTap = remember { longArrayOf(0L) }
     val lit = animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        // iOS 26 SF-Symbol spring bounce when a tab lights up
+        animationSpec = spring(dampingRatio = 0.54f, stiffness = 440f),
         label = "nav_tab_lit"
     )
 
@@ -522,11 +552,19 @@ internal fun RowScope.NavTab(
         Screens.Settings -> "Cài đặt"
     }
 
+    // Live combined highlight: either this tab is selected OR the dragged iOS 26 glass droplet is gliding over it
+    val combinedLit = remember(pill, tabIndex, lit) {
+        {
+            val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
+            maxOf(lit.value, lens)
+        }
+    }
+
     Box(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .pressBounce(interactionSource, pressedScale = 0.86f)
+            .pressBounce(interactionSource, pressedScale = 0.88f)
             .clickable(
                 interactionSource = interactionSource,
                 indication = RemoteFocus,
@@ -544,17 +582,19 @@ internal fun RowScope.NavTab(
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
-                    val t = lit.value.coerceIn(0f, 1.15f)
-                    val s = 1f + 0.06f * t
+                    val t = lit.value.coerceIn(0f, 1.25f)
+                    val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
+                    // iOS 26 Liquid Glass lens magnification as the droplet scrubs over each dock button
+                    val s = (1f + 0.07f * t) * (1f + 0.14f * lens)
                     scaleX = s
                     scaleY = s
-                    translationY = -1.dp.toPx() * t
+                    translationY = -1.5.dp.toPx() * t - 2.2.dp.toPx() * lens
                 }
         ) {
             if (screen == Screens.Library) {
-                LibraryDownloadIcon { TabIcons(screen, unlitIcon, litIcon, iconSize) { lit.value } }
+                LibraryDownloadIcon { TabIcons(screen, unlitIcon, litIcon, iconSize, combinedLit) }
             } else {
-                TabIcons(screen, unlitIcon, litIcon, iconSize) { lit.value }
+                TabIcons(screen, unlitIcon, litIcon, iconSize, combinedLit)
             }
             if (showLabel) {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -566,7 +606,7 @@ internal fun RowScope.NavTab(
                     color = lerp(
                         Color.White.copy(alpha = UnlitIconAlpha),
                         AppleMusicAccent,
-                        lit.value.coerceIn(0f, 1f),
+                        combinedLit().coerceIn(0f, 1f),
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

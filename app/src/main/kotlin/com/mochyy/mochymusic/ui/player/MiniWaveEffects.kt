@@ -1,7 +1,6 @@
 package com.mochyy.mochymusic.ui.player
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -16,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -32,6 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.ui.component.AppleMusicAccent
 import com.mochyy.mochymusic.ui.component.DockOrbClearance
@@ -39,15 +42,14 @@ import com.mochyy.mochymusic.ui.component.LocalDockCollapseProgress
 import com.mochyy.mochymusic.ui.component.LocalDockCollapsedSearchEnabled
 import com.mochyy.mochymusic.ui.component.MiniPillFrame
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 
-private const val M3TonalWavePeriodMs = 1900L
-private const val M3CoverRingPeriodMs = 4800L
+private const val M3TonalWavePeriodMs = 2100L
 private const val M3ProgressWavePeriodMs = 950L
 
 @Stable
@@ -58,33 +60,48 @@ private class WaveClockState(initialScale: Float) {
 
 /**
  * Self-contained wall-clock frame driver for Material 3 wave motion.
- * Read exclusively inside Canvas draw scopes -> zero recompositions per frame, pure 60/120fps draw invalidation.
- * Never stalls when system/app animator duration scale is 0 and smoothly eases wave amplitude on play/pause.
+ * Only schedules Choreographer frames while the app is STARTED and the wave is active & moving
+ * (or settling back to flat), eliminating idle 60/120Hz wakeups when paused, hidden, or backgrounded.
  */
 @Composable
 private fun rememberWaveClock(active: Boolean, running: Boolean): WaveClockState {
     val activeState by rememberUpdatedState(active)
     val runningState by rememberUpdatedState(running)
-    val state = remember { WaveClockState(if (running) 1f else 0f) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state = remember { WaveClockState(if (active && running) 1f else 0f) }
 
-    LaunchedEffect(Unit) {
-        var lastMs = 0L
-        while (true) {
-            withFrameMillis { now ->
-                if (activeState) {
-                    val dt = if (lastMs == 0L) 0.016f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.05f)
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow {
+                val target = if (runningState) 1f else 0f
+                activeState && (runningState || abs(target - state.scale) > 0.002f || state.scale > 0.005f)
+            }.collectLatest { shouldTick ->
+                if (!shouldTick) {
+                    if (!activeState && state.scale != 0f) state.scale = 0f
+                    return@collectLatest
+                }
+                var lastMs = 0L
+                while (activeState) {
                     val target = if (runningState) 1f else 0f
-                    val cur = state.scale
-                    if (abs(target - cur) > 0.002f) {
-                        state.scale = cur + (target - cur) * (dt * 7.5f).coerceAtMost(1f)
-                    } else if (cur != target) {
-                        state.scale = target
+                    if (!runningState && state.scale <= 0.005f && abs(target - state.scale) <= 0.002f) {
+                        state.scale = 0f
+                        break
                     }
-                    if (runningState || state.scale > 0.005f) {
-                        state.clockMs = now
+                    withFrameMillis { now ->
+                        val dt = if (lastMs == 0L) 0.016f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.05f)
+                        val curTarget = if (runningState) 1f else 0f
+                        val cur = state.scale
+                        if (abs(curTarget - cur) > 0.002f) {
+                            state.scale = cur + (curTarget - cur) * (dt * 7.5f).coerceAtMost(1f)
+                        } else if (cur != curTarget) {
+                            state.scale = curTarget
+                        }
+                        if (runningState || state.scale > 0.005f) {
+                            state.clockMs = now
+                        }
+                        lastMs = now
                     }
                 }
-                lastMs = now
             }
         }
     }
@@ -92,8 +109,9 @@ private fun rememberWaveClock(active: Boolean, running: Boolean): WaveClockState
 }
 
 /**
- * Clean Material 3 Expressive tonal wave gliding smoothly across the lower area of the Mini-Player capsule.
- * Draws directly without an extra graphicsLayer so GPU RenderNode caching never freezes frames.
+ * Low-profile Material 3 Expressive tonal wave gliding along the very bottom rim of the Mini-Player capsule.
+ * Tucked strictly below the text baseline (~bottom 22% of pill height) and clipped by the capsule shape so it
+ * adds living depth in the song's dynamic color without ever cluttering lyrics or spilling past rounded edges.
  */
 @Composable
 internal fun MiniM3TonalWave(
@@ -106,7 +124,7 @@ internal fun MiniM3TonalWave(
 ) {
     if (!UiCustomTheme.miniWavyProgress) return
     val playerConnection = LocalPlayerConnection.current ?: return
-    val visible by remember { derivedStateOf { progressProvider() < 0.22f } }
+    val visible by remember(progressProvider) { derivedStateOf { progressProvider() < 0.22f } }
     if (!visible) return
 
     val effectivelyPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
@@ -147,18 +165,18 @@ internal fun MiniM3TonalWave(
         val t = (clockMs % M3TonalWavePeriodMs).toFloat() / M3TonalWavePeriodMs.toFloat()
         val phase = t * 2f * PI.toFloat()
         val liveScale = (0.18f + 0.82f * waveScale).coerceIn(0f, 1f)
-        val ampBack = 5.5.dp.toPx() * liveScale
-        val ampFront = 7.2.dp.toPx() * liveScale
-        val wavelength = 42.dp.toPx()
-        val steps = 44
+        val ampBack = 2.5.dp.toPx() * liveScale
+        val ampFront = 3.2.dp.toPx() * liveScale
+        val steps = 40
 
-        // Back subtle Material 3 tonal echo wave
-        val backBaseY = h * 0.64f
+        // Soft back echo wave tucked near the bottom edge
+        val backBaseY = h * 0.80f
+        val backWaveLen = 48.dp.toPx()
         pathBack.reset()
         for (i in 0..steps) {
             val u = i.toFloat() / steps
             val x = u * w
-            val y = backBaseY + sin((x / wavelength) * 2f * PI.toFloat() - phase * 0.82f + 1.9f) * ampBack
+            val y = backBaseY + sin((x / backWaveLen) * 2f * PI.toFloat() - phase * 0.82f + 1.8f) * ampBack
             if (i == 0) pathBack.moveTo(x, y) else pathBack.lineTo(x, y)
         }
         pathBack.lineTo(w, h)
@@ -167,26 +185,27 @@ internal fun MiniM3TonalWave(
         drawPath(
             path = pathBack,
             brush = Brush.verticalGradient(
-                0f to accent.copy(alpha = (0.16f + 0.12f * waveScale) * layerAlpha),
+                0f to accent.copy(alpha = (0.12f + 0.10f * waveScale) * layerAlpha),
                 1f to accent.copy(alpha = 0.02f * layerAlpha),
-                startY = h * 0.42f,
+                startY = h * 0.70f,
                 endY = h,
             ),
         )
 
-        // Front Material 3 Expressive tonal wave + crisp rounded crest contour
-        val frontBaseY = h * 0.72f
+        // Front tonal wave with delicate glowing crest along the bottom rim
+        val frontBaseY = h * 0.85f
+        val frontWaveLen = 38.dp.toPx()
         pathFront.reset()
         for (i in 0..steps) {
             val u = i.toFloat() / steps
             val x = u * w
-            val y = frontBaseY + sin((x / wavelength) * 2f * PI.toFloat() - phase) * ampFront
+            val y = frontBaseY + sin((x / frontWaveLen) * 2f * PI.toFloat() - phase) * ampFront
             if (i == 0) pathFront.moveTo(x, y) else pathFront.lineTo(x, y)
         }
         drawPath(
             path = pathFront,
-            color = accent.copy(alpha = (0.28f + 0.46f * waveScale) * layerAlpha),
-            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            color = accent.copy(alpha = (0.20f + 0.34f * waveScale) * layerAlpha),
+            style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
         pathFront.lineTo(w, h)
         pathFront.lineTo(0f, h)
@@ -194,9 +213,9 @@ internal fun MiniM3TonalWave(
         drawPath(
             path = pathFront,
             brush = Brush.verticalGradient(
-                0f to accent.copy(alpha = (0.24f + 0.14f * waveScale) * layerAlpha),
-                1f to accent.copy(alpha = 0.05f * layerAlpha),
-                startY = h * 0.48f,
+                0f to accent.copy(alpha = (0.18f + 0.14f * waveScale) * layerAlpha),
+                1f to accent.copy(alpha = 0.04f * layerAlpha),
+                startY = h * 0.74f,
                 endY = h,
             ),
         )
@@ -204,63 +223,8 @@ internal fun MiniM3TonalWave(
 }
 
 /**
- * Material 3 Expressive 10-lobe scalloped/wavy circular ring rotating smoothly around the circular cover art.
- */
-@Composable
-internal fun MiniM3CoverWavyRing(
-    progressProvider: () -> Float,
-    centerProvider: () -> Offset,
-    baseRadiusPx: Float,
-    isPlaying: Boolean,
-) {
-    if (!UiCustomTheme.miniWavyProgress) return
-    val playerConnection = LocalPlayerConnection.current ?: return
-    val visible by remember { derivedStateOf { progressProvider() < 0.18f } }
-    if (!visible) return
-
-    val effectivelyPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
-    val playing = isPlaying || effectivelyPlaying
-    val waveClock = rememberWaveClock(active = visible, running = playing)
-
-    val accent = AppleMusicAccent
-    val ringPath = remember { Path() }
-
-    Canvas(
-        modifier = Modifier
-            .zIndex(1.5f)
-            .fillMaxSize()
-    ) {
-        val waveScale = waveClock.scale
-        if (waveScale <= 0.01f) return@Canvas
-        val layerAlpha = (1f - progressProvider() / 0.18f).coerceIn(0f, 1f) * waveScale
-        if (layerAlpha <= 0.01f) return@Canvas
-        val center = centerProvider()
-        val rot = ((waveClock.clockMs % M3CoverRingPeriodMs).toFloat() / M3CoverRingPeriodMs.toFloat()) * 2f * PI.toFloat()
-        val lobes = 10
-        val rBase = baseRadiusPx + 2.6.dp.toPx()
-        val rAmp = 1.7.dp.toPx() * waveScale
-        val segments = 72
-        ringPath.reset()
-        for (i in 0..segments) {
-            val theta = (i.toFloat() / segments) * 2f * PI.toFloat()
-            val r = rBase + sin(lobes * theta - rot) * rAmp
-            val x = center.x + cos(theta) * r
-            val y = center.y + sin(theta) * r
-            if (i == 0) ringPath.moveTo(x, y) else ringPath.lineTo(x, y)
-        }
-        ringPath.close()
-        drawPath(
-            path = ringPath,
-            color = accent.copy(alpha = 0.92f * layerAlpha),
-            style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
-}
-
-/**
- * High-clarity Material 3 Expressive wavy progress indicator along the lower edge of the Mini-Player.
- * Drawn directly on Canvas with wall-clock frame timing so it NEVER freezes on zero animator scale
- * and remains unmistakably wavy from 1% to 100% of any song.
+ * Crisp, unmistakably wavy Material 3 Expressive progress bar along the flat bottom chord of the Mini-Player capsule.
+ * Always stays cleanly below text and inside the pill's rounded corners while remaining clearly visible from 0% to 100%.
  */
 @Composable
 internal fun MiniWavyProgressBar(
@@ -270,7 +234,7 @@ internal fun MiniWavyProgressBar(
 ) {
     if (!UiCustomTheme.miniShowProgress) return
     val playerConnection = LocalPlayerConnection.current ?: return
-    val visible by remember { derivedStateOf { progressProvider() < 0.25f } }
+    val visible by remember(progressProvider) { derivedStateOf { progressProvider() < 0.22f } }
     if (!visible) return
 
     val progressState by playerConnection.uiState.progressState.collectAsState()
@@ -294,36 +258,37 @@ internal fun MiniWavyProgressBar(
             .fillMaxWidth()
             .height(pillFrame.height)
     ) {
-        val layerAlpha = (1f - progressProvider() / 0.25f).coerceIn(0f, 1f)
+        val layerAlpha = (1f - progressProvider() / 0.22f).coerceIn(0f, 1f)
         if (layerAlpha <= 0.01f) return@Canvas
 
         val c = dockCollapse().coerceIn(0f, 1f)
         val extraStart = if (pillFrame.merged) 0f else DockOrbClearance.toPx() * c
         val extraEnd = if (pillFrame.merged || !showCollapsedSearch) 0f else DockOrbClearance.toPx() * c
-        val leftInset = (pillFrame.start + 20.dp).toPx() + extraStart
-        val rightInset = (pillFrame.end + 20.dp).toPx() + extraEnd
+        // Stay cleanly inside the flat bottom chord of the 60dp capsule
+        val leftInset = (pillFrame.start + 24.dp).toPx() + extraStart
+        val rightInset = (pillFrame.end + 24.dp).toPx() + extraEnd
         val barWidth = (size.width - leftInset - rightInset).coerceAtLeast(0f)
-        if (barWidth <= 2f) return@Canvas
+        if (barWidth <= 4f) return@Canvas
 
-        val strokeW = 2.6.dp.toPx()
-        val centerY = size.height - 6.5.dp.toPx()
+        val strokeW = 2.4.dp.toPx()
+        val centerY = size.height - 5.2.dp.toPx()
         val endX = leftInset + barWidth
-        val gapPx = 5.0.dp.toPx()
+        val gapPx = 4.2.dp.toPx()
 
-        // Ensure at least a visible wavy stub right when playback begins
+        // Ensure a visible living wave right from the beginning of playback
         val effectiveFraction = if (playing && fraction < 0.08f) maxOf(fraction, 0.08f) else fraction
         val thumbX = leftInset + barWidth * effectiveFraction
         val waveScale = waveClock.scale
         val phase = (waveClock.clockMs % M3ProgressWavePeriodMs).toFloat() / M3ProgressWavePeriodMs.toFloat()
 
-        // 1. Active played segment — crisp Material 3 Expressive sine wave (3.4dp amplitude, 13dp wavelength)
+        // 1. Active played segment — clearly visible Material 3 sine wave (2.6dp amplitude, 12dp wavelength)
         val activeEnd = (thumbX - gapPx * 0.45f).coerceAtLeast(leftInset)
         val drawableLen = (activeEnd - leftInset).coerceAtLeast(0f)
         if (drawableLen > 0.5f) {
             if (wavy && waveScale > 0.01f && drawableLen > 2.dp.toPx()) {
-                val wavelength = 13.dp.toPx()
-                val amplitude = 3.4.dp.toPx() * waveScale
-                val step = 1.4.dp.toPx()
+                val wavelength = 12.dp.toPx()
+                val amplitude = 2.6.dp.toPx() * waveScale
+                val step = 1.3.dp.toPx()
                 wavePath.reset()
                 var px = 0f
                 var first = true
@@ -342,12 +307,12 @@ internal fun MiniWavyProgressBar(
                 wavePath.lineTo(leftInset + drawableLen, centerY + sin(endT * 2f * PI.toFloat()) * amplitude)
                 drawPath(
                     path = wavePath,
-                    color = accent.copy(alpha = layerAlpha),
+                    color = accent.copy(alpha = 0.96f * layerAlpha),
                     style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             } else {
                 drawLine(
-                    color = accent.copy(alpha = layerAlpha),
+                    color = accent.copy(alpha = 0.96f * layerAlpha),
                     start = Offset(leftInset, centerY),
                     end = Offset(activeEnd, centerY),
                     strokeWidth = strokeW,
@@ -356,46 +321,41 @@ internal fun MiniWavyProgressBar(
             }
         }
 
-        // 2. Inactive remaining track — flat Material 3 track after clean gap + stop dot
-        val inactiveStart = (thumbX + gapPx * 0.75f).coerceAtMost(endX)
+        // 2. Inactive remaining track after clean Material 3 gap
+        val inactiveStart = (thumbX + gapPx * 0.7f).coerceAtMost(endX)
         if (endX - inactiveStart > 1.dp.toPx()) {
             drawLine(
-                color = Color.White.copy(alpha = 0.26f * layerAlpha),
+                color = Color.White.copy(alpha = 0.22f * layerAlpha),
                 start = Offset(inactiveStart, centerY),
                 end = Offset(endX, centerY),
                 strokeWidth = strokeW,
                 cap = StrokeCap.Round,
             )
-            drawCircle(
-                color = accent.copy(alpha = 0.90f * layerAlpha),
-                radius = strokeW * 0.56f,
-                center = Offset(endX, centerY),
-            )
         }
 
-        // 3. Crisp Material 3 Expressive vertical pill thumb at playhead
-        if (effectiveFraction > 0.002f && effectiveFraction < 0.998f) {
-            val thumbHalfH = 4.2.dp.toPx()
+        // 3. Compact Material 3 Expressive vertical pill thumb (5.6dp tall — crisp and never collides with text)
+        if (effectiveFraction in 0.004f..0.996f) {
+            val thumbHalfH = 2.8.dp.toPx()
             drawLine(
-                color = Color.White.copy(alpha = layerAlpha),
+                color = Color.White.copy(alpha = 0.96f * layerAlpha),
                 start = Offset(thumbX, centerY - thumbHalfH),
                 end = Offset(thumbX, centerY + thumbHalfH),
-                strokeWidth = 2.6.dp.toPx(),
+                strokeWidth = 2.3.dp.toPx(),
                 cap = StrokeCap.Round,
             )
         }
     }
 }
 
-/** Clean 3-bar minimal equalizer indicator beside the Mini-Player song title. */
+/** Clean 3-bar minimal equalizer indicator beside the Mini-Player song title (full-width pill only). */
 @Composable
 internal fun MiniWaveEqualizerBars() {
     val playerConnection = LocalPlayerConnection.current ?: return
     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
     val waveClock = rememberWaveClock(active = true, running = isPlaying)
     val accent = AppleMusicAccent
-    Canvas(modifier = Modifier.size(width = 11.dp, height = 11.dp)) {
-        val barW = 2.2.dp.toPx()
+    Canvas(modifier = Modifier.size(width = 9.5.dp, height = 9.5.dp)) {
+        val barW = 2.dp.toPx()
         val gap = (size.width - barW * 3f) / 2f
         val p = (waveClock.clockMs % 100_000L) / 1000f * 6.5f
         val heights = if (isPlaying) {

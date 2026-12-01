@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.constants.ChromeGlassStyle
+import com.mochyy.mochymusic.constants.ChromeGlassStyleKey
 import com.mochyy.mochymusic.constants.CustomAccentColorKey
 import com.mochyy.mochymusic.constants.CustomBgApplyAppKey
 import com.mochyy.mochymusic.constants.CustomBgApplyPlayerKey
@@ -49,6 +52,11 @@ import com.mochyy.mochymusic.constants.CustomDockCornerKey
 import com.mochyy.mochymusic.constants.CustomGlassOpacityKey
 import com.mochyy.mochymusic.constants.CustomLyricsGlowKey
 import com.mochyy.mochymusic.constants.CustomPlayerCoverCornerKey
+import com.mochyy.mochymusic.constants.DynamicDockColorKey
+import com.mochyy.mochymusic.constants.DynamicDockIntensityKey
+import com.mochyy.mochymusic.constants.DynamicSongAccentKey
+import com.mochyy.mochymusic.constants.LiquidGlassRefractionKey
+import com.mochyy.mochymusic.constants.LiquidGlassSurfacesKey
 import com.mochyy.mochymusic.constants.MiniShowLikeKey
 import com.mochyy.mochymusic.constants.MiniShowLyricsKey
 import com.mochyy.mochymusic.constants.MiniShowProgressKey
@@ -59,6 +67,7 @@ import com.mochyy.mochymusic.ui.component.DefaultPlayerSeekBarSlider
 import com.mochyy.mochymusic.ui.component.SettingsItem
 import com.mochyy.mochymusic.ui.component.SubSettingsScaffold
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
+import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -93,6 +102,10 @@ fun UiCustomizerScreen(navController: NavController) {
     var lyricsGlow by rememberPreference(CustomLyricsGlowKey, UiCustomTheme.DefaultLyricsGlow)
     var coverCorner by rememberPreference(CustomPlayerCoverCornerKey, UiCustomTheme.DefaultPlayerCoverCornerDp)
 
+    var chromeGlassStyle by rememberEnumPreference(ChromeGlassStyleKey, ChromeGlassStyle.LIQUID_GLASS)
+    var liquidGlassRefraction by rememberPreference(LiquidGlassRefractionKey, UiCustomTheme.DefaultLiquidGlassRefraction)
+    var liquidGlassSurfaces by rememberPreference(LiquidGlassSurfacesKey, true)
+
     var bgPath by rememberPreference(CustomBgPathKey, "")
     var bgBlur by rememberPreference(CustomBgBlurKey, UiCustomTheme.DefaultBgBlurDp)
     var bgDim by rememberPreference(CustomBgDimKey, UiCustomTheme.DefaultBgDimAlpha)
@@ -105,6 +118,10 @@ fun UiCustomizerScreen(navController: NavController) {
     var miniShowVisualizer by rememberPreference(MiniShowVisualizerKey, true)
     var miniShowProgress by rememberPreference(MiniShowProgressKey, true)
     var miniWavyProgress by rememberPreference(MiniWavyProgressKey, true)
+
+    var dynamicSongAccent by rememberPreference(DynamicSongAccentKey, true)
+    var dynamicDockColor by rememberPreference(DynamicDockColorKey, true)
+    var dockColorIntensity by rememberPreference(DynamicDockIntensityKey, UiCustomTheme.DefaultDockColorIntensity)
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -250,12 +267,78 @@ fun UiCustomizerScreen(navController: NavController) {
             ),
         )
 
-        // 2. Accent color
+        // 2. Song color detection & Dock tinting
         SettingsSection(
-            title = "Màu nhấn",
+            title = "Màu theo nhạc & Thanh Dock",
             items = listOf(
+                switchItem(
+                    key = "Dynamic song accent",
+                    title = "Nhận diện màu từ nhạc",
+                    description = "Tự động lấy màu chủ đạo từ ảnh bìa bài đang phát cho màu nhấn giao diện",
+                    icon = painterResource(R.drawable.palette),
+                    checked = dynamicSongAccent,
+                    onCheckedChange = {
+                        dynamicSongAccent = it
+                        UiCustomTheme.dynamicSongAccent = it
+                    },
+                ),
+                switchItem(
+                    key = "Dynamic dock color",
+                    title = "Đổi màu thanh Dock theo nhạc",
+                    description = "Tự động nhuộm màu kính và viền thanh Dock, nút điều hướng, Mini-Player theo bài đang phát",
+                    icon = painterResource(R.drawable.palette),
+                    checked = dynamicDockColor,
+                    onCheckedChange = {
+                        dynamicDockColor = it
+                        UiCustomTheme.dynamicDockColor = it
+                    },
+                ),
                 SettingsItem(
-                    title = { ValueTitle("Màu nhấn giao diện", pickedSwatchName) },
+                    title = { ValueTitle("Độ đậm màu thanh Dock", "${(dockColorIntensity * 100).roundToInt()}%") },
+                    description = {
+                        DefaultPlayerSeekBarSlider(
+                            value = dockColorIntensity.coerceIn(0.20f, 0.85f),
+                            onValueChange = {
+                                dockColorIntensity = it
+                                UiCustomTheme.dockColorIntensity = it
+                            },
+                            valueRange = 0.20f..0.85f,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    },
+                    icon = painterResource(R.drawable.tune),
+                    iconShape = CircleShape,
+                    isVisible = dynamicDockColor,
+                    isSubOption = true,
+                ),
+                SettingsItem(
+                    title = {
+                        val liveColor = UiCustomTheme.detectedSongAccent
+                        val label = if (dynamicSongAccent && liveColor != null) "Đang theo nhạc" else pickedSwatchName
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "Màu nhấn cố định",
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (dynamicSongAccent && liveColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(liveColor),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.6f),
+                            )
+                        }
+                    },
                     icon = painterResource(R.drawable.palette),
                     iconShape = CircleShape,
                     description = {
@@ -267,7 +350,7 @@ fun UiCustomizerScreen(navController: NavController) {
                                 .padding(top = 10.dp, bottom = 2.dp),
                         ) {
                             AccentSwatches.forEach { swatch ->
-                                val selected = accentArgb == swatch.argb
+                                val selected = !dynamicSongAccent && accentArgb == swatch.argb
                                 val color = Color(swatch.argb)
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -282,6 +365,8 @@ fun UiCustomizerScreen(navController: NavController) {
                                             }
                                         )
                                         .clickable {
+                                            dynamicSongAccent = false
+                                            UiCustomTheme.dynamicSongAccent = false
                                             accentArgb = swatch.argb
                                             UiCustomTheme.accentColor = color
                                         }
@@ -301,10 +386,52 @@ fun UiCustomizerScreen(navController: NavController) {
             ),
         )
 
-        // 3. Geometry & glass effects
+        // 3. Liquid Glass & geometry effects
+        val isLiquidGlass = chromeGlassStyle == ChromeGlassStyle.LIQUID_GLASS
         SettingsSection(
-            title = "Giao diện & Hiệu ứng",
+            title = "Kính lỏng (Liquid Glass) & Hiệu ứng",
             items = listOf(
+                switchItem(
+                    key = "Liquid glass chrome",
+                    title = "Kính lỏng quang học iOS 26",
+                    description = "Bẻ cong ánh sáng mép kính & tạo thấu kính phóng đại khi kéo Dock, Mini-Player",
+                    icon = painterResource(R.drawable.palette),
+                    checked = isLiquidGlass,
+                    onCheckedChange = { on ->
+                        val next = if (on) ChromeGlassStyle.LIQUID_GLASS else ChromeGlassStyle.FROSTED
+                        chromeGlassStyle = next
+                        UiCustomTheme.chromeGlassStyle = next
+                    },
+                ),
+                SettingsItem(
+                    title = { ValueTitle("Độ khúc xạ kính lỏng", "${(liquidGlassRefraction * 100).roundToInt()}%") },
+                    description = {
+                        DefaultPlayerSeekBarSlider(
+                            value = liquidGlassRefraction.coerceIn(0.30f, 1.60f),
+                            onValueChange = {
+                                liquidGlassRefraction = it
+                                UiCustomTheme.liquidGlassRefraction = it
+                            },
+                            valueRange = 0.30f..1.60f,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    },
+                    icon = painterResource(R.drawable.tune),
+                    iconShape = CircleShape,
+                    isVisible = isLiquidGlass,
+                    isSubOption = true,
+                ),
+                switchItem(
+                    key = "Liquid glass surfaces",
+                    title = "Kính lỏng cho thẻ & bảng nổi",
+                    description = "Phủ chất liệu kính trong suốt có viền sáng đa chiều lên bảng cài đặt, thẻ hồ sơ và PopupSheet",
+                    icon = painterResource(R.drawable.palette),
+                    checked = liquidGlassSurfaces,
+                    onCheckedChange = {
+                        liquidGlassSurfaces = it
+                        UiCustomTheme.liquidGlassSurfaces = it
+                    },
+                ),
                 SettingsItem(
                     title = { ValueTitle("Bo tròn Dock & Mini-Player", "${dockCorner.roundToInt()} dp") },
                     description = {
@@ -322,7 +449,7 @@ fun UiCustomizerScreen(navController: NavController) {
                     iconShape = CircleShape,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ đậm kính mờ", "${(glassOpacity * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ đậm kính", "${(glassOpacity * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
                             value = glassOpacity.coerceIn(0.35f, 0.88f),
@@ -461,6 +588,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         glassOpacity = UiCustomTheme.DefaultGlassOpacity
                         lyricsGlow = UiCustomTheme.DefaultLyricsGlow
                         coverCorner = UiCustomTheme.DefaultPlayerCoverCornerDp
+                        chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
+                        liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
+                        liquidGlassSurfaces = true
                         bgBlur = UiCustomTheme.DefaultBgBlurDp
                         bgDim = UiCustomTheme.DefaultBgDimAlpha
                         applyBgApp = true
@@ -471,6 +601,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         miniShowVisualizer = true
                         miniShowProgress = true
                         miniWavyProgress = true
+                        dynamicSongAccent = true
+                        dynamicDockColor = true
+                        dockColorIntensity = UiCustomTheme.DefaultDockColorIntensity
                         if (bgPath.isNotBlank()) {
                             val old = File(bgPath)
                             bgPath = ""
@@ -481,6 +614,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         UiCustomTheme.glassOpacity = UiCustomTheme.DefaultGlassOpacity
                         UiCustomTheme.lyricsGlowStrength = UiCustomTheme.DefaultLyricsGlow
                         UiCustomTheme.playerCoverCornerDp = UiCustomTheme.DefaultPlayerCoverCornerDp
+                        UiCustomTheme.chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
+                        UiCustomTheme.liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
+                        UiCustomTheme.liquidGlassSurfaces = true
                         UiCustomTheme.customBgPath = null
                         UiCustomTheme.bgBlurDp = UiCustomTheme.DefaultBgBlurDp
                         UiCustomTheme.bgDimAlpha = UiCustomTheme.DefaultBgDimAlpha
@@ -492,6 +628,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         UiCustomTheme.miniShowVisualizer = true
                         UiCustomTheme.miniShowProgress = true
                         UiCustomTheme.miniWavyProgress = true
+                        UiCustomTheme.dynamicSongAccent = true
+                        UiCustomTheme.dynamicDockColor = true
+                        UiCustomTheme.dockColorIntensity = UiCustomTheme.DefaultDockColorIntensity
                         Toast.makeText(context, "Đã khôi phục giao diện mặc định", Toast.LENGTH_SHORT).show()
                     },
                 ),

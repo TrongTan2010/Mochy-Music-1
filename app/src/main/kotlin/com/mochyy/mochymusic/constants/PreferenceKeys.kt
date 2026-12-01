@@ -1392,6 +1392,8 @@ enum class BlurQuality { LOW, HIGH }
 val ChromeGlassStyleKey = stringPreferencesKey("chromeGlassStyle")
 
 enum class ChromeGlassStyle {
+    // built-in iOS 26 optical liquid glass with bevel refraction & pill magnifying lens
+    LIQUID_GLASS,
     FROSTED,
     // the agsl glass the look that's on brings in its zip
     MODULE,
@@ -1404,6 +1406,10 @@ val BlurStrengthPxKey = floatPreferencesKey("blurStrengthPx")
 val ElementBlurKey = booleanPreferencesKey("elementBlur")
 // how fast animations run on top of android's own animation speed, 1 means just follow android
 val AnimationSpeedKey = floatPreferencesKey("animationSpeed")
+// the logo flying into Home when the app opens from the launcher; off opens straight onto Home
+val LaunchIntroEnabledKey = booleanPreferencesKey("launchIntroEnabled")
+// how fast that launch animation runs, 1 is its normal pace, 2 twice as fast
+val LaunchIntroSpeedKey = floatPreferencesKey("launchIntroSpeed")
 // the phone's status bar over the open player, off hides it on every player style, the ipod too
 val PlayerStatusBarKey = booleanPreferencesKey("playerStatusBar")
 // out of the box the open player runs to the top of the screen with the status bar hidden
@@ -1475,3 +1481,12 @@ val MiniWavyProgressKey = booleanPreferencesKey("miniWavyProgress")
 val SoundCloudAutoSyncKey = booleanPreferencesKey("soundCloudAutoSync")
 val SoundCloudSyncLikesKey = booleanPreferencesKey("soundCloudSyncLikes")
 val SoundCloudSyncPlaylistsKey = booleanPreferencesKey("soundCloudSyncPlaylists")
+
+// Dynamic song artwork color detection & dock tinting keys
+val DynamicSongAccentKey = booleanPreferencesKey("dynamicSongAccent")
+val DynamicDockColorKey = booleanPreferencesKey("dynamicDockColor")
+val DynamicDockIntensityKey = floatPreferencesKey("dynamicDockIntensity")
+
+// Built-in iOS 26 Liquid Glass keys
+val LiquidGlassRefractionKey = floatPreferencesKey("liquidGlassRefraction")
+val LiquidGlassSurfacesKey = booleanPreferencesKey("liquidGlassSurfaces")

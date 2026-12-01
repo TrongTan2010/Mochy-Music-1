@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import com.mochyy.mochymusic.constants.DisableBlurKey
 import com.mochyy.mochymusic.utils.rememberPreference
+import kotlinx.coroutines.flow.collectLatest
 
 @Stable
 class GlassState {
@@ -47,6 +48,10 @@ class GlassState {
      * Every touch goes through the guarded helpers below, which cast internally.
      */
     var renderNode by mutableStateOf<Any?>(null)
+    // Non-state mirror read inside drawWithCache so writing renderNode never invalidates its own cache block.
+    internal var cachedRenderNode: Any? = null
+    // Flips to true once renderNode actually holds a recorded display list (e.g. after LaunchIntro or onStop discard).
+    internal var hasContent by mutableStateOf(false)
     var rootPosition by mutableStateOf(Offset.Zero)
     // bumped whenever glassRoot records a fresh display list so fallback gl surfaces skip idle captures
     internal var drawGeneration: Long = 0L
@@ -63,7 +68,8 @@ class GlassState {
 
     // drops the recorded screen display list when the window hides so gpu textures can be reclaimed
     fun discard() {
-        val node = renderNode ?: return
+        hasContent = false
+        val node = cachedRenderNode ?: renderNode ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) glassNodeDiscard(node)
     }
 }
@@ -174,10 +180,16 @@ fun Modifier.glassRoot(state: GlassState, isActive: () -> Boolean = { true }): M
         val height = size.height.toInt()
 
         val node: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && width > 0 && height > 0) {
-            glassNodeFor(state.renderNode, width, height)
+            glassNodeFor(state.cachedRenderNode, width, height)
         } else null
 
-        state.renderNode = node
+        state.cachedRenderNode = node
+        if (state.renderNode !== node) {
+            state.renderNode = node
+        }
+        if (node == null && state.hasContent) {
+            state.hasContent = false
+        }
 
         onDrawWithContent {
             val drawContextCanvas = drawContext.canvas
@@ -197,7 +209,11 @@ fun Modifier.glassRoot(state: GlassState, isActive: () -> Boolean = { true }): M
                 }
                 state.drawGeneration++
 
-                if (glassNodeHasContent(node)) {
+                val nowHasContent = glassNodeHasContent(node)
+                if (state.hasContent != nowHasContent) {
+                    state.hasContent = nowHasContent
+                }
+                if (nowHasContent) {
                     drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
                 }
             } else {
@@ -228,12 +244,19 @@ object UiCustomTheme {
     const val DefaultPlayerCoverCornerDp: Float = 22f
     const val DefaultBgBlurDp: Float = 8f
     const val DefaultBgDimAlpha: Float = 0.48f
+    const val DefaultDockColorIntensity: Float = 0.52f
+    const val DefaultLiquidGlassRefraction: Float = 1.0f
 
     var accentColor by mutableStateOf(Color(DefaultAccentArgb))
     var dockCornerDp by mutableFloatStateOf(DefaultDockCornerDp)
     var glassOpacity by mutableFloatStateOf(DefaultGlassOpacity)
     var lyricsGlowStrength by mutableFloatStateOf(DefaultLyricsGlow)
     var playerCoverCornerDp by mutableFloatStateOf(DefaultPlayerCoverCornerDp)
+
+    // Built-in iOS 26 Liquid Glass controls (live reactive)
+    var chromeGlassStyle by mutableStateOf(com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS)
+    var liquidGlassRefraction by mutableFloatStateOf(DefaultLiquidGlassRefraction)
+    var liquidGlassSurfaces by mutableStateOf(true)
 
     // Custom background photo picked by the user from gallery (stored in app filesDir)
     var customBgPath by mutableStateOf<String?>(null)
@@ -249,6 +272,14 @@ object UiCustomTheme {
     var miniShowVisualizer by mutableStateOf(true)
     var miniShowProgress by mutableStateOf(true)
     var miniWavyProgress by mutableStateOf(true)
+
+    // Song artwork color detection & dynamic dock tinting (all live reactive)
+    var dynamicSongAccent by mutableStateOf(true)
+    var dynamicDockColor by mutableStateOf(true)
+    var dockColorIntensity by mutableFloatStateOf(DefaultDockColorIntensity)
+    var detectedSongAccent by mutableStateOf<Color?>(null)
+    var detectedSongDockTint by mutableStateOf<Color?>(null)
+    var animatedAccentColor by mutableStateOf(Color(DefaultAccentArgb))
 }
 
 /**
@@ -270,16 +301,16 @@ fun CustomUiWallpaperLayer(
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (blurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.graphicsLayer {
-                            val px = blurDp.dp.toPx()
-                            renderEffect = android.graphics.RenderEffect
-                                .createBlurEffect(px, px, android.graphics.Shader.TileMode.CLAMP)
-                                .asComposeRenderEffect()
-                        }
-                    } else Modifier
-                ),
+                .graphicsLayer {
+                    renderEffect = if (blurDp > 0.5f) {
+                        BlurEffectCache.get(
+                            radius = blurDp.dp.toPx(),
+                            tileMode = android.graphics.Shader.TileMode.CLAMP,
+                        )
+                    } else {
+                        null
+                    }
+                },
         )
         Box(
             modifier = Modifier
@@ -291,9 +322,9 @@ fun CustomUiWallpaperLayer(
     }
 }
 
-/** Dynamic accent color (defaults to Apple Music Coral Red #FA2D48, customizable in UI Customizer). */
+/** Dynamic accent color (follows current song cover when enabled, otherwise the user's picked accent swatch). */
 val AppleMusicAccent: Color
-    get() = UiCustomTheme.accentColor
+    get() = UiCustomTheme.animatedAccentColor
 
 /** Backdrop blur for that chrome, heavier than the 24f default so it reads as properly frosted. */
 const val GlassChromeBlurRadius = 56f
@@ -302,23 +333,33 @@ const val GlassChromeBlurRadius = 56f
 private const val ChromeAccentWash = 0.55f
 
 /**
- * the open page's accent (a coloured playlist or artist) as a wash for the nav pill and the mini
- * player. it eases in and out by itself, and it's only read while drawing: a page change repaints
- * the chrome, never recomposes it
+ * The floating chrome wash for the bottom Dock, Home/Search orbs, and Mini-Player capsule.
+ * When dynamic dock color is enabled and a song is playing, washes the frosted glass with the
+ * song's detected color; otherwise falls back to the open detail page's accent. Read only in
+ * the draw phase so song/page changes repaint smoothly without recomposing the chrome.
  */
 @Composable
 fun rememberChromeAccentWash(): () -> Color {
     val accent = com.mochyy.mochymusic.LocalDetailAccentColor.current
     val wash = remember { androidx.compose.animation.Animatable(Color.Transparent) }
     LaunchedEffect(accent) {
-        // fading out keeps the page's hue instead of greying through transparent black
+        // fading out keeps the previous hue instead of greying through transparent black
         var hue = Color.Black
-        androidx.compose.runtime.snapshotFlow { accent.value }.collect { color ->
+        androidx.compose.runtime.snapshotFlow {
+            val songTint = if (UiCustomTheme.dynamicDockColor) UiCustomTheme.detectedSongDockTint else null
+            val intensity = UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f)
+            val detailColor = accent.value
+            when {
+                songTint != null -> songTint to intensity
+                detailColor != null -> detailColor to ChromeAccentWash
+                else -> null to 0f
+            }
+        }.collectLatest { (color, targetAlpha) ->
             if (color != null) hue = color
             if (wash.value.alpha == 0f) wash.snapTo(hue.copy(alpha = 0f))
             wash.animateTo(
-                hue.copy(alpha = if (color != null) ChromeAccentWash else 0f),
-                androidx.compose.animation.core.tween(500),
+                hue.copy(alpha = if (color != null) targetAlpha else 0f),
+                androidx.compose.animation.core.tween(550),
             )
         }
     }
@@ -612,7 +653,7 @@ fun GlassPillBackground(
         }
         if (!disableBlur) {
             val node = state.renderNode
-            if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && glassNodeHasContent(node)) {
+            if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.hasContent && glassNodeHasContent(node)) {
                 val relX = position.x - state.rootPosition.x
                 val relY = position.y - state.rootPosition.y
                 translate(left = -relX, top = -relY) {

@@ -584,7 +584,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(selectedThemeColor)
         }
 
-        LaunchedEffect(selectedThemeColor) {
+        LaunchedEffect(selectedThemeColor, enableDynamicTheme) {
             if (!enableDynamicTheme) {
                 themeColor = selectedThemeColor
             }
@@ -593,43 +593,79 @@ class MainActivity : ComponentActivity() {
         // Don't stall cold start waiting for album art decode; update dynamic theme color asynchronously
         var themeSettled by remember { mutableStateOf(true) }
 
-        LaunchedEffect(playerConnection, enableDynamicTheme, selectedThemeColor) {
+        val detectSongColor = enableDynamicTheme ||
+            com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicSongAccent ||
+            com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicDockColor
+
+        LaunchedEffect(playerConnection, detectSongColor, enableDynamicTheme, selectedThemeColor) {
             val playerConnection = playerConnection
-            if (!enableDynamicTheme || playerConnection == null) {
+            if (!detectSongColor || playerConnection == null) {
                 themeColor = selectedThemeColor
+                com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = null
+                com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = null
                 return@LaunchedEffect
             }
 
             // pause dynamic theme extraction while the activity is stopped so background track changes don't decode covers or recompose hidden ui
             lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 playerConnection.service.currentMediaMetadata.collectLatest { song ->
-                    if (song?.thumbnailUrl != null) {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                val result = imageLoader.execute(
-                                    ImageRequest.Builder(this@MainActivity)
-                                        .data(song.thumbnailUrl)
-                                        .size(64, 64)
-                                        .allowHardware(false)
-                                        .memoryCachePolicy(CachePolicy.DISABLED)
-                                        .diskCachePolicy(CachePolicy.ENABLED)
-                                        .networkCachePolicy(CachePolicy.ENABLED)
-                                        .crossfade(false)
-                                        .build()
-                                )
-                                themeColor = result.image?.toBitmap()?.extractThemeColor() ?: selectedThemeColor
-                            } catch (e: Exception) {
-
+                    val thumbUrl = song?.thumbnailUrl
+                    if (!thumbUrl.isNullOrBlank()) {
+                        val cached = com.mochyy.mochymusic.ui.theme.SongColorCache.get(thumbUrl)
+                        if (cached != null) {
+                            themeColor = if (enableDynamicTheme) cached.accent else selectedThemeColor
+                            com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = cached.accent
+                            com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = cached.dockTint
+                        } else {
+                            val extracted = withContext(Dispatchers.IO) {
+                                try {
+                                    val result = imageLoader.execute(
+                                        ImageRequest.Builder(this@MainActivity)
+                                            .data(thumbUrl)
+                                            .size(96, 96)
+                                            .allowHardware(false)
+                                            .memoryCachePolicy(CachePolicy.DISABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .networkCachePolicy(CachePolicy.ENABLED)
+                                            .crossfade(false)
+                                            .build()
+                                    )
+                                    val bmp = result.image?.toBitmap()
+                                    if (bmp != null) {
+                                        withContext(Dispatchers.Default) {
+                                            com.mochyy.mochymusic.ui.theme.extractSongColorsCompat(bmp)
+                                        }
+                                    } else null
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
+                            if (extracted != null) {
+                                com.mochyy.mochymusic.ui.theme.SongColorCache.put(thumbUrl, extracted)
+                                themeColor = if (enableDynamicTheme) extracted.accent else selectedThemeColor
+                                com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = extracted.accent
+                                com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = extracted.dockTint
+                            } else {
                                 themeColor = selectedThemeColor
+                                com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = null
+                                com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = null
                             }
                         }
                     } else {
                         themeColor = selectedThemeColor
+                        com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent = null
+                        com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongDockTint = null
                     }
                     themeSettled = true
                 }
             }
         }
+
+        // Drive the smooth accent color transition in an isolated leaf Composable so color animation frames
+        // never trigger root recomposition of MainActivity.
+        DynamicAccentColorDriver()
 
         MochyTheme(
             darkTheme = useDarkTheme,
@@ -678,12 +714,14 @@ class MainActivity : ComponentActivity() {
 
                 // the intro flies the splash mark into Home's logo, so it plays only when Home is first
                 val launchIntro = remember {
-                    val plays = introRequested && (tabOpenedFromShortcut ?: defaultOpenTab) == NavigationTab.HOME
+                    val introOn = dataStore[com.mochyy.mochymusic.constants.LaunchIntroEnabledKey] != false
+                    val plays = introRequested && introOn && (tabOpenedFromShortcut ?: defaultOpenTab) == NavigationTab.HOME
                     introPlays = plays
                     if (introRequested && !plays) LaunchGate.skip()
                     // an anime icon's splash shows the icon itself, so the intro bounces out of it; every other launch starts from the bare mark
                     val icon = com.mochyy.mochymusic.utils.AppIcons.launchedFrom(intent)?.takeIf(com.mochyy.mochymusic.utils.AppIcons::splashShows)
-                    LaunchIntroState(plays, icon)
+                    val speed = dataStore[com.mochyy.mochymusic.constants.LaunchIntroSpeedKey] ?: 1f
+                    LaunchIntroState(plays, icon, speed)
                 }
 
                 val topLevelScreens = remember {
@@ -1005,7 +1043,12 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 290f),
+                                // Lively iOS 26 elastic spring: soft overshoot on collapse & expand, silky settle
+                                animationSpec = spring(
+                                    dampingRatio = 0.62f,
+                                    stiffness = 320f,
+                                    visibilityThreshold = 0.0005f,
+                                ),
                                 label = "dockScrollCollapse",
                             )
                             val dockCollapseProvider = remember(dockCollapseState) { { dockCollapseState.value } }
@@ -1194,11 +1237,17 @@ class MainActivity : ComponentActivity() {
                                                     .launchRise(order = 3)
                                                     .graphicsLayer {
                                                         val progress = playerBottomSheetState.progress.coerceIn(0f, 1f)
-                                                        val collapse = dockCollapseProvider() * (1f - progress)
-                                                        if (collapse > 0.001f) {
-                                                            // Aligns the 60dp Mini-Player capsule vertically with the 54dp Home & Search Orbs
+                                                        val rawCollapse = dockCollapseProvider() * (1f - progress)
+                                                        if (kotlin.math.abs(rawCollapse) > 0.0005f) {
+                                                            // Aligns the 60dp Mini-Player capsule vertically with the Home & Search Orbs,
+                                                            // keeping a soft elastic overshoot on both collapse and expand
                                                             val dropPx = (MiniPlayerHeight + MiniPlayerBottomSpacing + 10.dp).toPx()
-                                                            translationY = dropPx * collapse
+                                                            val elastic = when {
+                                                                rawCollapse > 1f -> 1f + (rawCollapse - 1f) * 0.55f
+                                                                rawCollapse < 0f -> rawCollapse * 0.45f
+                                                                else -> rawCollapse
+                                                            }
+                                                            translationY = dropPx * elastic
                                                         }
                                                     },
                                             )
@@ -1261,32 +1310,43 @@ class MainActivity : ComponentActivity() {
                                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
                         ) {
                             Row(Modifier.fillMaxSize()) {
+                                val sheetRecedeShape = remember { RoundedCornerShape(28.dp) }
                                 Box(
                                     Modifier
                                         .weight(1f)
-
                                         .graphicsLayer {
                                             val p = if (BackgroundZoomOnExpand) {
                                                 playerBottomSheetState.progress.coerceIn(0f, 1f)
                                             } else 0f
                                             if (p > 0.001f) {
-                                                val scale = 1f - 0.06f * p
+                                                val eased = p * p * (3f - 2f * p)
+                                                val motionOn = com.mochyy.mochymusic.ui.utils.AppMotion.enabled
+                                                val scale = if (motionOn) 1f - 0.065f * eased else 1f - 0.06f * p
                                                 scaleX = scale
                                                 scaleY = scale
-
-                                                alpha = ((1f - p) / 0.25f).coerceIn(0f, 1f)
+                                                translationY = if (motionOn) 10.dp.toPx() * eased else 0f
+                                                val hideFade = ((1f - p) / 0.25f).coerceIn(0f, 1f)
+                                                alpha = if (motionOn) (1f - 0.28f * eased) * hideFade else hideFade
+                                                if (motionOn) {
+                                                    shape = sheetRecedeShape
+                                                    clip = true
+                                                } else {
+                                                    clip = false
+                                                }
                                                 // While the player slides over it the app behind
-                                                // doesn't change, but the zoom made it redraw in
-                                                // full every frame - every image, every text glyph
-                                                // re-rasterised at the new scale, its own glass
-                                                // blurs. Kept in a layer, it is drawn once and the
-                                                // zoom and fade move that. Not once the player is
-                                                // fully open: at alpha 0 it isn't drawn at all.
+                                                // doesn't change; kept in one Offscreen layer so
+                                                // scale, corner clip and fade transform the cached
+                                                // surface without re-rasterising every frame.
                                                 if (p < 0.999f) {
                                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                                                 }
+                                            } else {
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                translationY = 0f
+                                                alpha = 1f
+                                                clip = false
                                             }
-
                                         }
                                 ) {
 
@@ -1314,7 +1374,7 @@ class MainActivity : ComponentActivity() {
                                         Modifier
                                             .fillMaxSize()
                                             .windowInsetsPadding(WindowInsets.stableSystemBars.only(WindowInsetsSides.Horizontal))
-                                            .glassRoot(glassState, isActive = { playerBottomSheetState.progress < 0.999f })
+                                            .glassRoot(glassState, isActive = { launchIntro.done && playerBottomSheetState.progress < 0.999f })
                                     ) {
                                     com.mochyy.mochymusic.ui.screens.settings.modules.ModuleAppBackground(
                                         currentRoute = currentRoute,
@@ -1354,18 +1414,25 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // each page slides by the tab it belongs to, not by its own route: an
-                                        // album open in the Library moves like the Library when you switch tabs
+                                        // iOS 26 fluid spring navigation: deeper pages glide in from the right while the underlying page
+                                        // recedes into depth (scale + clean fade); switching bottom tabs glides with brisk elastic parallax.
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(targetState, stack)
                                                 val previousRouteIndex = tabOwnership.indexOf(initialState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
-                                                if (currentRouteIndex == -1 || currentRouteIndex >= previousRouteIndex)
-                                                    slideInHorizontally { it / 8 } + fadeIn(tween(200))
-                                                else
-                                                    slideInHorizontally { -it / 8 } + fadeIn(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (currentRouteIndex > previousRouteIndex) 1 else -1
+                                                    slideInHorizontally(Ios26TabOffsetSpring) { dir * it / 9 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.972f) +
+                                                        fadeIn(tween(180))
+                                                } else {
+                                                    slideInHorizontally(Ios26PushOffsetSpring) { it / 3 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.96f) +
+                                                        fadeIn(tween(220))
+                                                }
                                             }
                                         },
 
@@ -1374,11 +1441,18 @@ class MainActivity : ComponentActivity() {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(initialState, stack)
                                                 val targetRouteIndex = tabOwnership.indexOf(targetState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
-                                                if (targetRouteIndex == -1 || targetRouteIndex >= currentRouteIndex)
-                                                    slideOutHorizontally { -it / 8 } + fadeOut(tween(200))
-                                                else
-                                                    slideOutHorizontally { it / 8 } + fadeOut(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (targetRouteIndex > currentRouteIndex) -1 else 1
+                                                    slideOutHorizontally(Ios26TabOffsetSpring) { dir * it / 12 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.978f) +
+                                                        fadeOut(tween(150))
+                                                } else {
+                                                    slideOutHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.935f) +
+                                                        fadeOut(tween(220))
+                                                }
                                             }
                                         },
 
@@ -1387,11 +1461,18 @@ class MainActivity : ComponentActivity() {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(targetState, stack)
                                                 val previousRouteIndex = tabOwnership.indexOf(initialState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
-                                                if (previousRouteIndex != -1 && previousRouteIndex < currentRouteIndex)
-                                                    slideInHorizontally { it / 8 } + fadeIn(tween(200))
-                                                else
-                                                    slideInHorizontally { -it / 8 } + fadeIn(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (previousRouteIndex < currentRouteIndex) 1 else -1
+                                                    slideInHorizontally(Ios26TabOffsetSpring) { dir * it / 9 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.972f) +
+                                                        fadeIn(tween(180))
+                                                } else {
+                                                    slideInHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
+                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.935f) +
+                                                        fadeIn(tween(220))
+                                                }
                                             }
                                         },
 
@@ -1400,11 +1481,18 @@ class MainActivity : ComponentActivity() {
                                                 val stack = navController.currentBackStack.value
                                                 val currentRouteIndex = tabOwnership.indexOf(initialState, stack)
                                                 val targetRouteIndex = tabOwnership.indexOf(targetState, stack)
+                                                val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
-                                                if (currentRouteIndex != -1 && currentRouteIndex < targetRouteIndex)
-                                                    slideOutHorizontally { -it / 8 } + fadeOut(tween(200))
-                                                else
-                                                    slideOutHorizontally { it / 8 } + fadeOut(tween(200))
+                                                if (isTabSwitch) {
+                                                    val dir = if (currentRouteIndex < targetRouteIndex) -1 else 1
+                                                    slideOutHorizontally(Ios26TabOffsetSpring) { dir * it / 12 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.978f) +
+                                                        fadeOut(tween(150))
+                                                } else {
+                                                    slideOutHorizontally(Ios26PushOffsetSpring) { it / 3 } +
+                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.96f) +
+                                                        fadeOut(tween(190))
+                                                }
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
@@ -1614,6 +1702,16 @@ class MainActivity : ComponentActivity() {
                         miniShowVisualizer = prefs[com.mochyy.mochymusic.constants.MiniShowVisualizerKey] ?: true,
                         miniShowProgress = prefs[com.mochyy.mochymusic.constants.MiniShowProgressKey] ?: true,
                         miniWavyProgress = prefs[com.mochyy.mochymusic.constants.MiniWavyProgressKey] ?: true,
+                        dynamicSongAccent = prefs[com.mochyy.mochymusic.constants.DynamicSongAccentKey] ?: true,
+                        dynamicDockColor = prefs[com.mochyy.mochymusic.constants.DynamicDockColorKey] ?: true,
+                        dynamicDockIntensity = prefs[com.mochyy.mochymusic.constants.DynamicDockIntensityKey]
+                            ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultDockColorIntensity,
+                        chromeGlassStyle = prefs[com.mochyy.mochymusic.constants.ChromeGlassStyleKey]
+                            ?.let { stored -> com.mochyy.mochymusic.constants.ChromeGlassStyle.entries.firstOrNull { it.name == stored } }
+                            ?: com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS,
+                        liquidGlassRefraction = prefs[com.mochyy.mochymusic.constants.LiquidGlassRefractionKey]
+                            ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultLiquidGlassRefraction,
+                        liquidGlassSurfaces = prefs[com.mochyy.mochymusic.constants.LiquidGlassSurfacesKey] ?: true,
                     )
                 }
                 .distinctUntilChanged()
@@ -1641,6 +1739,12 @@ class MainActivity : ComponentActivity() {
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowVisualizer = look.miniShowVisualizer
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowProgress = look.miniShowProgress
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.miniWavyProgress = look.miniWavyProgress
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicSongAccent = look.dynamicSongAccent
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicDockColor = look.dynamicDockColor
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dockColorIntensity = look.dynamicDockIntensity.coerceIn(0.20f, 0.85f)
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle = look.chromeGlassStyle
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassRefraction = look.liquidGlassRefraction.coerceIn(0.30f, 1.60f)
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassSurfaces = look.liquidGlassSurfaces
                 }
         }
     }
@@ -1666,6 +1770,12 @@ class MainActivity : ComponentActivity() {
         val miniShowVisualizer: Boolean,
         val miniShowProgress: Boolean,
         val miniWavyProgress: Boolean,
+        val dynamicSongAccent: Boolean,
+        val dynamicDockColor: Boolean,
+        val dynamicDockIntensity: Float,
+        val chromeGlassStyle: com.mochyy.mochymusic.constants.ChromeGlassStyle,
+        val liquidGlassRefraction: Float,
+        val liquidGlassSurfaces: Boolean,
     )
 
     // people who had the old lyrics shader switch off land on the matching shaderless lyric style, once (off main thread)
@@ -1889,6 +1999,37 @@ val LocalIsPlayerExpanded = compositionLocalOf { false }
  * wallpaper - which is the whole point of the M3 player styles.
  */
 val LocalArtworkColor = androidx.compose.runtime.compositionLocalOf { DefaultThemeColor }
+
+private val Ios26PushOffsetSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
+    dampingRatio = 0.88f,
+    stiffness = 360f,
+)
+private val Ios26TabOffsetSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
+    dampingRatio = 0.84f,
+    stiffness = 420f,
+)
+private val Ios26DepthScaleSpring = androidx.compose.animation.core.spring<Float>(
+    dampingRatio = 0.90f,
+    stiffness = 340f,
+)
+
+@Composable
+private fun DynamicAccentColorDriver() {
+    val targetActiveAccent = if (com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicSongAccent) {
+        com.mochyy.mochymusic.ui.component.UiCustomTheme.detectedSongAccent
+            ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.accentColor
+    } else {
+        com.mochyy.mochymusic.ui.component.UiCustomTheme.accentColor
+    }
+    val smoothActiveAccent by androidx.compose.animation.animateColorAsState(
+        targetValue = targetActiveAccent,
+        animationSpec = tween(durationMillis = 550),
+        label = "dynamicSongAccent",
+    )
+    androidx.compose.runtime.SideEffect {
+        com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor = smoothActiveAccent
+    }
+}
 
 val LocalDetailAccentColor = staticCompositionLocalOf<androidx.compose.runtime.MutableState<Color?>> {
     androidx.compose.runtime.mutableStateOf(null)

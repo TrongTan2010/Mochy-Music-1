@@ -158,14 +158,20 @@ fun FrostedChromeGlass(
     }
 }
 
-/** the look's glass while the bars draw it, so a bar can leave out the hairline, shadow or pill the glass draws itself; null while they keep mochy's frost */
+/** the active optical glass for floating chrome bars (built-in iOS 26 Liquid Glass or an active look module's shader); null for classic Frosted chrome */
 @Composable
 internal fun rememberChromeModuleGlass(): com.mochyy.mochymusic.modules.skin.ActiveGlass? {
     // android 13+ runs native agsl, 10-12 runs the gles 3.0 fallback, and 7-9 uses an optional static fallback; blur off keeps plain chrome
-    val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.FROSTED)
+    val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.LIQUID_GLASS)
     val (blurOff) = rememberPreference(DisableBlurKey, defaultValue = false)
-    val glass = com.mochyy.mochymusic.modules.skin.ActiveSkin.glass ?: return null
-    if (style != ChromeGlassStyle.MODULE || blurOff) return null
+    if (blurOff) return null
+
+    val glass = when (style) {
+        ChromeGlassStyle.LIQUID_GLASS -> BuiltInLiquidGlass.rememberActiveGlass()
+        ChromeGlassStyle.MODULE -> com.mochyy.mochymusic.modules.skin.ActiveSkin.glass
+        ChromeGlassStyle.FROSTED -> null
+    } ?: return null
+
     val liveSupported = when {
         glass.isNative -> glass.shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         else -> glass.shader is TranspiledAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -186,13 +192,29 @@ fun DrawScope.drawChromeOutline(
     cornerRadius: Float,
     alpha: Float = 1f,
 ) {
+    val safeAlpha = alpha.coerceIn(0f, 1f)
+    if (safeAlpha <= 0f || size.width <= ChromeOutlineWidthPx || size.height <= ChromeOutlineWidthPx) return
     val half = ChromeOutlineWidthPx / 2f
+    val outlineTopLeft = Offset(topLeft.x + half, topLeft.y + half)
+    val outlineSize = Size(size.width - ChromeOutlineWidthPx, size.height - ChromeOutlineWidthPx)
+    val outlineCorner = CornerRadius((cornerRadius - half).coerceAtLeast(0f))
     drawRoundRect(
         brush = ChromeOutlineBrush,
-        topLeft = Offset(topLeft.x + half, topLeft.y + half),
-        size = Size(size.width - ChromeOutlineWidthPx, size.height - ChromeOutlineWidthPx),
-        cornerRadius = CornerRadius((cornerRadius - half).coerceAtLeast(0f)),
+        topLeft = outlineTopLeft,
+        size = outlineSize,
+        cornerRadius = outlineCorner,
         style = ChromeOutlineStroke,
-        alpha = alpha,
+        alpha = safeAlpha,
     )
+    if (UiCustomTheme.dynamicDockColor && UiCustomTheme.detectedSongDockTint != null) {
+        val rimColor = UiCustomTheme.detectedSongAccent ?: UiCustomTheme.animatedAccentColor
+        val rimAlpha = (0.34f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * safeAlpha).coerceIn(0f, 0.42f)
+        drawRoundRect(
+            color = rimColor.copy(alpha = rimAlpha),
+            topLeft = outlineTopLeft,
+            size = outlineSize,
+            cornerRadius = outlineCorner,
+            style = ChromeOutlineStroke,
+        )
+    }
 }

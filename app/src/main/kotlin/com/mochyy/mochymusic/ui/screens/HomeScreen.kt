@@ -1973,9 +1973,13 @@ fun HomeScreen(
 }
 
 private object HomeSoundCloudCache {
-    @Volatile var loaded: Boolean = false
-    @Volatile var tracks: List<com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackItem> = emptyList()
-    @Volatile var subtitle: String? = null
+    data class Snapshot(
+        val signedIn: Boolean,
+        val tracks: List<com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackItem>,
+        val subtitle: String?,
+    )
+
+    @Volatile var snapshot: Snapshot? = null
 }
 
 @Composable
@@ -1992,40 +1996,52 @@ private fun HomeSoundCloudShelf(
             as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
     }
 
-    var tracks by remember { mutableStateOf(HomeSoundCloudCache.tracks) }
-    var shelfSubtitle by remember { mutableStateOf(HomeSoundCloudCache.subtitle) }
-    var loading by remember { mutableStateOf(!HomeSoundCloudCache.loaded) }
+    val initialSnapshot = remember { HomeSoundCloudCache.snapshot }
+    var tracks by remember { mutableStateOf(initialSnapshot?.tracks.orEmpty()) }
+    var shelfSubtitle by remember { mutableStateOf(initialSnapshot?.subtitle) }
+    var loading by remember { mutableStateOf(initialSnapshot == null) }
 
     LaunchedEffect(scModule) {
         val mod = scModule ?: run {
             loading = false
             return@LaunchedEffect
         }
-        if (HomeSoundCloudCache.loaded && HomeSoundCloudCache.tracks.isNotEmpty()) {
-            tracks = HomeSoundCloudCache.tracks
-            shelfSubtitle = HomeSoundCloudCache.subtitle
+        val signedIn = withContext(Dispatchers.IO) { runCatching { mod.isUserSignedIn() }.getOrDefault(false) }
+        val cached = HomeSoundCloudCache.snapshot
+        if (cached != null && cached.signedIn == signedIn && cached.tracks.isNotEmpty()) {
+            tracks = cached.tracks
+            shelfSubtitle = cached.subtitle
+            loading = false
+            return@LaunchedEffect
+        }
+        if (com.mochyy.mochymusic.utils.OfflineMode.isOn) {
+            tracks = cached?.takeIf { it.signedIn == signedIn }?.tracks.orEmpty()
+            shelfSubtitle = cached?.takeIf { it.signedIn == signedIn }?.subtitle
             loading = false
             return@LaunchedEffect
         }
         loading = true
         val (loadedTracks, loadedLabel) = withContext(Dispatchers.IO) {
-            val liked = if (mod.isUserSignedIn()) {
+            val liked = if (signedIn) {
                 runCatching { mod.fetchLikedTracks(limit = 12) }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
             if (liked.isNotEmpty()) {
-                liked to "Đã thích"
+                liked.distinctBy { it.id } to "Đã thích"
             } else {
                 val trending = runCatching { mod.fetchTrendingTracks(limit = 12) }.getOrDefault(emptyList())
-                trending to "Thịnh hành"
+                trending.distinctBy { it.id } to "Thịnh hành"
             }
         }
-        HomeSoundCloudCache.tracks = loadedTracks
-        HomeSoundCloudCache.subtitle = if (loadedTracks.isNotEmpty()) loadedLabel else null
-        HomeSoundCloudCache.loaded = true
+        val nextSubtitle = if (loadedTracks.isNotEmpty()) loadedLabel else null
+        HomeSoundCloudCache.snapshot = HomeSoundCloudCache.Snapshot(
+            signedIn = signedIn,
+            tracks = loadedTracks,
+            subtitle = nextSubtitle,
+        )
         tracks = loadedTracks
-        shelfSubtitle = HomeSoundCloudCache.subtitle
+        shelfSubtitle = nextSubtitle
         loading = false
     }
 

@@ -181,14 +181,15 @@ fun Modifier.pressBounce(
             when (interaction) {
                 is PressInteraction.Press -> {
                     pressed++
-                    launch { scale.animateTo(pressedScale, spring(dampingRatio = 1f, stiffness = 1600f)) }
+                    launch { scale.animateTo(pressedScale, spring(dampingRatio = 0.95f, stiffness = 1400f)) }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     pressed = (pressed - 1).coerceAtLeast(0)
                     if (pressed == 0) {
                         launch {
-                            if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(70))
-                            scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 520f))
+                            if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(55))
+                            // Confident iOS 26 tactile recovery: single crisp overshoot and silky settle
+                            scale.animateTo(1f, spring(dampingRatio = 0.54f, stiffness = 460f))
                         }
                     }
                 }
