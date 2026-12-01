@@ -44,13 +44,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
-// the pill sits this far in from the bar's top, bottom and both ends (6dp concentric inset inside the 64dp full-pill dock)
-private val NavHighlightInset = 6.dp
+// iOS 26 concentric pill inset inside the 64dp capsule (4.5dp all around)
+private val NavHighlightInset = 4.5.dp
 
-// room between a pill and where its neighbour's would be
+// room between adjacent pill slots
 private val NavHighlightGap = 4.dp
 
-// half the gap is the row's padding and half is inside each slot, so the pill sits as far from the ends as from the top and bottom
+// half the gap is the row's padding and half is inside each slot, so the pill sits evenly from ends, top and bottom
 internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 
 // Expressive iOS 26 Liquid Glass droplet springs: front edge shoots forward elastically while back edge stretches smoothly behind
@@ -165,35 +165,29 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     return pill
 }
 
-/** Apple Music iOS 26 Liquid Glass magnifying lens pill behind the lit/scrubbed tab; read only while drawing so it never recomposes the bar */
+/** Authentic iOS 26 neutral crystal Liquid Glass lens pill behind the lit/scrubbed tab; drawn in drawBehind with 0 recompositions and 0 RenderEffect rebuilds */
 internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () -> Boolean = { true }): Modifier = drawBehind {
     if (!drawn()) return@drawBehind
     val rect = pill.rect(size, tabCount, this) ?: return@drawBehind
-    val lift = pill.lift.value
-    val shown = pill.shown.value
+    val lift = pill.lift.value.coerceIn(0f, 1.25f)
+    val shown = pill.shown.value.coerceIn(0f, 1f)
+    if (shown <= 0.005f) return@drawBehind
     val vel = abs(pill.dragVelocity.value).coerceIn(0f, 1.2f)
-    // Elastic droplet refraction: swells like a magnifying glass drop when held & stretches along drag motion
-    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.3f)
-    val energy = (lift + stretch * 0.45f + vel * 0.35f).coerceIn(0f, 1.5f)
-    val growX = (lift * 4.2.dp.toPx() + stretch * 2.0.dp.toPx() + vel * 2.2.dp.toPx())
-    val growY = (lift * 3.0.dp.toPx() + stretch * 0.9.dp.toPx() - vel * 0.6.dp.toPx()).coerceIn(0f, 4.2.dp.toPx())
+    // Elastic droplet swell when held & dragged, capped cleanly inside the 4.5dp concentric inset
+    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.2f)
+    val energy = (lift + stretch * 0.42f + vel * 0.30f).coerceIn(0f, 1.4f)
+    val growX = (lift * 3.8.dp.toPx() + stretch * 1.8.dp.toPx() + vel * 2.0.dp.toPx())
+    val growY = (lift * 2.4.dp.toPx() + stretch * 0.7.dp.toPx() - vel * 0.5.dp.toPx()).coerceIn(0f, 3.4.dp.toPx())
     val topLeft = Offset(rect.left - growX, rect.top - growY)
     val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
     val cr = CornerRadius(pillSize.height / 2f)
 
-    // 1. Soft accent ambient glow fill + liquid glass translucent lens core
-    drawRoundRect(
-        color = AppleMusicAccent.copy(alpha = (0.14f + 0.10f * energy).coerceAtMost(0.36f)),
-        topLeft = topLeft,
-        size = pillSize,
-        cornerRadius = cr,
-        alpha = shown,
-    )
+    // 1. Neutral iOS 26 crystal frosted glass interior (clean translucent white, never muddy red)
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (0.18f + 0.13f * energy).coerceAtMost(0.42f)),
-            0.48f to Color.White.copy(alpha = (0.08f + 0.06f * energy).coerceAtMost(0.24f)),
-            1f to Color.White.copy(alpha = (0.12f + 0.07f * energy).coerceAtMost(0.26f)),
+            0f to Color.White.copy(alpha = (0.19f + 0.14f * energy).coerceAtMost(0.38f)),
+            0.46f to Color.White.copy(alpha = (0.10f + 0.06f * energy).coerceAtMost(0.20f)),
+            1f to Color.White.copy(alpha = (0.13f + 0.08f * energy).coerceAtMost(0.26f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),
@@ -203,14 +197,32 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
         alpha = shown,
     )
 
-    // 2. Specular Liquid Glass inner capsule rim (brightens cleanly like curved glass catching light when dragged)
-    val strokePx = (1.dp + 0.35.dp * lift.coerceIn(0f, 1f)).toPx()
+    // 2. Subtle inner top caustic sheen when the glass droplet is lifted under a finger
+    if (lift > 0.02f) {
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = (0.18f * lift).coerceAtMost(0.22f)),
+                    Color.Transparent,
+                ),
+                center = Offset(topLeft.x + pillSize.width * 0.5f, topLeft.y + pillSize.height * 0.22f),
+                radius = pillSize.width * 0.65f,
+            ),
+            topLeft = topLeft,
+            size = pillSize,
+            cornerRadius = cr,
+            alpha = shown,
+        )
+    }
+
+    // 3. Razor-thin top-lit Fresnel specular rim (0.75dp resting -> 1.1dp lifted crystal highlight)
+    val strokePx = (0.75.dp + 0.35.dp * lift.coerceIn(0f, 1f)).toPx()
     val halfStroke = strokePx / 2f
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (0.36f + 0.22f * energy).coerceAtMost(0.72f)),
-            0.5f to Color.White.copy(alpha = 0.11f + 0.06f * energy),
-            1f to AppleMusicAccent.copy(alpha = (0.28f + 0.16f * energy).coerceAtMost(0.56f)),
+            0f to Color.White.copy(alpha = (0.38f + 0.28f * energy).coerceAtMost(0.76f)),
+            0.5f to Color.White.copy(alpha = (0.08f + 0.07f * energy).coerceAtMost(0.18f)),
+            1f to Color.White.copy(alpha = (0.18f + 0.16f * energy).coerceAtMost(0.40f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),
@@ -243,6 +255,7 @@ private fun Modifier.navPillGesture(
     pill: NavPillState,
     tabCount: Int,
     selectedIndex: () -> Int,
+    enabled: () -> Boolean,
     haptic: HapticFeedback,
     onPick: (Int) -> Unit,
 ): Modifier = pointerInput(pill, tabCount) {
@@ -264,7 +277,7 @@ private fun Modifier.navPillGesture(
         try {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                if (size.width <= 0) return@awaitEachGesture
+                if (!enabled() || size.width <= 0) return@awaitEachGesture
                 settleJob?.cancel()
                 val slot = size.width.toFloat() / tabCount
                 fun rawSlotAt(x: Float) = x / slot - 0.5f
@@ -384,9 +397,16 @@ private fun Modifier.navPillGesture(
 
 /** lifts the iOS 26 Liquid Glass pill under a finger and lets it scrub smoothly across all dock tabs, picking the one released on with [onPick] */
 @Composable
-internal fun Modifier.navPillDrag(pill: NavPillState, tabCount: Int, selectedIndex: Int, onPick: (Int) -> Unit): Modifier {
+internal fun Modifier.navPillDrag(
+    pill: NavPillState,
+    tabCount: Int,
+    selectedIndex: Int,
+    enabled: () -> Boolean = { true },
+    onPick: (Int) -> Unit,
+): Modifier {
     val lit by rememberUpdatedState(selectedIndex)
+    val isEnabled by rememberUpdatedState(enabled)
     val pick by rememberUpdatedState(onPick)
     val haptic = LocalHapticFeedback.current
-    return navPillGesture(pill, tabCount, { lit }, haptic) { pick(it) }
+    return navPillGesture(pill, tabCount, { lit }, { isEnabled() }, haptic) { pick(it) }
 }

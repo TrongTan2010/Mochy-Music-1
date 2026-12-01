@@ -44,22 +44,22 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.min
 
-private val RevealEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private val RevealEasing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut
 private val Ios26RevealSpring = spring<Float>(
-    dampingRatio = 0.86f,
-    stiffness = 340f,
+    dampingRatio = 0.88f,
+    stiffness = 420f,
     visibilityThreshold = 0.001f,
 )
-private const val BonesFadeOutMs = 180
+private const val BonesFadeOutMs = 140
 private const val RevealGapMs = 0
-private const val RevealFadeInMs = 380
-private val RevealSlideDistance = 18.dp
+private const val RevealFadeInMs = 240
+private val RevealSlideDistance = 12.dp
 private const val BonesWaveMs = 1450
 
-// reveals that start together (a whole page of rows landing at once) go one after another
+// reveals that start together (a whole page of rows landing at once) go one after another (< 100ms total cascade)
 private const val BurstWindowMs = 120L
-private const val BurstStepMs = 42
-private const val BurstMaxSteps = 6
+private const val BurstStepMs = 24
+private const val BurstMaxSteps = 4
 
 /** colour of a loading bone, before the wave modulates it */
 val BoneColor = Color(0xFFD9D9D9).copy(alpha = 0.22f)
@@ -119,7 +119,11 @@ fun <T : Any> RevealWhenLoaded(
         targetState = data,
         contentKey = { it != null },
         transitionSpec = {
-            if (targetState != null) {
+            if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                fadeIn(tween(com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = RevealEasing))
+                    .togetherWith(fadeOut(tween(com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = RevealEasing)))
+                    .using(SizeTransform(clip = false))
+            } else if (targetState != null) {
                 val delay = RevealGapMs
                 (fadeIn(tween(RevealFadeInMs, delayMillis = delay, easing = RevealEasing)) +
                     scaleIn(Ios26RevealSpring, initialScale = 0.965f) +
@@ -127,8 +131,8 @@ fun <T : Any> RevealWhenLoaded(
                     .togetherWith(fadeOut(tween(BonesFadeOutMs, easing = RevealEasing)))
                     .using(SizeTransform(clip = false))
             } else {
-                fadeIn(tween(BonesFadeOutMs))
-                    .togetherWith(fadeOut(tween(BonesFadeOutMs)))
+                fadeIn(tween(BonesFadeOutMs, easing = RevealEasing))
+                    .togetherWith(fadeOut(tween(BonesFadeOutMs, easing = RevealEasing)))
                     .using(SizeTransform(clip = false))
             }
         },

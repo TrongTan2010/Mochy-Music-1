@@ -1438,8 +1438,9 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // iOS 26 fluid spring navigation: deeper pages glide in from the right while the underlying page
-                                        // recedes into depth (scale + clean fade); switching bottom tabs glides with brisk elastic parallax.
+                                        // Authentic iOS navigation cadence:
+                                        // - Peer tab switches NEVER slide/scale (110ms crisp ease-out crossfade so tabs feel instant with zero full-screen jank).
+                                        // - Hierarchical push/pop uses Apple's EaseSheet curve (0.32, 0.72, 0, 1) with clean parallax slide.
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
@@ -1448,14 +1449,12 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    val dir = if (currentRouteIndex > previousRouteIndex) 1 else -1
-                                                    slideInHorizontally(Ios26TabOffsetSpring) { dir * it / 9 } +
-                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.972f) +
-                                                        fadeIn(tween(180))
+                                                    fadeIn(tween(110, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
-                                                    slideInHorizontally(Ios26PushOffsetSpring) { it / 3 } +
-                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.96f) +
-                                                        fadeIn(tween(220))
+                                                    slideInHorizontally(
+                                                        tween(280, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+                                                    ) { it / 2 } +
+                                                        fadeIn(tween(150, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1468,14 +1467,12 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    val dir = if (targetRouteIndex > currentRouteIndex) -1 else 1
-                                                    slideOutHorizontally(Ios26TabOffsetSpring) { dir * it / 12 } +
-                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.978f) +
-                                                        fadeOut(tween(150))
+                                                    fadeOut(tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
-                                                    slideOutHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
-                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.935f) +
-                                                        fadeOut(tween(220))
+                                                    slideOutHorizontally(
+                                                        tween(280, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+                                                    ) { -it / 5 } +
+                                                        fadeOut(tween(220, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut), targetAlpha = 0.65f)
                                                 }
                                             }
                                         },
@@ -1488,14 +1485,12 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    val dir = if (previousRouteIndex < currentRouteIndex) 1 else -1
-                                                    slideInHorizontally(Ios26TabOffsetSpring) { dir * it / 9 } +
-                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.972f) +
-                                                        fadeIn(tween(180))
+                                                    fadeIn(tween(110, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
-                                                    slideInHorizontally(Ios26PushOffsetSpring) { -it / 6 } +
-                                                        androidx.compose.animation.scaleIn(Ios26DepthScaleSpring, initialScale = 0.935f) +
-                                                        fadeIn(tween(220))
+                                                    slideInHorizontally(
+                                                        tween(260, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+                                                    ) { -it / 5 } +
+                                                        fadeIn(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut), initialAlpha = 0.65f)
                                                 }
                                             }
                                         },
@@ -1508,14 +1503,12 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    val dir = if (currentRouteIndex < targetRouteIndex) -1 else 1
-                                                    slideOutHorizontally(Ios26TabOffsetSpring) { dir * it / 12 } +
-                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.978f) +
-                                                        fadeOut(tween(150))
+                                                    fadeOut(tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
-                                                    slideOutHorizontally(Ios26PushOffsetSpring) { it / 3 } +
-                                                        androidx.compose.animation.scaleOut(Ios26DepthScaleSpring, targetScale = 0.96f) +
-                                                        fadeOut(tween(190))
+                                                    slideOutHorizontally(
+                                                        tween(260, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+                                                    ) { it / 2 } +
+                                                        fadeOut(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },

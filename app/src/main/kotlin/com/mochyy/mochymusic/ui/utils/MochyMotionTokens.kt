@@ -5,6 +5,7 @@ package com.mochyy.mochymusic.ui.utils
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
@@ -19,6 +20,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 object MochyMotionTokens {
+    /** Strong UI ease-out (Emil Kowalski / Apple UI): fast departure, silky deceleration, never sluggish. */
+    val EaseOut: CubicBezierEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+    /** Smooth on-screen movement / morph curve. */
+    val EaseInOut: CubicBezierEasing = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
+
+    /** Authentic iOS sheet & push-navigation curve. */
+    val EaseSheet: CubicBezierEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+
     /** Mini-Player <-> Full Player continuous interruptible morph spring. */
     val PlayerMorphSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.86f,
@@ -160,9 +170,9 @@ object MochyMotionTokens {
 
     fun popupEnter(): EnterTransition =
         if (AppMotion.isReducedMotion) {
-            fadeIn(tween(ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
+            fadeIn(tween(ReducedMotionCrossfadeMillis, easing = EaseOut))
         } else {
-            fadeIn(tween(StandardUiTransitionMillis, easing = FastOutSlowInEasing)) +
+            fadeIn(tween(StandardUiTransitionMillis, easing = EaseOut)) +
                 scaleIn(
                     animationSpec = PopupSheetSpring,
                     initialScale = PopupInitialScale,
@@ -171,11 +181,11 @@ object MochyMotionTokens {
 
     fun popupExit(): ExitTransition =
         if (AppMotion.isReducedMotion) {
-            fadeOut(tween(ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
+            fadeOut(tween(ReducedMotionCrossfadeMillis, easing = EaseOut))
         } else {
-            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+            fadeOut(tween(160, easing = EaseOut)) +
                 scaleOut(
-                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                    animationSpec = tween(160, easing = EaseOut),
                     targetScale = PopupInitialScale,
                 )
         }
