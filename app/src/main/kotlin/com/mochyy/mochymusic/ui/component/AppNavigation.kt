@@ -345,7 +345,7 @@ fun AppNavigationBar(
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = 22.dp, top = 8.dp)
+                .padding(start = 22.dp, end = 22.dp, top = 8.dp)
                 .height(NavBarHeight)
         ) {
         // Left iOS 26 Liquid Glass Capsule (3 tabs expanded -> morphs smoothly on GPU into 58dp circular Home Orb on scroll)
