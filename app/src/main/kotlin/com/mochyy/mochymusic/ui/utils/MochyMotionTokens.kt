@@ -17,11 +17,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 object MochyMotionTokens {
-    /** Strong UI ease-out (Emil Kowalski / Apple UI): fast departure, silky deceleration, never sluggish. */
-    val EaseOut: CubicBezierEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+    /** Strong UI ease-out (Apple iOS 27 / fluid UI): fast departure, silky deceleration, never sluggish. */
+    val EaseOut: CubicBezierEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     /** Smooth on-screen movement / morph curve. */
     val EaseInOut: CubicBezierEasing = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
@@ -29,75 +30,105 @@ object MochyMotionTokens {
     /** Authentic iOS sheet & push-navigation curve. */
     val EaseSheet: CubicBezierEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
-    /** Mini-Player <-> Full Player continuous interruptible morph spring. */
-    val PlayerMorphSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.86f,
+    /** iOS 27 hierarchical page push/pop spring: full-width fluid glide, zero overshoot, crisp 120Hz settle. */
+    val NavPushSpring: SpringSpec<IntOffset> = spring(
+        dampingRatio = 0.92f,
         stiffness = 360f,
+        visibilityThreshold = IntOffset(1, 1),
+    )
+
+    /** Synchronized depth-scale & fade spring for outgoing/returning background pages behind a push/pop. */
+    val NavDepthSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.92f,
+        stiffness = 360f,
+        visibilityThreshold = 0.0005f,
+    )
+
+    /** Liquid Glass overlay bloom open spring (Lyrics, Queue, full-screen style overlays). */
+    val OverlayOpenSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.82f,
+        stiffness = 320f,
+        visibilityThreshold = 0.0005f,
+    )
+
+    /** Liquid Glass overlay close spring: brisk, clean settle back into the player. */
+    val OverlayCloseSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.94f,
+        stiffness = 430f,
+        visibilityThreshold = 0.0005f,
+    )
+
+    /** Mini-Player <-> Full Player continuous interruptible morph spring (iOS 27 fluid mass & velvety settle). */
+    val PlayerMorphSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.85f,
+        stiffness = 320f,
+        visibilityThreshold = 0.0005f,
     )
 
     /** Dp-typed counterpart of [PlayerMorphSpring] for [BottomSheetState] vertical travel. */
     val PlayerMorphDpSpring: SpringSpec<Dp> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 360f,
+        dampingRatio = 0.85f,
+        stiffness = 320f,
+        visibilityThreshold = 0.2.dp,
     )
 
     /** Full-player album art play/pause bounce spring (1.0f playing <-> 0.88f paused). */
     val ArtworkBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.68f,
-        stiffness = 320f,
+        dampingRatio = 0.62f,
+        stiffness = 300f,
     )
 
     /** Tactile button press-down spring. */
     val TactilePressSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.75f,
-        stiffness = 500f,
+        dampingRatio = 0.72f,
+        stiffness = 520f,
     )
 
-    /** Expressive iOS 26 elastic release rebound for tactile buttons. */
+    /** Expressive iOS 27 elastic release rebound for tactile glass buttons. */
     val TactileBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.56f,
-        stiffness = 480f,
+        dampingRatio = 0.52f,
+        stiffness = 440f,
     )
 
     /** Standard floating dock glide spring. */
     val DockSlideSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.88f,
-        stiffness = 420f,
+        stiffness = 400f,
     )
 
-    /** iOS 26 Liquid Glass droplet lead/trail springs: front edge shoots ahead while tail stretches fluidly behind. */
+    /** iOS 27 Liquid Glass droplet lead/trail springs: front edge shoots ahead while tail stretches fluidly behind. */
     val DockDropletLeadSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.64f,
-        stiffness = 560f,
+        dampingRatio = 0.62f,
+        stiffness = 520f,
     )
     val DockDropletTrailSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 230f,
+        dampingRatio = 0.68f,
+        stiffness = 210f,
     )
 
     /** Lively SF-Symbol icon pop spring when a dock tab becomes active. */
     val DockTabPopSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.56f,
-        stiffness = 460f,
+        dampingRatio = 0.52f,
+        stiffness = 430f,
     )
 
-    /** Rubbery scroll-collapse morph spring between 4-tab dock and [Home Orb][Mini-Player][Search Orb]. */
+    /** Rubbery scroll-collapse morph spring between 3-tab dock and [Home Orb][Mini-Player][Search Orb]. */
     val DockCollapseSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.74f,
-        stiffness = 340f,
+        dampingRatio = 0.76f,
+        stiffness = 320f,
         visibilityThreshold = 0.0005f,
     )
 
     /** Kinetic active lyric line pop spring. */
     val LyricKineticSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 280f,
+        dampingRatio = 0.70f,
+        stiffness = 270f,
     )
 
-    /** Silky iOS 26 popup/sheet presentation spring with tiny visibility threshold for zero settle hitch. */
+    /** Silky iOS 27 popup/sheet presentation spring with tiny visibility threshold for zero settle hitch. */
     val PopupSheetSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.80f,
-        stiffness = 340f,
+        dampingRatio = 0.82f,
+        stiffness = 320f,
         visibilityThreshold = 0.0005f,
     )
 

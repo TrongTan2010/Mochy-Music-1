@@ -438,8 +438,8 @@ fun PopupSheetHost(
 }
 
 /** Phone/tablet geometry shared by every frame in a stack. */
-// Pre-allocated rounded shapes (0dp..28dp in 0.5dp steps) so popup open/close never allocates shapes per frame.
-private const val PopupBackdropMaxStep = 56
+// Pre-allocated rounded shapes (0dp..34dp in 0.5dp steps) matching iOS 27 bezel depth with zero per-frame allocations.
+private const val PopupBackdropMaxStep = 68
 private val PopupBackdropShapes = Array(PopupBackdropMaxStep + 1) { step ->
     RoundedCornerShape((step * 0.5f).dp)
 }

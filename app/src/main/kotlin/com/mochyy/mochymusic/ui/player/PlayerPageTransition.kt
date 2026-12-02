@@ -45,16 +45,25 @@ import kotlinx.coroutines.launch
 internal enum class PlayerPage { NONE, LYRICS, QUEUE }
 
 /**
- * Opening from the player: a little give at the end, so the page lands rather than stops. A fling
+ * Opening from the player: iOS 27 fluid Liquid Glass spring with a soft landing. A fling
  * carries its speed into it (see [PlayerPageTransition.release]).
  */
-private val OpenSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 230f, visibilityThreshold = 0.0005f)
+private val OpenSpring
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring,
+    )
 
-/** Closing back into the card: no bounce - it settles into its slot. */
-private val CloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 280f, visibilityThreshold = 0.0005f)
+/** Closing back into the card: brisk, zero-bounce settle into its slot. */
+private val CloseSpring
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring,
+    )
 
 /** Switching straight from one page to the other, under a header that stays put. */
-private val SwitchTween = tween<Float>(durationMillis = 420, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
+private val SwitchTween
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        tween(durationMillis = 280, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+    )
 
 /** A fling faster than this (progress per second) decides the direction on its own. */
 private const val FlingDecides = 1.4f

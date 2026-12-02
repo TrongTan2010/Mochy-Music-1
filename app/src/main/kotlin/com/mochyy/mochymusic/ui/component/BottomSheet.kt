@@ -109,8 +109,8 @@ private val SheetCloseTravel = 36.dp
 // the mini player let go of slowly opens once it was pulled this far up; less drops back into the mini player
 private val SheetOpenTravel = 36.dp
 
-// how quickly a sheet let go of still settles (60fps iOS spring pace); a faster finger raises it
-private const val SettleOmega = 15.5f
+// how quickly a sheet let go of still settles (iOS 27 fluid spring pace); a faster finger raises it
+private const val SettleOmega = 14.5f
 private const val MaxSettleOmega = 42f
 
 /**
@@ -139,7 +139,7 @@ private val PillCornerRadius = 32.dp
 private val PillShape = RoundedCornerShape(50)
 
 private val PillTiltSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
+    dampingRatio = 0.62f,
     stiffness = 420f,
 )
 

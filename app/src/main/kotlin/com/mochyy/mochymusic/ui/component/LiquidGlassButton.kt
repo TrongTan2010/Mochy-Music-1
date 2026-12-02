@@ -89,7 +89,9 @@ fun Modifier.liquidGlassPress(
                     scope.launch {
                         press.animateTo(
                             targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
+                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                                spring(dampingRatio = 0.56f, stiffness = 480f),
+                            ),
                         )
                     }
 
@@ -102,7 +104,9 @@ fun Modifier.liquidGlassPress(
                     scope.launch {
                         press.animateTo(
                             targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.42f, stiffness = 360f),
+                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                                spring(dampingRatio = 0.48f, stiffness = 360f),
+                            ),
                         )
                     }
                 }
@@ -228,9 +232,9 @@ fun LiquidGlassCircleButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressGlow by animateFloatAsState(
+    val pressGlowState = animateFloatAsState(
         targetValue = if (isPressed) 1f else 0f,
-        animationSpec = tween(140),
+        animationSpec = tween(130),
         label = "liquidGlassCircleGlow",
     )
 
@@ -259,7 +263,7 @@ fun LiquidGlassCircleButton(
                     active = active,
                     activeColor = activeColor,
                     containerColor = containerColor,
-                    pressGlow = { pressGlow },
+                    pressGlow = { pressGlowState.value },
                 ),
         ) {
             Icon(
@@ -290,9 +294,9 @@ fun LiquidGlassPillButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressGlow by animateFloatAsState(
+    val pressGlowState = animateFloatAsState(
         targetValue = if (isPressed) 1f else 0f,
-        animationSpec = tween(140),
+        animationSpec = tween(130),
         label = "liquidGlassPillGlow",
     )
 
@@ -323,7 +327,7 @@ fun LiquidGlassPillButton(
                     active = active,
                     activeColor = activeColor,
                     containerColor = containerColor,
-                    pressGlow = { pressGlow },
+                    pressGlow = { pressGlowState.value },
                 ),
             content = content,
         )

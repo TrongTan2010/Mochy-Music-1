@@ -744,7 +744,14 @@ private fun StyleOverlayShell(
 ) {
     val shown = remember { Animatable(0f) }
     LaunchedEffect(open) {
-        shown.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.86f, stiffness = if (open) 260f else 420f))
+        val spec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+            if (open) {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring
+            } else {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring
+            },
+        )
+        shown.animateTo(if (open) 1f else 0f, spec)
     }
     BackHandler(enabled = open, onBack = onClose)
     val currentOnCovered by rememberUpdatedState(onCoveredChange)
@@ -786,8 +793,15 @@ private fun StyleOverlayShell(
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = shown.value
-                    alpha = p.coerceIn(0f, 1f)
-                    translationY = (1f - p) * 72.dp.toPx()
+                    val clamped = p.coerceIn(0f, 1f)
+                    alpha = clamped
+                    if (!com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                        val s = 0.955f + 0.045f * p
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - p) * 48.dp.toPx()
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.56f)
+                    }
                     if (modulateAlpha) compositingStrategy = CompositingStrategy.ModulateAlpha
                 },
         ) {
