@@ -56,6 +56,12 @@ object YTPlayerUtils {
     private const val logTag = "YTPlayerUtils"
     private const val TAG = "YTPlayerUtils"
 
+    private const val CLIENT_REQUEST_TIMEOUT_MS = 5_500L
+    private const val METADATA_REQUEST_TIMEOUT_MS = 4_000L
+    private const val PO_TOKEN_TIMEOUT_MS = 6_000L
+    private const val MAX_WALK_BUDGET_MS = 14_000L
+    private const val GUEST_RETRY_SKIP_ELAPSED_MS = 10_000L
+
     private val httpClient: OkHttpClient = AppProxy.sharedClient.newBuilder()
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
@@ -80,8 +86,16 @@ object YTPlayerUtils {
                     .build()
             } ?: response.request
         }
-        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
+    // 1-byte stream validation probes must fail fast so a stalled CDN host doesn't freeze loading.
+    private val probeClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
     private val poTokenGenerator = PoTokenGenerator()
@@ -287,6 +301,7 @@ object YTPlayerUtils {
         // cast receivers (especially samsung / dlna tvs) play aac in mp4 universally and reject opus/webm
         preferMp4: Boolean = false,
     ): Result<PlaybackData> {
+        val startedAt = System.currentTimeMillis()
         val firstAttempt = resolvePlaybackData(videoId, playlistId, audioQuality, connectivityManager, preferMp4)
             .orStandIn(videoId, audioQuality, connectivityManager, preferMp4)
         if (preferStudio) {
@@ -297,7 +312,9 @@ object YTPlayerUtils {
 
         // a rate limit or bot check is the network and a premium-only song is the song, so a fresh guest session and a second walk would only play nothing again
         val firstFailure = (firstAttempt.exceptionOrNull() as? UploadRefusedException)?.failure ?: firstAttempt.exceptionOrNull()
+        val elapsedMs = System.currentTimeMillis() - startedAt
         if (firstAttempt.isFailure && YouTube.cookie == null &&
+            elapsedMs < GUEST_RETRY_SKIP_ELAPSED_MS &&
             firstFailure !is YouTubeRateLimitedException &&
             firstFailure !is YouTubeBotCheckException &&
             firstFailure !is YouTubePremiumOnlyException
@@ -418,8 +435,10 @@ object YTPlayerUtils {
         // the web clients need the web player's visitor id, and the app only fetches one in the background at startup
         if (!isLoggedIn && YouTube.visitorData.isNullOrEmpty()) {
             Timber.tag(logTag).d("No visitorData yet - fetching one before resolving playback")
-            YouTube.refreshVisitorData()
-                .onFailure { Timber.tag(logTag).w(it, "Could not fetch visitorData: ${it.message}") }
+            kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                YouTube.refreshVisitorData()
+                    .onFailure { Timber.tag(logTag).w(it, "Could not fetch visitorData: ${it.message}") }
+            }
         }
 
         val wantsPremiumAudio = isLoggedIn &&
@@ -484,22 +503,54 @@ object YTPlayerUtils {
                     throw e
                 }
 
-        // null while visionos rests after a bot check: the other clients are asked straight away
+        // null while visionos rests after a bot check or times out: the other clients are asked straight away
+        val mainResting = System.currentTimeMillis() < visionOsRestingUntil
         var mainPlayerResponse: PlayerResponse? = null
-        if (System.currentTimeMillis() < visionOsRestingUntil) {
+        if (mainResting) {
             Timber.tag(logTag).d("${MAIN_CLIENT.clientName} is resting after a bot check, going straight to the other clients")
             PlaybackLogManager.log(PlaybackLogLevel.BOT, "Skipping ${MAIN_CLIENT.clientName}", "resting after a bot check")
         } else {
             Timber.tag(logTag).d("Attempting to get player response using MAIN_CLIENT: ${MAIN_CLIENT.clientName}")
             PlaybackLogManager.log(PlaybackLogLevel.DEBUG, "Trying ${MAIN_CLIENT.clientName} (Main)")
-            var answer = askMainClient()
+            var answer: PlayerResponse? = try {
+                kotlinx.coroutines.withTimeoutOrNull(CLIENT_REQUEST_TIMEOUT_MS) {
+                    askMainClient()
+                }.also {
+                    if (it == null) {
+                        Timber.tag(logTag).w("${MAIN_CLIENT.clientName} timed out after ${CLIENT_REQUEST_TIMEOUT_MS}ms")
+                        failures += "${MAIN_CLIENT.clientName}: timed out"
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: YouTubeRateLimitedException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag(logTag).w(e, "${MAIN_CLIENT.clientName} failed: ${e.message}")
+                failures += "${MAIN_CLIENT.clientName}: ${e.shortReason()}"
+                null
+            }
             // the bot check burns the visitor id, not the client: a fresh one usually clears it, and when it doesn't the network is flagged for a while
-            if (answer.isBotCheck()) {
+            if (answer != null && answer.isBotCheck()) {
                 PlaybackLogManager.log(PlaybackLogLevel.BOT, "Bot check from ${MAIN_CLIENT.clientName}", "minting a fresh visitor id and asking once more")
-                YouTube.refreshVisitorData(MAIN_CLIENT)
-                    .onFailure { Timber.tag(logTag).w(it, "Could not mint a fresh visitor id: ${it.message}") }
-                answer = askMainClient()
-                if (answer.isBotCheck()) {
+                kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                    YouTube.refreshVisitorData(MAIN_CLIENT)
+                        .onFailure { Timber.tag(logTag).w(it, "Could not mint a fresh visitor id: ${it.message}") }
+                }
+                answer = try {
+                    kotlinx.coroutines.withTimeoutOrNull(CLIENT_REQUEST_TIMEOUT_MS) {
+                        askMainClient()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: YouTubeRateLimitedException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag(logTag).w(e, "${MAIN_CLIENT.clientName} retry failed: ${e.message}")
+                    failures += "${MAIN_CLIENT.clientName}: ${e.shortReason()}"
+                    null
+                }
+                if (answer != null && answer.isBotCheck()) {
                     visionOsRestingUntil = System.currentTimeMillis() + BOT_CHECK_REST_MS
                     PlaybackLogManager.log(PlaybackLogLevel.BOT, "Bot check again", "leaving ${MAIN_CLIENT.clientName} alone for ${BOT_CHECK_REST_MS / 60_000} minutes")
                 }
@@ -509,32 +560,42 @@ object YTPlayerUtils {
         // a bot check is about the network, not the song, so it isn't treated as an age gate below: that would drop the signature timestamp the account's ciphered links need
         val mainBotChecked = mainPlayerResponse?.isBotCheck() == true
         // the network is flagged: when nothing else serves either, that's the reason to give
-        val botChecked = mainPlayerResponse == null || mainBotChecked
+        val botChecked = mainResting || mainBotChecked
         // some client called the song premium-only; set below as the answers come in
         var premiumOnly = mainPlayerResponse?.isPremiumOnly() == true
 
         var metadataResponse: PlayerResponse? = null
-        if (isLoggedIn) {
-            Timber.tag(logTag).d("Fetching metadata from METADATA_CLIENT (WEB_REMIX) for authenticated tracking")
-            try {
-
-                var metaPoToken: PoTokenResult? = null
-                val metaSessionId = YouTube.dataSyncId
-                if (METADATA_CLIENT.useWebPoTokens && metaSessionId != null) {
-                    try {
-                        metaPoToken = poTokenGenerator.poTokenFor(videoId, metaSessionId)
-                    } catch (e: Exception) {
-                        Timber.tag(logTag).e(e, "Metadata PoToken generation failed")
+        // Only fetch WEB_REMIX eagerly when probing/preferring Premium 256kbps audio, bounded strictly so
+        // BotGuard WebView cold-starts never stall playback; YouTubePlayReporter fetches authenticated
+        // playbackTracking asynchronously in the background after playback starts.
+        if (wantsPremiumAudio) {
+            Timber.tag(logTag).d("Fetching metadata from METADATA_CLIENT (WEB_REMIX) for Premium audio probe")
+            metadataResponse = kotlinx.coroutines.withTimeoutOrNull(METADATA_REQUEST_TIMEOUT_MS) {
+                try {
+                    var metaPoToken: PoTokenResult? = null
+                    val metaSessionId = YouTube.dataSyncId
+                    if (METADATA_CLIENT.useWebPoTokens && metaSessionId != null) {
+                        try {
+                            metaPoToken = poTokenGenerator.poTokenFor(videoId, metaSessionId)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.tag(logTag).e(e, "Metadata PoToken generation failed")
+                        }
                     }
+                    YouTube.player(
+                        videoId, playlistId, METADATA_CLIENT,
+                        if (METADATA_CLIENT.useSignatureTimestamp) signatureTimestamp.timestamp else null,
+                        metaPoToken?.playerRequestPoToken
+                    ).getOrNull().also {
+                        Timber.tag(logTag).d("Metadata response obtained: ${it?.playabilityStatus?.status}")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag(logTag).e(e, "Failed to fetch metadata from METADATA_CLIENT")
+                    null
                 }
-                metadataResponse = YouTube.player(
-                    videoId, playlistId, METADATA_CLIENT,
-                    if (METADATA_CLIENT.useSignatureTimestamp) signatureTimestamp.timestamp else null,
-                    metaPoToken?.playerRequestPoToken
-                ).getOrNull()
-                Timber.tag(logTag).d("Metadata response obtained: ${metadataResponse?.playabilityStatus?.status}")
-            } catch (e: Exception) {
-                Timber.tag(logTag).e(e, "Failed to fetch metadata from METADATA_CLIENT")
             }
         }
 
@@ -557,7 +618,9 @@ object YTPlayerUtils {
 
             Timber.tag(logTag).d("Restricted content detected, trying WEB_CREATOR")
             Log.i(TAG, "Age-restricted: using WEB_CREATOR for videoId=$videoId")
-            val creatorResponse = YouTube.player(videoId, playlistId, WEB_CREATOR, null, null).getOrNull()
+            val creatorResponse = kotlinx.coroutines.withTimeoutOrNull(CLIENT_REQUEST_TIMEOUT_MS) {
+                YouTube.player(videoId, playlistId, WEB_CREATOR, null, null).getOrNull()
+            }
             if (creatorResponse?.playabilityStatus?.status == "OK") {
                 Timber.tag(logTag).d("WEB_CREATOR works for age-restricted content")
                 mainPlayerResponse = creatorResponse
@@ -619,8 +682,14 @@ object YTPlayerUtils {
         }
 
         val startIndex = if (preferAuthenticatedFirst || mainPlayerResponse == null || isPrivateTrack || isAgeRestricted) 0 else -1
+        val walkDeadlineMs = System.currentTimeMillis() + MAX_WALK_BUDGET_MS
 
         for (clientIndex in (startIndex until fallbackClients.size)) {
+            if (clientIndex >= 0 && System.currentTimeMillis() >= walkDeadlineMs) {
+                Timber.tag(logTag).w("Fallback client walk hit ${MAX_WALK_BUDGET_MS}ms budget after $clientIndex clients for $videoId")
+                PlaybackLogManager.log(PlaybackLogLevel.WARNING, "Client walk timed out", "Stopped after $clientIndex fallback clients (${MAX_WALK_BUDGET_MS}ms budget)")
+                break
+            }
 
             format = null
             streamUrl = null
@@ -652,10 +721,16 @@ object YTPlayerUtils {
                 } else {
                     if (client.useWebPoTokens && poToken == null && sessionId != null) {
                         Timber.tag(logTag).d("Lazily generating PoToken for fallback web client: ${client.clientName}")
-                        try {
-                            poToken = poTokenGenerator.poTokenFor(videoId, sessionId)
-                        } catch (e: Exception) {
-                            Timber.tag(logTag).e(e, "Lazy PoToken generation failed")
+                        val poRemainingMs = (walkDeadlineMs - System.currentTimeMillis()).coerceIn(1_500L, PO_TOKEN_TIMEOUT_MS)
+                        poToken = kotlinx.coroutines.withTimeoutOrNull(poRemainingMs) {
+                            try {
+                                poTokenGenerator.poTokenFor(videoId, sessionId)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.tag(logTag).e(e, "Lazy PoToken generation failed")
+                                null
+                            }
                         }
                     }
 
@@ -669,13 +744,22 @@ object YTPlayerUtils {
                         } else {
                             signatureTimestamp.timestamp
                         }
-                    val result = YouTube.player(videoId, playlistId, client, clientSigTimestamp, clientPoToken)
-                    result.exceptionOrNull()?.let { e ->
-                        // every client asks the same host: the rest would be refused too
-                        if (e.isRateLimit()) throw YouTubeRateLimitedException()
-                        failures += "${client.clientName}: ${e.shortReason()}"
+                    val reqTimeoutMs = (walkDeadlineMs - System.currentTimeMillis()).coerceIn(1_500L, CLIENT_REQUEST_TIMEOUT_MS)
+                    val result = kotlinx.coroutines.withTimeoutOrNull(reqTimeoutMs) {
+                        YouTube.player(videoId, playlistId, client, clientSigTimestamp, clientPoToken)
                     }
-                    streamPlayerResponse = result.getOrNull()
+                    if (result == null) {
+                        Timber.tag(logTag).w("Fallback client ${client.clientName} timed out after ${reqTimeoutMs}ms")
+                        failures += "${client.clientName}: timed out"
+                        streamPlayerResponse = null
+                    } else {
+                        result.exceptionOrNull()?.let { e ->
+                            // every client asks the same host: the rest would be refused too
+                            if (e.isRateLimit()) throw YouTubeRateLimitedException()
+                            failures += "${client.clientName}: ${e.shortReason()}"
+                        }
+                        streamPlayerResponse = result.getOrNull()
+                    }
                 }
             }
 
@@ -1220,7 +1304,7 @@ object YTPlayerUtils {
                 requestBuilder.addHeader("Cookie", cookie)
             }
 
-            httpClient.newCall(requestBuilder.build()).execute().use {
+            probeClient.newCall(requestBuilder.build()).execute().use {
                 // with no length to aim at, a song shorter than the probe answers 416: served, not
                 // refused (a cut-off url answers 403)
                 val isSuccessful = it.isSuccessful || it.code == 206 ||

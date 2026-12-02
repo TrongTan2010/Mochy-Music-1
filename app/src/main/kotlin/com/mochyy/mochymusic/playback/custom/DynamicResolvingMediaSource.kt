@@ -20,11 +20,14 @@ import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
@@ -70,14 +73,22 @@ class DynamicResolvingMediaSource(
         fetchScope.launch {
             val mediaId = originalMediaItem.mediaId
             val result = try {
-                fetcherAction(mediaId)
+                // Hard ceiling so a stalled module/network call can never trap ExoPlayer in infinite STATE_BUFFERING
+                withTimeout(ResolveTimeoutMs) {
+                    fetcherAction(mediaId)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Timber.w(e, "Timed out resolving stream for mediaId: $mediaId after ${ResolveTimeoutMs}ms")
+                fetchError = java.io.IOException("Timed out loading track ($mediaId)", e)
+                null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: androidx.media3.common.PlaybackException) {
-
                 fetchError = java.io.IOException(e)
                 null
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to fetch stream for mediaId: $mediaId")
-                fetchError = if (e is java.io.IOException) e else java.io.IOException(e)
+            } catch (t: Throwable) {
+                Timber.e(t, "Failed to fetch stream for mediaId: $mediaId")
+                fetchError = if (t is java.io.IOException) t else java.io.IOException(t)
                 null
             }
 
@@ -215,5 +226,9 @@ class DynamicResolvingMediaSource(
             i += 2
         }
         return data
+    }
+
+    private companion object {
+        const val ResolveTimeoutMs = 20_000L
     }
 }

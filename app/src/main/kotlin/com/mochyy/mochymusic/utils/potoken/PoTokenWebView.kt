@@ -314,14 +314,18 @@ class PoTokenWebView private constructor(
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
         private const val JS_INTERFACE = "PoTokenWebView"
 
-        /** Cold start: WebView boot plus the BotGuard bootstrap round trips. */
-        private const val COLD_START_TIMEOUT_MS = 45_000L
+        /** Cold start: WebView boot plus BotGuard bootstrap, capped tightly so playback never stalls 45s. */
+        private const val COLD_START_TIMEOUT_MS = 12_000L
 
         /** Warm path: the engine is already up, so minting one token should be quick. */
-        private const val MINT_TIMEOUT_MS = 10_000L
+        private const val MINT_TIMEOUT_MS = 6_000L
 
         private val httpClient by lazy {
-            com.mochyy.mochymusic.utils.AppProxy.sharedClient.newBuilder().build()
+            com.mochyy.mochymusic.utils.AppProxy.sharedClient.newBuilder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
         }
 
         /**
