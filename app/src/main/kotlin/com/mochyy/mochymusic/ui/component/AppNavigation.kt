@@ -7,7 +7,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -266,9 +272,11 @@ fun AppNavigationBar(
     onOpenRoute: (String) -> Unit = {},
     /** the player is over the app, so a look's moving bar can rest */
     obscured: () -> Boolean = { false },
-    /** ColorOS 17 / Apple Music iOS 26 scroll morph progress: 0f = full 4-tab capsule, 1f = collapsed orbs */
+    /** iOS 27 scroll morph progress: 0f = full 4-tab capsule, 1f = collapsed orbs */
     collapseProgress: () -> Float = { 0f },
-    /** Tapping the collapsed left Home/Dock orb expands the 4-tab dock back open */
+    /** Swiping down directly on the expanded 4-tab dock collapses it into the 2 Liquid Glass orbs */
+    onCollapseDock: () -> Unit = {},
+    /** Tapping or swiping up/inward on the collapsed orbs expands the 4-tab dock back open */
     onExpandDock: () -> Unit = {},
     /** When true, scrolling down shows [Home Orb] [Music Pill] [Search Orb]; when false, [Dock Orb] [Music Pill] */
     showCollapsedSearch: Boolean = true,
@@ -442,6 +450,7 @@ fun AppNavigationBar(
                         tabCount = tabCount,
                         selectedIndex = selectedIndex,
                         enabled = { collapseProgress() < 0.35f },
+                        onSwipeDown = onCollapseDock,
                     ) { index ->
                         if (collapseProgress() < 0.35f) {
                             capsuleItems.getOrNull(index)?.let { onItemClick(it, index == selectedIndex) }
@@ -488,6 +497,14 @@ fun AppNavigationBar(
                     maxTilt = 9f,
                     cornerRadiusFraction = 0.5f,
                     enabled = orbClickable,
+                )
+                .dockOrbExpandSwipe(
+                    enabled = orbClickable,
+                    inwardSign = 1f,
+                    onExpand = {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        onExpandDock()
+                    },
                 )
                 .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                 .clip(NavBarShape)
@@ -550,6 +567,14 @@ fun AppNavigationBar(
                         maxTilt = 9.5f,
                         cornerRadiusFraction = 0.5f,
                         enabled = searchOrbInteractive,
+                    )
+                    .dockOrbExpandSwipe(
+                        enabled = searchOrbInteractive,
+                        inwardSign = -1f,
+                        onExpand = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onExpandDock()
+                        },
                     )
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                     .clip(NavBarShape)
@@ -810,5 +835,53 @@ private fun TabIcons(
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
         )
+    }
+}
+
+/**
+ * Lets the user swipe UP or INWARD on either collapsed Liquid Glass orb ([inwardSign] = +1f on left orb,
+ * -1f on right orb) to smoothly expand the full 4-tab dock back open without blocking normal taps or
+ * [liquidGlassPress] jelly stretch feedback.
+ */
+@Composable
+private fun Modifier.dockOrbExpandSwipe(
+    enabled: Boolean,
+    inwardSign: Float,
+    onExpand: () -> Unit,
+): Modifier {
+    val isEnabled by androidx.compose.runtime.rememberUpdatedState(enabled)
+    val expand by androidx.compose.runtime.rememberUpdatedState(onExpand)
+    return pointerInput(inwardSign) {
+        val upThresholdPx = 24.dp.toPx()
+        val inwardThresholdPx = 28.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!isEnabled) return@awaitEachGesture
+            var totalDx = 0f
+            var totalDy = 0f
+            var expanded = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (expanded) change.consume()
+                    break
+                }
+                if (expanded) {
+                    change.consume()
+                    continue
+                }
+                val d = change.positionChange()
+                totalDx += d.x
+                totalDy += d.y
+                val swipedUp = totalDy < -upThresholdPx && (-totalDy) > abs(totalDx) * 1.1f
+                val swipedInward = (totalDx * inwardSign) > inwardThresholdPx && abs(totalDx) > abs(totalDy) * 1.1f
+                if (swipedUp || swipedInward) {
+                    expanded = true
+                    change.consume()
+                    expand()
+                }
+            }
+        }
     }
 }

@@ -1097,20 +1097,13 @@ class MainActivity : ComponentActivity() {
                                 dockCollapsed = false
                                 dockScrollAccum[0] = 0f
                             }
-                            LaunchedEffect(playerBottomSheetState.isDismissed) {
-                                if (playerBottomSheetState.isDismissed) {
-                                    dockCollapsed = false
-                                    dockScrollAccum[0] = 0f
-                                }
-                            }
                             val dockCollapseState = animateFloatAsState(
                                 targetValue = if (
                                     dockCollapsed &&
-                                    !playerBottomSheetState.isDismissed &&
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                // Elastic iOS 26 dock morph spring with 120ms crossfade fallback on reduced motion
+                                // Elastic iOS 27 dock morph spring with 120ms crossfade fallback on reduced motion
                                 animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
                                     com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockCollapseSpring,
                                 ),
@@ -1118,19 +1111,13 @@ class MainActivity : ComponentActivity() {
                             )
                             val dockCollapseProvider = remember(dockCollapseState) { { dockCollapseState.value } }
                             val dockCollapseScrollConnection = remember(density, dockScrollAccum) {
-                                val collapseThresholdPx = with(density) { 48.dp.toPx() }
-                                val expandThresholdPx = with(density) { 24.dp.toPx() }
+                                val collapseThresholdPx = with(density) { 36.dp.toPx() }
+                                val expandThresholdPx = with(density) { 20.dp.toPx() }
                                 object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                                     override fun onPreScroll(
                                         available: androidx.compose.ui.geometry.Offset,
                                         source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
                                     ): androidx.compose.ui.geometry.Offset {
-                                        // Only morph/collapse the dock when a song is loaded (mini-player active)
-                                        if (playerBottomSheetState.isDismissed) {
-                                            if (dockCollapsed) dockCollapsed = false
-                                            dockScrollAccum[0] = 0f
-                                            return androidx.compose.ui.geometry.Offset.Zero
-                                        }
                                         val dy = available.y
                                         if (dy < 0f) {
                                             // Require deliberate user scroll to collapse so residual fling momentum never collapses on route switches
@@ -1354,6 +1341,9 @@ class MainActivity : ComponentActivity() {
                                                 },
                                                 obscured = { playerBottomSheetState.progress > 0.001f },
                                                 collapseProgress = dockCollapseProvider,
+                                                onCollapseDock = {
+                                                    dockCollapsed = true
+                                                },
                                                 onExpandDock = {
                                                     dockCollapsed = false
                                                 },

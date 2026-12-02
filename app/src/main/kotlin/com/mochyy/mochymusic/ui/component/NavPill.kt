@@ -257,6 +257,7 @@ private fun Modifier.navPillGesture(
     selectedIndex: () -> Int,
     enabled: () -> Boolean,
     haptic: HapticFeedback,
+    onSwipeDown: (() -> Unit)?,
     onPick: (Int) -> Unit,
 ): Modifier = pointerInput(pill, tabCount) {
     if (tabCount == 0) return@pointerInput
@@ -291,25 +292,41 @@ private fun Modifier.navPillGesture(
                 moveJob = launch { pill.dragTo(lastHovered.toFloat()) }
 
                 var dragging = false
+                var swipedDown = false
                 var lifted = false
                 var travelX = 0f
                 var totalDy = 0f
                 var x = down.position.x
                 // Responsive drag threshold: taps stay crisp, horizontal scrubs engage right away
                 val dragThreshold = viewConfiguration.touchSlop * 0.55f
+                val swipeCollapsePx = 28.dp.toPx()
 
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) {
                         lifted = event.type == PointerEventType.Release || change.changedToUpIgnoreConsumed()
-                        if (dragging) change.consume()
+                        if (dragging || swipedDown) change.consume()
                         break
                     }
                     val delta = change.positionChange()
                     travelX += abs(delta.x)
                     totalDy += delta.y
                     x = change.position.x
+
+                    if (swipedDown) {
+                        change.consume()
+                        continue
+                    }
+
+                    // Deliberate downward swipe on the expanded 4-tab dock collapses it into the 2 Liquid Glass orbs
+                    if (!dragging && onSwipeDown != null && totalDy > swipeCollapsePx && totalDy > travelX * 1.35f) {
+                        swipedDown = true
+                        change.consume()
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSwipeDown()
+                        continue
+                    }
 
                     if (!dragging && travelX > dragThreshold) {
                         dragging = true
@@ -346,6 +363,15 @@ private fun Modifier.navPillGesture(
                 liftJob = launch { smoothFrames { pill.lift.animateTo(0f, PillSettle) } }
                 launch { pill.verticalPullDp.animateTo(0f, ElasticReset) }
                 launch { pill.dragVelocity.animateTo(0f, ElasticReset) }
+
+                if (swipedDown) {
+                    val lit = selectedIndex()
+                    if (lit in 0 until tabCount) {
+                        moveJob?.cancel()
+                        moveJob = launch { pill.moveTo(lit.toFloat()) }
+                    }
+                    return@awaitEachGesture
+                }
 
                 val target = rawSlotAt(x).roundToInt().coerceIn(0, tabCount - 1)
                 moveJob?.cancel()
@@ -395,18 +421,27 @@ private fun Modifier.navPillGesture(
     }
 }
 
-/** lifts the iOS 26 Liquid Glass pill under a finger and lets it scrub smoothly across all dock tabs, picking the one released on with [onPick] */
+/** lifts the iOS 27 Liquid Glass pill under a finger and lets it scrub smoothly across all dock tabs, picking the one released on with [onPick] */
 @Composable
 internal fun Modifier.navPillDrag(
     pill: NavPillState,
     tabCount: Int,
     selectedIndex: Int,
     enabled: () -> Boolean = { true },
+    onSwipeDown: (() -> Unit)? = null,
     onPick: (Int) -> Unit,
 ): Modifier {
     val lit by rememberUpdatedState(selectedIndex)
     val isEnabled by rememberUpdatedState(enabled)
+    val swipeDown by rememberUpdatedState(onSwipeDown)
     val pick by rememberUpdatedState(onPick)
     val haptic = LocalHapticFeedback.current
-    return navPillGesture(pill, tabCount, { lit }, { isEnabled() }, haptic) { pick(it) }
+    return navPillGesture(
+        pill = pill,
+        tabCount = tabCount,
+        selectedIndex = { lit },
+        enabled = { isEnabled() },
+        haptic = haptic,
+        onSwipeDown = { swipeDown?.invoke() },
+    ) { pick(it) }
 }
