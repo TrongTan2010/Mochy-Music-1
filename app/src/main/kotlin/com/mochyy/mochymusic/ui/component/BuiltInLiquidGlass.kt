@@ -5,20 +5,28 @@
 package com.mochyy.mochymusic.ui.component
 
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.modules.skin.ActiveGlass
 import com.mochyy.mochymusic.modules.skin.SkinGlassFallback
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -117,7 +125,9 @@ half4 main(float2 fragCoord) {
         float2 pLocal = fragCoord - pc;
         float pd = sdRoundedBox(pLocal, pb, pr);
         float pEdge = max(-pd, 0.0);
-        pillMask = (1.0 - smoothstep(-1.0, 1.0, pd)) * clamp(pillShown, 0.0, 1.0);
+        // Fade out the background resting pill as the foreground magnifying glass lens lifts over the tabs
+        float restWeight = clamp(1.0 - lift * 1.45, 0.0, 1.0);
+        pillMask = (1.0 - smoothstep(-1.0, 1.0, pd)) * clamp(pillShown, 0.0, 1.0) * restWeight;
 
         if (pillMask > 0.005) {
             float2 pn = sdfNormal(pLocal, pb, pr);
@@ -195,10 +205,134 @@ half4 main(float2 fragCoord) {
 }
 """
 
+/**
+ * Foreground optical Liquid Glass magnifying lens shader applied directly over the expanded dock
+ * (capsule + tab icons + text labels) while the user holds or scrubs across the dock bar.
+ * Refracts, magnifies, and prismatically bends the actual tab icons, labels, and dock borders
+ * through a raised crystal droplet that overflows above and below the dock capsule.
+ */
+private const val NavPillLensAgslSource = """
+uniform shader content;
+uniform float2 size;
+uniform float4 pill;
+uniform float lift;
+uniform float density;
+uniform float velX;
+uniform float refract;
+
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float2 sdfNormal(float2 p, float2 b, float r) {
+    float e = max(1.0, 0.75 * density);
+    float dx = sdRoundedBox(p + float2(e, 0.0), b, r) - sdRoundedBox(p - float2(e, 0.0), b, r);
+    float dy = sdRoundedBox(p + float2(0.0, e), b, r) - sdRoundedBox(p - float2(0.0, e), b, r);
+    return float2(dx, dy) / max(length(float2(dx, dy)), 0.0001);
+}
+
+half4 sampleSafe(float2 pos) {
+    float2 p = clamp(pos, float2(0.5, 0.5), max(size - float2(0.5, 0.5), float2(1.0, 1.0)));
+    return content.eval(p);
+}
+
+half4 main(float2 fragCoord) {
+    half4 base = content.eval(fragCoord);
+    float l = clamp(lift, 0.0, 1.15);
+    if (l <= 0.005 || pill.z <= pill.x + 2.0 || pill.w <= pill.y + 2.0) {
+        return base;
+    }
+
+    float2 pc = (pill.xy + pill.zw) * 0.5;
+    float2 baseHalf = max((pill.zw - pill.xy) * 0.5, float2(2.0));
+    float speed = clamp(abs(velX), 0.0, 1.0);
+    // Overflow cleanly above & below the 64dp dock capsule when lifted under a finger
+    float growX = (8.0 + 3.5 * speed) * density * l;
+    float growY = (9.2 - 1.4 * speed) * density * l;
+    float2 pb = baseHalf + float2(growX, growY);
+    float pr = min(pb.x, pb.y);
+
+    float2 pLocal = fragCoord - pc;
+    float d = sdRoundedBox(pLocal, pb, pr);
+    float mask = 1.0 - smoothstep(-0.85, 0.85, d);
+
+    // Soft ambient shadow cast onto the dock outside the floating glass lens
+    if (mask <= 0.001) {
+        float shadowDist = sdRoundedBox(pLocal - float2(0.0, 2.4 * density * l), pb, pr);
+        float shadow = (1.0 - smoothstep(0.0, 8.0 * density, max(shadowDist, 0.0))) * 0.28 * clamp(l, 0.0, 1.0);
+        if (shadow > 0.001) {
+            float3 darkened = base.rgb * (1.0 - shadow * 0.65);
+            float outA = clamp(base.a + shadow * 0.35 * (1.0 - base.a), 0.0, 1.0);
+            return half4(clamp(darkened, float3(0.0), float3(outA)), outA);
+        }
+        return base;
+    }
+
+    float edgeDist = max(-d, 0.0);
+    float2 n = sdfNormal(pLocal, pb, pr);
+
+    // Convex dome magnification in the center + Snell meniscus bevel bend along the curved edge
+    float bevelW = clamp(15.5 * density, 10.0, pr * 0.92);
+    float bevelT = clamp(1.0 - edgeDist / max(bevelW, 1.0), 0.0, 1.0);
+    float rimCurve = pow(bevelT, 1.7);
+    float refScale = clamp(refract, 0.55, 1.6);
+    float lClamped = clamp(l, 0.0, 1.0);
+
+    float2 magShift = -pLocal * (0.145 * lClamped * refScale * (1.0 - rimCurve * 0.45));
+    float2 edgeBend = -n * (rimCurve * 14.0 * density * lClamped * refScale);
+    float2 samplePos = fragCoord + magShift + edgeBend;
+
+    // Subtle prismatic RGB chromatic dispersion along the thick curved glass bevel
+    float disp = rimCurve * 1.9 * density * lClamped * refScale;
+    half4 sR = sampleSafe(samplePos + n * disp);
+    half4 sG = sampleSafe(samplePos);
+    half4 sB = sampleSafe(samplePos - n * disp);
+    float3 refrRgb = float3(sR.r, sG.g, sB.b);
+    float refrA = clamp(max(sG.a, max(sR.a, sB.a)), 0.0, 1.0);
+
+    // Ultra-clear crystal water-glass body so refracted icons/text stay sharp while overhanging edges stay glassy
+    float glassA = clamp(0.15 * lClamped, 0.0, 0.20);
+    float3 glassTint = float3(0.92, 0.94, 0.98) * glassA;
+    float3 bodyRgb = refrRgb * (1.0 + 0.08 * lClamped) + glassTint * (1.0 - refrA * 0.55);
+    float bodyA = clamp(refrA + glassA * (1.0 - refrA), 0.0, 1.0);
+
+    // Subtle total-internal-reflection dark band right inside the curved rim for glass depth
+    float tirBand = smoothstep(0.0, 2.5 * density, edgeDist) *
+        (1.0 - smoothstep(2.5 * density, 7.2 * density, edgeDist));
+    bodyRgb = bodyRgb * (1.0 - tirBand * 0.14 * lClamped);
+
+    // Directional top-left & bottom-right Fresnel specular rim + subtle top dome sheen
+    float rimBand = smoothstep(2.6 * density, 0.0, edgeDist);
+    float crispRim = smoothstep(1.25 * density, 0.0, edgeDist);
+    float topLight = clamp(dot(n, normalize(float2(-0.24, -0.97))), 0.0, 1.0);
+    float botLight = clamp(dot(n, normalize(float2(0.20, 0.98))), 0.0, 1.0);
+    float sideFresnel = pow(1.0 - abs(n.y), 2.0) * 0.36;
+
+    float vFrac = clamp((pLocal.y + pb.y) / max(pb.y * 2.0, 1.0), 0.0, 1.0);
+    float topSheen = (1.0 - smoothstep(0.0, 0.36, vFrac)) * 0.095 * lClamped;
+
+    float spec = (rimBand * (0.20 + 0.50 * pow(topLight, 1.35) + 0.30 * pow(botLight, 1.45) + sideFresnel)
+        + crispRim * (0.28 + 0.38 * topLight) + topSheen) * lClamped;
+
+    float outA = clamp(bodyA + spec * (1.0 - bodyA), 0.0, 1.0);
+    float3 outRgb = clamp(bodyRgb + float3(spec), float3(0.0), float3(outA));
+
+    half4 lensColor = half4(outRgb, outA);
+    return mix(base, lensColor, half(mask));
+}
+"""
+
 internal object BuiltInLiquidGlass {
     private val compiledNativeShader: Any? by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { createAgslShader(LiquidGlassAgslSource) }.getOrNull()
+        } else null
+    }
+
+    internal val navPillLensShader: Any? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { createAgslShader(NavPillLensAgslSource) }.getOrNull()
         } else null
     }
 
@@ -210,11 +344,12 @@ internal object BuiltInLiquidGlass {
 
     private val staticFallback = SkinGlassFallback(sheen = 0.14f)
 
-    /** Pre-compiles or transpiles the Liquid Glass shader on a background thread so cold start never stalls the first frame. */
+    /** Pre-compiles or transpiles the Liquid Glass shaders on a background thread so cold start never stalls the first frame. */
     fun warmUp(scope: kotlinx.coroutines.CoroutineScope) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 compiledNativeShader
+                navPillLensShader
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 compiledFallbackShader
             }
@@ -293,6 +428,130 @@ internal val LiquidGlassSheetRimBrush = Brush.verticalGradient(
     0.35f to Color.White.copy(alpha = 0.10f),
     1f to Color.White.copy(alpha = 0.06f),
 )
+
+/**
+ * Applies the foreground optical magnifying Liquid Glass lens directly over the dock stage
+ * (Android 13+ AGSL RenderEffect refracting the actual tab icons, labels, and dock borders;
+ * unclipped translucent crystal glass overlay fallback on older Android).
+ * At rest (pill.lift == 0f), renderEffect is null so there is zero extra GPU overhead.
+ */
+internal fun Modifier.navPillLensOverlay(
+    pill: NavPillState,
+    tabCount: Int,
+    horizontalStageInset: Dp,
+    verticalStageInset: Dp,
+    rowPadding: Dp,
+    enabled: () -> Boolean,
+): Modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    navPillLensRenderEffect(
+        pill = pill,
+        tabCount = tabCount,
+        horizontalStageInset = horizontalStageInset,
+        verticalStageInset = verticalStageInset,
+        rowPadding = rowPadding,
+        enabled = enabled,
+    )
+} else {
+    navPillLensFallbackOverlay(
+        pill = pill,
+        tabCount = tabCount,
+        horizontalStageInset = horizontalStageInset,
+        verticalStageInset = verticalStageInset,
+        rowPadding = rowPadding,
+        enabled = enabled,
+    )
+}
+
+@RequiresApi(33)
+private fun Modifier.navPillLensRenderEffect(
+    pill: NavPillState,
+    tabCount: Int,
+    horizontalStageInset: Dp,
+    verticalStageInset: Dp,
+    rowPadding: Dp,
+    enabled: () -> Boolean,
+): Modifier = graphicsLayer {
+    val shader = BuiltInLiquidGlass.navPillLensShader
+    val lift = pill.lift.value
+    if (shader == null || !enabled() || lift <= 0.005f || pill.shown.value <= 0.005f || size.width <= 1f || size.height <= 1f) {
+        renderEffect = null
+        return@graphicsLayer
+    }
+    val hInset = horizontalStageInset.toPx()
+    val vInset = verticalStageInset.toPx()
+    val rowPad = rowPadding.toPx()
+    val rowSize = Size(
+        width = (size.width - (hInset + rowPad) * 2f).coerceAtLeast(1f),
+        height = (size.height - vInset * 2f).coerceAtLeast(1f),
+    )
+    val rect = pill.rect(rowSize, tabCount, this)?.translate(hInset + rowPad, vInset)
+    if (rect == null) {
+        renderEffect = null
+        return@graphicsLayer
+    }
+    shader.setAgslUniform("size", size.width, size.height)
+    shader.setAgslUniform("pill", rect.left, rect.top, rect.right, rect.bottom)
+    shader.setAgslUniform("lift", lift)
+    shader.setAgslUniform("density", density)
+    shader.setAgslUniform("velX", pill.dragVelocity.value.coerceIn(-1f, 1f))
+    shader.setAgslUniform("refract", UiCustomTheme.liquidGlassRefraction.coerceIn(0.65f, 1.55f))
+    renderEffect = agslRenderEffect(shader, "content").asComposeRenderEffect()
+}
+
+private fun Modifier.navPillLensFallbackOverlay(
+    pill: NavPillState,
+    tabCount: Int,
+    horizontalStageInset: Dp,
+    verticalStageInset: Dp,
+    rowPadding: Dp,
+    enabled: () -> Boolean,
+): Modifier = drawWithContent {
+    drawContent()
+    val lift = pill.lift.value.coerceIn(0f, 1.15f)
+    if (!enabled() || lift <= 0.005f || pill.shown.value <= 0.005f) return@drawWithContent
+    val hInset = horizontalStageInset.toPx()
+    val vInset = verticalStageInset.toPx()
+    val rowPad = rowPadding.toPx()
+    val rowSize = Size(
+        width = (size.width - (hInset + rowPad) * 2f).coerceAtLeast(1f),
+        height = (size.height - vInset * 2f).coerceAtLeast(1f),
+    )
+    val rect = pill.rect(rowSize, tabCount, this)?.translate(hInset + rowPad, vInset) ?: return@drawWithContent
+    val speed = abs(pill.dragVelocity.value).coerceIn(0f, 1f)
+    val growX = (8.dp + 3.5.dp * speed).toPx() * lift
+    val growY = (9.2.dp - 1.4.dp * speed).toPx() * lift
+    val topLeft = Offset(rect.left - growX, rect.top - growY)
+    val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
+    val cr = CornerRadius(pillSize.height / 2f)
+
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.20f * lift.coerceAtMost(1f)),
+            0.5f to Color.White.copy(alpha = 0.07f * lift.coerceAtMost(1f)),
+            1f to Color.White.copy(alpha = 0.14f * lift.coerceAtMost(1f)),
+            startY = topLeft.y,
+            endY = topLeft.y + pillSize.height,
+        ),
+        topLeft = topLeft,
+        size = pillSize,
+        cornerRadius = cr,
+    )
+    val strokePx = 1.35.dp.toPx()
+    val half = strokePx / 2f
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.72f * lift.coerceAtMost(1f)),
+            0.5f to Color.White.copy(alpha = 0.14f * lift.coerceAtMost(1f)),
+            1f to Color.White.copy(alpha = 0.42f * lift.coerceAtMost(1f)),
+            startY = topLeft.y,
+            endY = topLeft.y + pillSize.height,
+        ),
+        topLeft = Offset(topLeft.x + half, topLeft.y + half),
+        size = Size((pillSize.width - strokePx).coerceAtLeast(0f), (pillSize.height - strokePx).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius((cr.x - half).coerceAtLeast(0f)),
+        style = Stroke(strokePx),
+    )
+}
 
 /** Applies crystal Liquid Glass background, top sheen, and beveled Fresnel border when [UiCustomTheme.liquidGlassSurfaces] is on. */
 fun Modifier.liquidGlassCard(

@@ -543,6 +543,8 @@ private fun CompactLyricsSeekBar(
 ) {
     val connection = LocalPlayerConnection.current
     val progressState = connection?.uiState?.progressState?.collectAsState()
+    val trackInteraction = remember { MutableInteractionSource() }
+    val pressed by trackInteraction.collectIsPressedAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
@@ -550,11 +552,27 @@ private fun CompactLyricsSeekBar(
     val durationMs by remember(progressState) {
         derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
     }
-
-    val trackHeight by animateDpAsState(
-        targetValue = if (dragging) 9.dp else 5.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "compactLyricsSeekHeight",
+    val rawLiveFraction by remember(progressState, durationMs) {
+        derivedStateOf {
+            if (durationMs > 0L) {
+                ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+        }
+    }
+    val smoothFraction by animateFloatAsState(
+        targetValue = if (dragging) dragFraction else rawLiveFraction,
+        animationSpec = if (dragging) {
+            androidx.compose.animation.core.snap()
+        } else {
+            tween(durationMillis = 120, easing = androidx.compose.animation.core.LinearEasing)
+        },
+        label = "compactLyricsSeekProgress",
+    )
+    val engaged = dragging || pressed
+    val expandT by animateFloatAsState(
+        targetValue = if (engaged) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        label = "compactLyricsSeekExpand",
     )
 
     Column(modifier = modifier) {
@@ -568,10 +586,21 @@ private fun CompactLyricsSeekBar(
                     if (durationMs > 0L) {
                         Modifier
                             .pointerInput(durationMs) {
-                                detectTapGestures { offset ->
-                                    val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                                    onSeek((f * durationMs).toLong())
-                                }
+                                detectTapGestures(
+                                    onPress = { offset ->
+                                        val press = androidx.compose.foundation.interaction.PressInteraction.Press(offset)
+                                        trackInteraction.tryEmit(press)
+                                        val released = tryAwaitRelease()
+                                        trackInteraction.tryEmit(
+                                            if (released) androidx.compose.foundation.interaction.PressInteraction.Release(press)
+                                            else androidx.compose.foundation.interaction.PressInteraction.Cancel(press)
+                                        )
+                                    },
+                                    onTap = { offset ->
+                                        val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                        onSeek((f * durationMs).toLong())
+                                    },
+                                )
                             }
                             .pointerInput(durationMs) {
                                 detectHorizontalDragGestures(
@@ -596,22 +625,23 @@ private fun CompactLyricsSeekBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(trackHeight)
+                    .height(12.dp)
                     .drawBehind {
-                        val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
-                        val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                        val shownFraction = if (dragging) dragFraction else liveFraction
-                        val cr = CornerRadius(size.height / 2f, size.height / 2f)
+                        val h = (5.dp + 4.dp * expandT).toPx().coerceAtMost(size.height)
+                        val top = (size.height - h) / 2f
+                        val cr = CornerRadius(h / 2f, h / 2f)
                         drawRoundRect(
                             color = Color.White.copy(alpha = 0.22f),
-                            size = size,
+                            topLeft = androidx.compose.ui.geometry.Offset(0f, top),
+                            size = Size(size.width, h),
                             cornerRadius = cr,
                         )
-                        val fillW = (size.width * shownFraction).coerceIn(0f, size.width)
+                        val fillW = (size.width * smoothFraction).coerceIn(0f, size.width)
                         if (fillW > 0f) {
                             drawRoundRect(
-                                color = if (dragging) Color.White else Color.White.copy(alpha = 0.88f),
-                                size = Size(fillW, size.height),
+                                color = if (engaged) Color.White else Color.White.copy(alpha = 0.88f),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, top),
+                                size = Size(fillW, h),
                                 cornerRadius = cr,
                             )
                         }

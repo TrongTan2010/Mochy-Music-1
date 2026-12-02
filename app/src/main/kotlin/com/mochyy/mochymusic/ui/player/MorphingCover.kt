@@ -947,6 +947,14 @@ fun MorphingCover(
                         val pauseScale = lerpF(1f, animatedPauseScaleState.value, p)
                         scaleX = pauseScale
                         scaleY = pauseScale
+                        if (!isDiscStyle && !isEdgeToEdge && !alternateStyle && p > 0.05f) {
+                            val liftT = ((animatedPauseScaleState.value - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
+                                (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
+                                .coerceIn(0f, 1.2f)
+                            shadowElevation = (10.dp + 16.dp * liftT).toPx() * p
+                            ambientShadowColor = Color.Black.copy(alpha = 0.55f)
+                            spotShadowColor = Color.Black.copy(alpha = 0.68f)
+                        }
                         val spinWeight = if (miniSpinCover && !isVideoActive) (1f - p / 0.14f).coerceIn(0f, 1f) else 0f
                         if (spinWeight > 0.001f) {
                             val rawAngle = miniSpinAngle.floatValue

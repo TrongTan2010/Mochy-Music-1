@@ -181,9 +181,10 @@ fun LibrarySongsScreen(
         }
         items(shown.rows, key = { it.key }, contentType = { if (it is SongRow.Heading) "heading" else "track" }) { row ->
             when (row) {
-                is SongRow.Heading -> GeneratedGroupHeader(row.text)
+                is SongRow.Heading -> GeneratedGroupHeader(row.text, modifier = Modifier.animateItem())
                 // left queues the song, right takes it out of the library (it's already in it)
                 is SongRow.Track -> SongSwipeBox(
+                    modifier = Modifier.animateItem(),
                     library = { librarySwipeAction(row.song.song) },
                     queue = { queueSwipeAction { row.song.toMediaItem() } },
                 ) {

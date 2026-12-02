@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.mochyy.mochymusic.ui.component.bounceClick
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -506,21 +507,13 @@ fun PressScaleActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 1.14f else 1f,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
-        label = "pressScaleActionButton"
-    )
     val pressGlow by animateFloatAsState(
         targetValue = if (isPressed) 1f else 0f,
         animationSpec = tween(140),
         label = "pressGlowActionButton"
     )
 
-    // The tap is taken on a box that holds still; the press only magnifies what's drawn inside it.
-    // With the click on the scaling layer, bounds move under a resting finger, and on screens that
-    // report the finger's slightest tremble as a move, a tap near the button's edge read as sliding
-    // off it and was dropped - the chevron that wouldn't open on some phones.
+    // The tap is taken on a box that holds still; the press only scales what's drawn inside it.
     Box(
         modifier = modifier
             .size(size)
@@ -533,7 +526,7 @@ fun PressScaleActionButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .bounceClick(pressedScale = 0.90f, interactionSource = interactionSource)
         ) {
             Box(
                 contentAlignment = Alignment.Center,

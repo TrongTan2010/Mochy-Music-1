@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton
+import com.mochyy.mochymusic.ui.component.bounceClick
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -353,18 +354,17 @@ private fun AppleMusicHeroCover(
                 val s = scaleProvider()
                 scaleX = s
                 scaleY = s
-                // Subtle sculptural elevation lift as the cover expands when playing (0dp paused -> -4dp playing)
+                // Dynamic sculptural shadowElevation & subtle lift as album art expands 0.94f -> 1.05f while playing
                 val liftT = ((s - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
                     (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
                     .coerceIn(0f, 1.2f)
                 translationY = -4.dp.toPx() * liftT
+                shadowElevation = (12.dp + 18.dp * liftT).toPx()
+                this.shape = shape
+                clip = false
+                ambientShadowColor = Color.Black.copy(alpha = 0.65f)
+                spotShadowColor = Color.Black.copy(alpha = 0.72f)
             }
-            .shadow(
-                elevation = 24.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.65f),
-                spotColor = Color.Black.copy(alpha = 0.72f),
-            )
             .clip(shape)
             .background(Color(0xFF1F1F26)),
     ) {
@@ -454,9 +454,9 @@ private fun AppleMusicSeekBar(
     onSeek: (Long) -> Unit,
 ) {
     val connection = LocalPlayerConnection.current
-    // Keep as State so 15 Hz position ticks stay inside the draw phase & 1 Hz timestamp labels
-    // instead of recomposing AppleMusicPlayerStyle or gesture handlers every 66ms.
     val progressState = connection?.uiState?.progressState?.collectAsState()
+    val trackInteraction = remember { MutableInteractionSource() }
+    val pressed by trackInteraction.collectIsPressedAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
@@ -464,11 +464,29 @@ private fun AppleMusicSeekBar(
     val durationMs by remember(progressState) {
         derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
     }
-
-    val trackHeight by animateDpAsState(
-        targetValue = if (dragging) 11.dp else 6.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "appleSeekHeight",
+    val rawLiveFraction by remember(progressState, durationMs) {
+        derivedStateOf {
+            if (durationMs > 0L) {
+                ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+        }
+    }
+    // Smooth 60fps progress interpolation so the bar glides fluidly between player position updates
+    val smoothFraction by animateFloatAsState(
+        targetValue = if (dragging) dragFraction else rawLiveFraction,
+        animationSpec = if (dragging) {
+            androidx.compose.animation.core.snap()
+        } else {
+            tween(durationMillis = 120, easing = androidx.compose.animation.core.LinearEasing)
+        },
+        label = "appleSeekProgress",
+    )
+    val engaged = dragging || pressed
+    // Animate track expansion factor (0f -> 1f) purely in draw phase — zero layout relayout
+    val expandT by animateFloatAsState(
+        targetValue = if (engaged) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        label = "appleSeekExpand",
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -482,10 +500,21 @@ private fun AppleMusicSeekBar(
                     if (enabled && durationMs > 0L) {
                         Modifier
                             .pointerInput(durationMs) {
-                                detectTapGestures { offset ->
-                                    val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                                    onSeek((f * durationMs).toLong())
-                                }
+                                detectTapGestures(
+                                    onPress = { offset ->
+                                        val press = androidx.compose.foundation.interaction.PressInteraction.Press(offset)
+                                        trackInteraction.tryEmit(press)
+                                        val released = tryAwaitRelease()
+                                        trackInteraction.tryEmit(
+                                            if (released) androidx.compose.foundation.interaction.PressInteraction.Release(press)
+                                            else androidx.compose.foundation.interaction.PressInteraction.Cancel(press)
+                                        )
+                                    },
+                                    onTap = { offset ->
+                                        val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                        onSeek((f * durationMs).toLong())
+                                    },
+                                )
                             }
                             .pointerInput(durationMs) {
                                 detectHorizontalDragGestures(
@@ -510,34 +539,31 @@ private fun AppleMusicSeekBar(
             val useM3Wave = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniWavyProgress
             if (useM3Wave) {
                 AppleMusicWavySeekTrack(
-                    progressState = progressState,
-                    durationMs = durationMs,
-                    dragging = dragging,
-                    dragFraction = dragFraction,
+                    shownFraction = smoothFraction,
+                    dragging = engaged,
                     enabled = enabled,
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(trackHeight)
+                        .height(14.dp)
                         .drawBehind {
-                            val live = progressState?.value
-                            val liveFraction = if (durationMs > 0L) {
-                                ((live?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            val shownFraction = if (dragging) dragFraction else liveFraction
-                            val cr = CornerRadius(size.height / 2f, size.height / 2f)
+                            val h = (6.dp + 5.dp * expandT).toPx().coerceAtMost(size.height)
+                            val top = (size.height - h) / 2f
+                            val cr = CornerRadius(h / 2f, h / 2f)
                             drawRoundRect(
                                 color = Color.White.copy(alpha = 0.22f),
-                                size = size,
+                                topLeft = Offset(0f, top),
+                                size = Size(size.width, h),
                                 cornerRadius = cr,
                             )
-                            val fillW = (size.width * shownFraction).coerceIn(0f, size.width)
+                            val fillW = (size.width * smoothFraction).coerceIn(0f, size.width)
                             if (fillW > 0f) {
                                 drawRoundRect(
-                                    color = if (dragging) Color.White else Color.White.copy(alpha = 0.88f),
-                                    size = Size(fillW, size.height),
+                                    color = if (engaged) Color.White else Color.White.copy(alpha = 0.88f),
+                                    topLeft = Offset(0f, top),
+                                    size = Size(fillW, h),
                                     cornerRadius = cr,
                                 )
                             }
@@ -558,16 +584,11 @@ private fun AppleMusicSeekBar(
 
 @Composable
 private fun AppleMusicWavySeekTrack(
-    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
-    durationMs: Long,
+    shownFraction: Float,
     dragging: Boolean,
-    dragFraction: Float,
     enabled: Boolean,
 ) {
     val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
-    val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
-    val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val shownFraction = if (dragging) dragFraction else liveFraction
     com.mochyy.mochymusic.ui.component.SeekBarTrack(
         style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
         fraction = shownFraction,
@@ -710,11 +731,6 @@ private fun AppleBounceButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 460f),
-        label = "appleBtnScale",
-    )
     val pressAlpha by animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
         animationSpec = tween(120),
@@ -724,10 +740,7 @@ private fun AppleBounceButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(hitSize)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .bounceClick(pressedScale = 0.90f, interactionSource = interaction)
             .clip(CircleShape)
             .drawBehind {
                 val a = pressAlpha.coerceIn(0f, 1f)

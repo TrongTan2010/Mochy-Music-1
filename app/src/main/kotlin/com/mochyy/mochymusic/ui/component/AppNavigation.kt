@@ -58,6 +58,7 @@ import com.mochyy.mochymusic.ui.screens.Screens
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.padding
@@ -346,20 +347,36 @@ fun AppNavigationBar(
         label = "search_orb_lit",
     )
 
+    val stageHInset = 14.dp
+    val stageVInset = 11.dp
+
     Box(modifier = modifier.fillMaxWidth()) {
+        // Unclipped foreground optical lens stage around the 4-tab capsule:
+        // gives the lifted magnifying Liquid Glass droplet 11dp vertical & 14dp horizontal room
+        // to overflow above/below the dock and refract the actual tab icons, text, and borders.
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                .padding(start = 22.dp, end = 22.dp, top = 8.dp)
-                .height(NavBarHeight)
+                .padding(start = 22.dp - stageHInset, end = 22.dp - stageHInset)
+                .offset(y = 8.dp - stageVInset)
+                .height(NavBarHeight + stageVInset * 2)
+                .navPillLensOverlay(
+                    pill = pill,
+                    tabCount = tabCount,
+                    horizontalStageInset = stageHInset,
+                    verticalStageInset = stageVInset,
+                    rowPadding = NavRowPadding,
+                    enabled = { collapseProgress() < 0.25f },
+                )
         ) {
         // Unified 4-Tab Crystal Liquid Glass Capsule: spans full width when expanded, shrinks smoothly
         // toward the left 58dp orb on scroll and hands off seamlessly to the true spherical Left Orb.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .padding(horizontal = stageHInset)
                 .fillMaxWidth()
                 .height(NavBarHeight)
                 .press3D(maxTilt = 2.0f, pressedScale = 0.99f, enabled = tabsInteractive)
@@ -461,6 +478,17 @@ fun AppNavigationBar(
                 }
             }
         }
+        }
+
+        // Sibling overlay container for the 2 collapsed spherical Liquid Glass orbs at exact capsule coordinates
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+                .padding(start = 22.dp, end = 22.dp, top = 8.dp)
+                .height(NavBarHeight)
+        ) {
 
         // Collapsed Left Spherical Liquid Glass Active Orb (58dp): dedicated circular FrostedChromeGlass
         // for true 360° spherical marble refraction + iOS 27 jelly droplet press stretch (unclipped sibling!)
@@ -724,11 +752,11 @@ internal fun RowScope.NavTab(
                 .graphicsLayer {
                     val t = lit.value.coerceIn(0f, 1.05f)
                     val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
-                    // Refined optical lens lift as the glass pill glides across each dock tab
-                    val s = (1f + 0.04f * t) * (1f + 0.07f * lens)
+                    // Subtle lift so icons don't double-magnify under the foreground optical AGSL glass lens
+                    val s = (1f + 0.035f * t) * (1f + 0.03f * lens)
                     scaleX = s
                     scaleY = s
-                    translationY = -1.0.dp.toPx() * t - 1.2.dp.toPx() * lens
+                    translationY = -0.8.dp.toPx() * t - 0.8.dp.toPx() * lens
                 }
         ) {
             if (screen == Screens.Library) {
@@ -832,14 +860,15 @@ private fun Modifier.dockOrbExpandSwipe(
     inwardSign: Float,
     onExpand: () -> Unit,
 ): Modifier {
-    val isEnabled by androidx.compose.runtime.rememberUpdatedState(enabled)
+    // Do NOT attach a PointerInputModifierNode when the collapsed orb is hidden, otherwise
+    // Compose sibling hit-testing intercepts touches over the left/right tabs of the expanded dock!
+    if (!enabled) return this
     val expand by androidx.compose.runtime.rememberUpdatedState(onExpand)
     return pointerInput(inwardSign) {
         val upThresholdPx = 24.dp.toPx()
         val inwardThresholdPx = 28.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (!isEnabled) return@awaitEachGesture
             var totalDx = 0f
             var totalDy = 0f
             var expanded = false

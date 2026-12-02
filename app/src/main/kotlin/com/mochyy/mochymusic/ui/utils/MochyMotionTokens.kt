@@ -58,36 +58,36 @@ object MochyMotionTokens {
         visibilityThreshold = 0.0005f,
     )
 
-    /** Mini-Player <-> Full Player morph spring: rooted in original Mochy's weighted glide, tuned for crisp 120Hz settle. */
+    /** Mini-Player <-> Full Player morph spring: spring(0.82f, 320f) for natural upward expansion from Mini Player. */
     val PlayerMorphSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.95f,
-        stiffness = 220f,
+        dampingRatio = 0.82f,
+        stiffness = 320f,
         visibilityThreshold = 0.0005f,
     )
 
     /** Dp-typed counterpart of [PlayerMorphSpring] for [BottomSheetState] vertical travel. */
     val PlayerMorphDpSpring: SpringSpec<Dp> = spring(
-        dampingRatio = 0.95f,
-        stiffness = 220f,
+        dampingRatio = 0.82f,
+        stiffness = 320f,
         visibilityThreshold = 0.15.dp,
     )
 
-    /** Full-player album art play/pause breathing spring (1.0f playing <-> 0.90f paused). */
+    /** Full-player album art play/pause breathing spring (1.05f playing <-> 0.94f paused). */
     val ArtworkBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 240f,
+        dampingRatio = 0.78f,
+        stiffness = 280f,
     )
 
     /** Tactile button press-down spring: crisp and controlled. */
     val TactilePressSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.90f,
+        dampingRatio = 0.86f,
         stiffness = 520f,
     )
 
-    /** Smooth tactile release rebound without exaggerated jelly bounce. */
+    /** Smooth tactile release rebound for bounceClick() buttons. */
     val TactileBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 380f,
+        dampingRatio = 0.72f,
+        stiffness = 420f,
     )
 
     /** Standard floating dock glide spring. */
@@ -146,18 +146,18 @@ object MochyMotionTokens {
     /** Standard ordinary UI transition cap (< 300ms). */
     const val StandardUiTransitionMillis: Int = 220
 
-    const val ArtworkPlayingScale: Float = 1.0f
-    const val ArtworkPausedScale: Float = 0.90f
+    const val ArtworkPlayingScale: Float = 1.05f
+    const val ArtworkPausedScale: Float = 0.94f
 
-    const val TactilePressedScale: Float = 0.95f
+    const val TactilePressedScale: Float = 0.90f
 
     /** Popups and floating sheets never animate from scale(0f); they begin at 0.96f + alpha 0f. */
     const val PopupInitialScale: Float = 0.96f
 
     /** Word-by-word synced lyrics active/inactive resting scale and alpha. */
-    const val LyricActiveScale: Float = 1.035f
-    const val LyricInactiveScale: Float = 0.96f
-    const val LyricInactiveAlpha: Float = 0.45f
+    const val LyricActiveScale: Float = 1.05f
+    const val LyricInactiveScale: Float = 0.94f
+    const val LyricInactiveAlpha: Float = 0.35f
 
     /** Secondary full-player controls fade/rise in over the final 35% of opening (0.65 -> 1.0). */
     const val PlayerSecondaryRevealStart: Float = 0.65f

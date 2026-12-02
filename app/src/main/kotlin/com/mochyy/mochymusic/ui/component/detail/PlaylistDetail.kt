@@ -26,6 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.mochyy.mochymusic.ui.component.bounceClick
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -1506,6 +1507,7 @@ fun PlaylistTrackRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
+            .bounceClick(pressedScale = 0.96f)
             .padding(start = PlaylistInset, end = 24.dp, top = verticalPadding, bottom = verticalPadding)
     ) {
         Box(

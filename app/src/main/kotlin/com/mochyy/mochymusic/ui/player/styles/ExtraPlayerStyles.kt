@@ -1,8 +1,12 @@
 package com.mochyy.mochymusic.ui.player.styles
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import com.mochyy.mochymusic.ui.component.bounceClick
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -195,10 +199,33 @@ internal fun LiquidGlassPlayerStyle(
                 val frameSize = minOf(maxWidth, maxHeight)
                 val frameShape = RoundedCornerShape((coverCorner + 6.dp).coerceAtMost(48.dp))
                 val artShape = RoundedCornerShape(coverCorner)
+                val coverScale by animateFloatAsState(
+                    targetValue = if (isPlaying || preview) {
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+                    } else {
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
+                    },
+                    animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+                    ),
+                    label = "liquidCoverScale",
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(frameSize)
+                        .graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                            val liftT = ((coverScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
+                                (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
+                                .coerceIn(0f, 1.2f)
+                            shadowElevation = (10.dp + 18.dp * liftT).toPx()
+                            shape = frameShape
+                            clip = false
+                            ambientShadowColor = Color.Black.copy(alpha = 0.6f)
+                            spotShadowColor = Color.Black.copy(alpha = 0.7f)
+                        }
                         .clip(frameShape)
                         .background(Color(0xFF14141C).copy(alpha = glassAlpha))
                         .border(1.1.dp, GlassCardRim, frameShape)
@@ -282,10 +309,12 @@ internal fun LiquidGlassPlayerStyle(
                         onClick = { if (!preview) connection?.seekToPrevious() },
                     )
                     // Luminous accent glass Play orb
+                    val playInteraction = remember { MutableInteractionSource() }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(64.dp)
+                            .bounceClick(pressedScale = 0.90f, enabled = !preview, interactionSource = playInteraction)
                             .shadow(16.dp, CircleShape, ambientColor = accent, spotColor = accent)
                             .clip(CircleShape)
                             .background(
@@ -294,7 +323,11 @@ internal fun LiquidGlassPlayerStyle(
                                 )
                             )
                             .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
-                            .clickable(enabled = !preview) { connection?.togglePlayPause() },
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                enabled = !preview,
+                            ) { connection?.togglePlayPause() },
                     ) {
                         Icon(
                             painter = painterResource(if (isPlaying) R.drawable.pause_applemusic else R.drawable.play_applemusic),
@@ -673,12 +706,35 @@ internal fun MinimalDarkPlayerStyle(
                     .padding(vertical = 14.dp),
             ) {
                 val size = minOf(maxWidth, maxHeight)
+                val coverShape = RoundedCornerShape(coverCorner)
+                val coverScale by animateFloatAsState(
+                    targetValue = if (isPlaying || preview) {
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+                    } else {
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
+                    },
+                    animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+                    ),
+                    label = "minimalCoverScale",
+                )
                 CoverArtBox(
                     artworkUrl = track.artwork,
-                    shape = RoundedCornerShape(coverCorner),
+                    shape = coverShape,
                     modifier = Modifier
                         .size(size)
-                        .shadow(22.dp, RoundedCornerShape(coverCorner)),
+                        .graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                            val liftT = ((coverScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
+                                (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
+                                .coerceIn(0f, 1.2f)
+                            shadowElevation = (10.dp + 18.dp * liftT).toPx()
+                            shape = coverShape
+                            clip = false
+                            ambientShadowColor = Color.Black.copy(alpha = 0.6f)
+                            spotShadowColor = Color.Black.copy(alpha = 0.7f)
+                        },
                 )
             }
 
@@ -899,12 +955,14 @@ private fun StyleNavAction(
     iconSize: Dp = 22.dp,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(42.dp)
+            .bounceClick(pressedScale = 0.90f, interactionSource = interaction)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Icon(
             painter = painterResource(iconRes),
@@ -969,8 +1027,9 @@ private fun SharedCapsuleSeekBar(
     onSeek: (Long) -> Unit,
 ) {
     val connection = LocalPlayerConnection.current
-    // Keep progress as State so 15 Hz ticks stay inside drawBehind & 1 Hz timestamp labels
     val progressState = connection?.uiState?.progressState?.collectAsState()
+    val trackInteraction = remember { MutableInteractionSource() }
+    val pressed by trackInteraction.collectIsPressedAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
@@ -978,11 +1037,23 @@ private fun SharedCapsuleSeekBar(
     val durationMs by remember(progressState) {
         derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
     }
-
-    val trackHeight by animateDpAsState(
-        targetValue = if (dragging) 10.dp else 5.5.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "sharedSeekH",
+    val rawLiveFraction by remember(progressState, durationMs) {
+        derivedStateOf {
+            if (durationMs > 0L) {
+                ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+        }
+    }
+    val smoothFraction by animateFloatAsState(
+        targetValue = if (dragging) dragFraction else rawLiveFraction,
+        animationSpec = if (dragging) snap() else tween(durationMillis = 120, easing = LinearEasing),
+        label = "sharedSeekProgress",
+    )
+    val engaged = dragging || pressed
+    val expandT by animateFloatAsState(
+        targetValue = if (engaged) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        label = "sharedSeekExpand",
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -996,10 +1067,21 @@ private fun SharedCapsuleSeekBar(
                     if (enabled && durationMs > 0L) {
                         Modifier
                             .pointerInput(durationMs) {
-                                detectTapGestures { offset ->
-                                    val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                                    onSeek((f * durationMs).toLong())
-                                }
+                                detectTapGestures(
+                                    onPress = { offset ->
+                                        val press = androidx.compose.foundation.interaction.PressInteraction.Press(offset)
+                                        trackInteraction.tryEmit(press)
+                                        val released = tryAwaitRelease()
+                                        trackInteraction.tryEmit(
+                                            if (released) androidx.compose.foundation.interaction.PressInteraction.Release(press)
+                                            else androidx.compose.foundation.interaction.PressInteraction.Cancel(press)
+                                        )
+                                    },
+                                    onTap = { offset ->
+                                        val f = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                        onSeek((f * durationMs).toLong())
+                                    },
+                                )
                             }
                             .pointerInput(durationMs) {
                                 detectHorizontalDragGestures(
@@ -1026,8 +1108,8 @@ private fun SharedCapsuleSeekBar(
                 SharedWavySeekTrack(
                     progressState = progressState,
                     durationMs = durationMs,
-                    dragging = dragging,
-                    dragFraction = dragFraction,
+                    dragging = engaged,
+                    dragFraction = smoothFraction,
                     activeColor = activeColor,
                     enabled = enabled,
                 )
@@ -1035,22 +1117,23 @@ private fun SharedCapsuleSeekBar(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(trackHeight)
+                        .height(12.dp)
                         .drawBehind {
-                            val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
-                            val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                            val shownFraction = if (dragging) dragFraction else liveFraction
-                            val cr = CornerRadius(size.height / 2f, size.height / 2f)
+                            val h = (5.5.dp + 4.5.dp * expandT).toPx().coerceAtMost(size.height)
+                            val top = (size.height - h) / 2f
+                            val cr = CornerRadius(h / 2f, h / 2f)
                             drawRoundRect(
                                 color = Color.White.copy(alpha = 0.22f),
-                                size = size,
+                                topLeft = Offset(0f, top),
+                                size = Size(size.width, h),
                                 cornerRadius = cr,
                             )
-                            val fillW = (size.width * shownFraction).coerceIn(0f, size.width)
+                            val fillW = (size.width * smoothFraction).coerceIn(0f, size.width)
                             if (fillW > 0f) {
                                 drawRoundRect(
                                     color = activeColor,
-                                    size = Size(fillW, size.height),
+                                    topLeft = Offset(0f, top),
+                                    size = Size(fillW, h),
                                     cornerRadius = cr,
                                 )
                             }

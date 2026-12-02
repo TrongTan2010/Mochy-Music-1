@@ -59,6 +59,7 @@ import com.mochyy.mochymusic.ui.player.flagship.AnimatedSkipGlyph
 import com.mochyy.mochymusic.ui.player.flagship.SkipCycleState
 import kotlinx.coroutines.launch
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.component.bounceClick
 
 @Composable
 fun PlayerControls(
@@ -259,12 +260,6 @@ internal fun AnimatedPressScaleSkipButton(
     val scope = rememberCoroutineScope()
     var holding by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 720f),
-        label = "pressScaleIconButton"
-    )
     // The arrow keeps playing while held, so the button itself shows it's fast-forwarding.
     LaunchedEffect(holding) {
         while (holding) {
@@ -282,9 +277,8 @@ internal fun AnimatedPressScaleSkipButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .bounceClick(pressedScale = 0.90f, enabled = enabled, interactionSource = interactionSource)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
                 alpha = if (enabled) 1f else 0.36f
             }
 
@@ -376,19 +370,12 @@ internal fun AnimatedPressScalePlayPauseButton(
     flagshipGlyph: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 720f),
-        label = "pressScaleIconButton"
-    )
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .bounceClick(pressedScale = 0.90f, enabled = enabled, interactionSource = interactionSource)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
                 alpha = if (enabled) 1f else 0.36f
             }
             .clip(RoundedCornerShape(50))

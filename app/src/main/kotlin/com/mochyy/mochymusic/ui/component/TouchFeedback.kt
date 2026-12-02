@@ -14,7 +14,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.unit.Dp
@@ -206,4 +210,60 @@ fun Modifier.pressBounce(
         scaleX = scale.value
         scaleY = scale.value
     }
+}
+
+/**
+ * Shared physical bounce-click modifier powered strictly by [graphicsLayer] (zero layout relayout,
+ * locked 60fps on mid-range devices). Scales down to [pressedScale] (default 0.90f) while held
+ * and rebounds cleanly via [MochyMotionTokens.TactileBounceSpring].
+ *
+ * Works with an existing [interactionSource] or standalone via non-consuming [PointerEventPass.Initial]
+ * so it can be added to Play/Next/Prev/Like buttons and song rows without interfering with clicks or scrolling.
+ */
+fun Modifier.bounceClick(
+    pressedScale: Float = MochyMotionTokens.TactilePressedScale,
+    enabled: Boolean = true,
+    interactionSource: InteractionSource? = null,
+): Modifier = composed {
+    if (!enabled) return@composed this
+    if (interactionSource != null) {
+        return@composed pressBounce(interactionSource = interactionSource, pressedScale = pressedScale)
+    }
+    val scope = rememberCoroutineScope()
+    val scale = remember { Animatable(1f) }
+    this
+        .pointerInput(pressedScale) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.firstOrNull { it.pressed } ?: continue
+                    if (AppMotion.isReducedMotion) continue
+                    val startPos = down.position
+                    val slop = viewConfiguration.touchSlop
+                    var cancelledByDrag = false
+                    scope.launch {
+                        scale.animateTo(pressedScale, tween(90, easing = MochyMotionTokens.EaseOut))
+                    }
+                    while (true) {
+                        val next = awaitPointerEvent(PointerEventPass.Initial)
+                        val active = next.changes.firstOrNull { it.id == down.id }
+                        if (active == null || !active.pressed) break
+                        if (!cancelledByDrag && (active.position - startPos).getDistance() > slop) {
+                            cancelledByDrag = true
+                            scope.launch { scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring) }
+                        }
+                    }
+                    if (!cancelledByDrag) {
+                        scope.launch { scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring) }
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            val s = scale.value
+            if (s != 1f) {
+                scaleX = s
+                scaleY = s
+            }
+        }
 }
