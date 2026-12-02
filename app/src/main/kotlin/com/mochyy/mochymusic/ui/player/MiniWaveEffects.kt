@@ -234,14 +234,11 @@ internal fun MiniWavyProgressBar(
     val visible by remember(progressProvider) { derivedStateOf { progressProvider() < 0.22f } }
     if (!visible) return
 
-    val progressState by playerConnection.uiState.progressState.collectAsState()
+    // Keep progress as State so 15 Hz playback updates only invalidate Canvas draw instead of recomposing
+    val progressStateHolder = playerConnection.uiState.progressState.collectAsState()
     val effectivelyPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
     val playing = isPlaying || effectivelyPlaying
     val wavy = UiCustomTheme.miniWavyProgress
-
-    val fraction = if (progressState.duration > 0L) {
-        (progressState.position.toFloat() / progressState.duration.toFloat()).coerceIn(0f, 1f)
-    } else 0f
 
     val waveClock = rememberWaveClock(active = visible && wavy, running = playing && wavy)
     val accent = AppleMusicAccent
@@ -276,6 +273,12 @@ internal fun MiniWavyProgressBar(
         val centerY = size.height - 5.2.dp.toPx()
         val endX = leftInset + barWidth
         val gapPx = 4.2.dp.toPx()
+
+        // Read progress in the draw phase for zero recompositions while playing
+        val progressState = progressStateHolder.value
+        val fraction = if (progressState.duration > 0L) {
+            (progressState.position.toFloat() / progressState.duration.toFloat()).coerceIn(0f, 1f)
+        } else 0f
 
         // Ensure a visible living wave right from the beginning of playback
         val effectiveFraction = if (playing && fraction < 0.08f) maxOf(fraction, 0.08f) else fraction

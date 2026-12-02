@@ -94,7 +94,7 @@
 -keep class jdk.dynalink.** { *; }
 -dontwarn jdk.dynalink.**
 
-## Logging (does not affect Timber)
+## Logging (strip verbose/debug logs and their string allocations in release builds)
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
@@ -103,6 +103,14 @@
     #public static int i(...);
     #public static int w(...);
     #public static int e(...);
+}
+-assumenosideeffects class timber.log.Timber {
+    public static void v(...);
+    public static void d(...);
+}
+-assumenosideeffects class timber.log.Timber$Forest {
+    public void v(...);
+    public void d(...);
 }
 
 # Generated automatically by the Android Gradle plugin.

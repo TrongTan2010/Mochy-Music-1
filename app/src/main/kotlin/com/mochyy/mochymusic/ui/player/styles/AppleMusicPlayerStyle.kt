@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -103,7 +104,6 @@ internal fun AppleMusicPlayerStyle(
     val backdropClock = rememberBackdropClock(running = !preview)
 
     val transport = connection?.uiState?.transportState?.collectAsState()?.value
-    val progressState = connection?.uiState?.progressState?.collectAsState()?.value
     val currentSong = connection?.currentSong?.collectAsState(initial = null)?.value
     val playingFromMap = connection?.service?.playingFrom?.collectAsState()?.value.orEmpty()
 
@@ -119,9 +119,6 @@ internal fun AppleMusicPlayerStyle(
             else -> from.name
         }
     }
-
-    val durationMs = (progressState?.duration ?: 0L).coerceAtLeast(0L)
-    val rawPositionMs = (progressState?.position ?: 0L).coerceAtLeast(0L)
 
     // Hero cover bounces 1.0f (playing) <-> 0.88f (paused) via ArtworkBounceSpring; read inside graphicsLayer for 0 recompositions
     val coverScaleState = animateFloatAsState(
@@ -204,8 +201,6 @@ internal fun AppleMusicPlayerStyle(
                     )
                     Spacer(Modifier.height(18.dp))
                     AppleMusicSeekBar(
-                        positionMs = rawPositionMs,
-                        durationMs = durationMs,
                         sourceBadge = sourceBadge,
                         enabled = !preview,
                         onSeek = { target -> connection?.seekTo(target) },
@@ -308,8 +303,6 @@ internal fun AppleMusicPlayerStyle(
                 Spacer(Modifier.height(18.dp))
 
                 AppleMusicSeekBar(
-                    positionMs = rawPositionMs,
-                    durationMs = durationMs,
                     sourceBadge = sourceBadge,
                     enabled = !preview,
                     onSeek = { target -> connection?.seekTo(target) },
@@ -450,22 +443,21 @@ private fun AppleMusicTitleRow(
 
 @Composable
 private fun AppleMusicSeekBar(
-    positionMs: Long,
-    durationMs: Long,
     sourceBadge: String?,
     enabled: Boolean,
     onSeek: (Long) -> Unit,
 ) {
+    val connection = LocalPlayerConnection.current
+    // Keep as State so 15 Hz position ticks stay inside the draw phase & 1 Hz timestamp labels
+    // instead of recomposing AppleMusicPlayerStyle or gesture handlers every 66ms.
+    val progressState = connection?.uiState?.progressState?.collectAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
-    var lastPositionMs by remember { mutableLongStateOf(positionMs) }
-    if (!dragging) lastPositionMs = positionMs
 
-    val liveFraction = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val shownFraction = if (dragging) dragFraction else liveFraction
-    val shownPosMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else lastPositionMs
-    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+    val durationMs by remember(progressState) {
+        derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
+    }
 
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) 11.dp else 6.dp,
@@ -510,16 +502,13 @@ private fun AppleMusicSeekBar(
                 ),
         ) {
             val useM3Wave = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniWavyProgress
-            val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
             if (useM3Wave) {
-                com.mochyy.mochymusic.ui.component.SeekBarTrack(
-                    style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
-                    fraction = shownFraction,
-                    activeColor = if (dragging) Color.White else Color.White.copy(alpha = 0.94f),
-                    inactiveColor = Color.White.copy(alpha = 0.24f),
-                    animateWave = (playingNow || !enabled) && !dragging,
-                    active = dragging,
-                    modifier = Modifier.fillMaxWidth(),
+                AppleMusicWavySeekTrack(
+                    progressState = progressState,
+                    durationMs = durationMs,
+                    dragging = dragging,
+                    dragFraction = dragFraction,
+                    enabled = enabled,
                 )
             } else {
                 Box(
@@ -527,6 +516,11 @@ private fun AppleMusicSeekBar(
                         .fillMaxWidth()
                         .height(trackHeight)
                         .drawBehind {
+                            val live = progressState?.value
+                            val liveFraction = if (durationMs > 0L) {
+                                ((live?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            val shownFraction = if (dragging) dragFraction else liveFraction
                             val cr = CornerRadius(size.height / 2f, size.height / 2f)
                             drawRoundRect(
                                 color = Color.White.copy(alpha = 0.22f),
@@ -546,41 +540,95 @@ private fun AppleMusicSeekBar(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = makeTimeString(shownPosMs),
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.5.sp,
-                color = Color.White.copy(alpha = 0.62f),
-            )
-            if (!sourceBadge.isNullOrBlank()) {
-                Text(
-                    text = sourceBadge,
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.5.sp,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White.copy(alpha = 0.13f))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                )
+        AppleMusicSeekTimestamps(
+            progressState = progressState,
+            durationMs = durationMs,
+            dragging = dragging,
+            dragFraction = dragFraction,
+            sourceBadge = sourceBadge,
+        )
+    }
+}
+
+@Composable
+private fun AppleMusicWavySeekTrack(
+    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
+    durationMs: Long,
+    dragging: Boolean,
+    dragFraction: Float,
+    enabled: Boolean,
+) {
+    val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+    val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val shownFraction = if (dragging) dragFraction else liveFraction
+    com.mochyy.mochymusic.ui.component.SeekBarTrack(
+        style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
+        fraction = shownFraction,
+        activeColor = if (dragging) Color.White else Color.White.copy(alpha = 0.94f),
+        inactiveColor = Color.White.copy(alpha = 0.24f),
+        animateWave = (playingNow || !enabled) && !dragging,
+        active = dragging,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun AppleMusicSeekTimestamps(
+    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
+    durationMs: Long,
+    dragging: Boolean,
+    dragFraction: Float,
+    sourceBadge: String?,
+) {
+    // Quantized to whole seconds so time labels recompose at 1 Hz instead of 15 Hz
+    val shownSec by remember(progressState, durationMs, dragging, dragFraction) {
+        derivedStateOf {
+            val posMs = if (dragging && durationMs > 0L) {
+                (dragFraction * durationMs).toLong()
+            } else {
+                (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
             }
+            posMs / 1000L
+        }
+    }
+    val shownPosMs = shownSec * 1000L
+    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = makeTimeString(shownPosMs),
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            color = Color.White.copy(alpha = 0.62f),
+        )
+        if (!sourceBadge.isNullOrBlank()) {
             Text(
-                text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
+                text = sourceBadge,
                 fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.5.sp,
-                color = Color.White.copy(alpha = 0.62f),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.13f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
+        Text(
+            text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            color = Color.White.copy(alpha = 0.62f),
+        )
     }
 }
 

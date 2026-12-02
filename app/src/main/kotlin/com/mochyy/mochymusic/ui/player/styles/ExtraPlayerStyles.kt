@@ -33,13 +33,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,13 +138,10 @@ internal fun LiquidGlassPlayerStyle(
     val tones = rememberStyleTones()
     val track = rememberStyleTrack()
     val transport = connection?.uiState?.transportState?.collectAsState()?.value
-    val progress = connection?.uiState?.progressState?.collectAsState()?.value
     val currentSong = connection?.currentSong?.collectAsState(initial = null)?.value
 
     val isPlaying = transport?.isPlaying == true
     val isLiked = currentSong?.song?.liked == true
-    val durationMs = (progress?.duration ?: 0L).coerceAtLeast(0L)
-    val positionMs = (progress?.position ?: 0L).coerceAtLeast(0L)
     val coverCorner = UiCustomTheme.playerCoverCornerDp.dp
     val accent = AppleMusicAccent
     val glassAlpha = (UiCustomTheme.glassOpacity * 0.42f).coerceIn(0.16f, 0.44f)
@@ -262,8 +262,6 @@ internal fun LiquidGlassPlayerStyle(
                 Spacer(Modifier.height(14.dp))
 
                 SharedCapsuleSeekBar(
-                    positionMs = positionMs,
-                    durationMs = durationMs,
                     activeColor = accent,
                     enabled = !preview,
                     onSeek = { connection?.seekTo(it) },
@@ -352,27 +350,28 @@ internal fun VinylCdPlayerStyle(
     val tones = rememberStyleTones()
     val track = rememberStyleTrack()
     val transport = connection?.uiState?.transportState?.collectAsState()?.value
-    val progress = connection?.uiState?.progressState?.collectAsState()?.value
     val currentSong = connection?.currentSong?.collectAsState(initial = null)?.value
 
     val isPlaying = transport?.isPlaying == true
     val isLiked = currentSong?.song?.liked == true
-    val durationMs = (progress?.duration ?: 0L).coerceAtLeast(0L)
-    val positionMs = (progress?.position ?: 0L).coerceAtLeast(0L)
     val accent = AppleMusicAccent
 
-    // Smooth continuous rotation (26 deg/sec) that pauses cleanly when paused
+    // Smooth continuous rotation (26 deg/sec) that sleeps when paused, collapsed, or covered
     var angle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, preview) {
+    val showing = rememberStyleShowing()
+    LaunchedEffect(isPlaying, preview, showing) {
         if (preview || !isPlaying) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (lastNs != 0L) {
-                    val dtSec = (now - lastNs) / 1_000_000_000f
-                    angle = (angle + dtSec * 26f) % 360f
+        snapshotFlow { showing() }.collectLatest { visible ->
+            if (!visible) return@collectLatest
+            var lastNs = 0L
+            while (true) {
+                withFrameNanos { now ->
+                    if (lastNs != 0L) {
+                        val dtSec = (now - lastNs) / 1_000_000_000f
+                        angle = (angle + dtSec * 26f) % 360f
+                    }
+                    lastNs = now
                 }
-                lastNs = now
             }
         }
     }
@@ -523,8 +522,6 @@ internal fun VinylCdPlayerStyle(
             Spacer(Modifier.height(22.dp))
 
             SharedCapsuleSeekBar(
-                positionMs = positionMs,
-                durationMs = durationMs,
                 activeColor = accent,
                 enabled = !preview,
                 onSeek = { connection?.seekTo(it) },
@@ -603,25 +600,14 @@ internal fun MinimalDarkPlayerStyle(
     val track = rememberStyleTrack()
     val lyrics = rememberStyleLyrics(readings = false)
     val transport = connection?.uiState?.transportState?.collectAsState()?.value
-    val progress = connection?.uiState?.progressState?.collectAsState()?.value
     val currentSong = connection?.currentSong?.collectAsState(initial = null)?.value
 
     val isPlaying = transport?.isPlaying == true
     val shuffleOn = transport?.shuffleModeEnabled == true
     val repeatMode = transport?.repeatMode ?: Player.REPEAT_MODE_OFF
     val isLiked = currentSong?.song?.liked == true
-    val durationMs = (progress?.duration ?: 0L).coerceAtLeast(0L)
-    val positionMs = (progress?.position ?: 0L).coerceAtLeast(0L)
     val accent = AppleMusicAccent
     val coverCorner = UiCustomTheme.playerCoverCornerDp.dp
-
-    val activeLyricText = remember(lyrics.lines, positionMs) {
-        if (lyrics.lines.isEmpty()) null
-        else {
-            val idx = lyrics.lines.indexOfLast { it.time <= positionMs }.coerceAtLeast(0)
-            lyrics.lines.getOrNull(idx)?.text?.takeIf { it.isNotBlank() }
-        }
-    }
 
     StyleFrame(
         preview = preview,
@@ -736,8 +722,6 @@ internal fun MinimalDarkPlayerStyle(
             Spacer(Modifier.height(14.dp))
 
             SharedCapsuleSeekBar(
-                positionMs = positionMs,
-                durationMs = durationMs,
                 activeColor = accent,
                 enabled = !preview,
                 onSeek = { connection?.seekTo(it) },
@@ -812,24 +796,9 @@ internal fun MinimalDarkPlayerStyle(
                         .clickable(enabled = !preview) { actions.onLyrics?.invoke() }
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                 ) {
-                    val glowStrength = UiCustomTheme.lyricsGlowStrength
-                    Text(
-                        text = activeLyricText ?: "Chạm để mở lời bài hát phát sáng…",
-                        style = TextStyle(
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = Color.White,
-                            shadow = if (glowStrength > 0.05f) {
-                                Shadow(
-                                    color = accent.copy(alpha = (0.75f * glowStrength).coerceIn(0f, 1f)),
-                                    offset = Offset.Zero,
-                                    blurRadius = (16f * glowStrength).coerceIn(4f, 28f),
-                                )
-                            } else null,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    MinimalLiveLyricPreview(
+                        lines = lyrics.lines,
+                        accent = accent,
                     )
                 }
                 GlassCircleButton(
@@ -947,23 +916,68 @@ private fun StyleNavAction(
 }
 
 @Composable
+private fun MinimalLiveLyricPreview(
+    lines: List<com.mochyy.mochymusic.lyrics.LyricsEntry>,
+    accent: Color,
+) {
+    val connection = LocalPlayerConnection.current
+    val progressState = connection?.uiState?.progressState?.collectAsState()
+    val activeLyricText by remember(lines, progressState) {
+        derivedStateOf {
+            if (lines.isEmpty()) return@derivedStateOf null
+            val posMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+            var lo = 0
+            var hi = lines.lastIndex
+            var best = 0
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (lines[mid].time <= posMs) {
+                    best = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            lines.getOrNull(best)?.text?.takeIf { it.isNotBlank() }
+        }
+    }
+    val glowStrength = UiCustomTheme.lyricsGlowStrength
+    Text(
+        text = activeLyricText ?: "Chạm để mở lời bài hát phát sáng…",
+        style = TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.5.sp,
+            color = Color.White,
+            shadow = if (glowStrength > 0.05f) {
+                Shadow(
+                    color = accent.copy(alpha = (0.75f * glowStrength).coerceIn(0f, 1f)),
+                    offset = Offset.Zero,
+                    blurRadius = (16f * glowStrength).coerceIn(4f, 28f),
+                )
+            } else null,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 private fun SharedCapsuleSeekBar(
-    positionMs: Long,
-    durationMs: Long,
     activeColor: Color,
     enabled: Boolean,
     onSeek: (Long) -> Unit,
 ) {
+    val connection = LocalPlayerConnection.current
+    // Keep progress as State so 15 Hz ticks stay inside drawBehind & 1 Hz timestamp labels
+    val progressState = connection?.uiState?.progressState?.collectAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
-    var lastPosMs by remember { mutableLongStateOf(positionMs) }
-    if (!dragging) lastPosMs = positionMs
 
-    val liveFraction = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val shownFraction = if (dragging) dragFraction else liveFraction
-    val shownPosMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else lastPosMs
-    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+    val durationMs by remember(progressState) {
+        derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
+    }
 
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) 10.dp else 5.5.dp,
@@ -1008,16 +1022,14 @@ private fun SharedCapsuleSeekBar(
                 ),
         ) {
             val useM3Wave = UiCustomTheme.miniWavyProgress
-            val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
             if (useM3Wave) {
-                com.mochyy.mochymusic.ui.component.SeekBarTrack(
-                    style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
-                    fraction = shownFraction,
+                SharedWavySeekTrack(
+                    progressState = progressState,
+                    durationMs = durationMs,
+                    dragging = dragging,
+                    dragFraction = dragFraction,
                     activeColor = activeColor,
-                    inactiveColor = Color.White.copy(alpha = 0.22f),
-                    animateWave = (playingNow || !enabled) && !dragging,
-                    active = dragging,
-                    modifier = Modifier.fillMaxWidth(),
+                    enabled = enabled,
                 )
             } else {
                 Box(
@@ -1025,6 +1037,9 @@ private fun SharedCapsuleSeekBar(
                         .fillMaxWidth()
                         .height(trackHeight)
                         .drawBehind {
+                            val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+                            val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                            val shownFraction = if (dragging) dragFraction else liveFraction
                             val cr = CornerRadius(size.height / 2f, size.height / 2f)
                             drawRoundRect(
                                 color = Color.White.copy(alpha = 0.22f),
@@ -1044,22 +1059,74 @@ private fun SharedCapsuleSeekBar(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = makeTimeString(shownPosMs),
-                fontFamily = InterFontFamily,
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.6f),
-            )
-            Text(
-                text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
-                fontFamily = InterFontFamily,
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.6f),
-            )
+        SharedCapsuleSeekTimestamps(
+            progressState = progressState,
+            durationMs = durationMs,
+            dragging = dragging,
+            dragFraction = dragFraction,
+        )
+    }
+}
+
+@Composable
+private fun SharedWavySeekTrack(
+    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
+    durationMs: Long,
+    dragging: Boolean,
+    dragFraction: Float,
+    activeColor: Color,
+    enabled: Boolean,
+) {
+    val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+    val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val shownFraction = if (dragging) dragFraction else liveFraction
+    com.mochyy.mochymusic.ui.component.SeekBarTrack(
+        style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
+        fraction = shownFraction,
+        activeColor = activeColor,
+        inactiveColor = Color.White.copy(alpha = 0.22f),
+        animateWave = (playingNow || !enabled) && !dragging,
+        active = dragging,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun SharedCapsuleSeekTimestamps(
+    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
+    durationMs: Long,
+    dragging: Boolean,
+    dragFraction: Float,
+) {
+    val shownSec by remember(progressState, durationMs, dragging, dragFraction) {
+        derivedStateOf {
+            val posMs = if (dragging && durationMs > 0L) {
+                (dragFraction * durationMs).toLong()
+            } else {
+                (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+            }
+            posMs / 1000L
         }
+    }
+    val shownPosMs = shownSec * 1000L
+    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = makeTimeString(shownPosMs),
+            fontFamily = InterFontFamily,
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.6f),
+        )
+        Text(
+            text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
+            fontFamily = InterFontFamily,
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.6f),
+        )
     }
 }

@@ -1647,7 +1647,10 @@ private fun MiniSongLines(
 private fun MiniLiveLyricsSubtitle(fallbackSubtitle: String) {
     val playerConnection = LocalPlayerConnection.current
     val lyricsEntity = playerConnection?.currentLyrics?.collectAsState(initial = null)?.value
-    val progressState = playerConnection?.uiState?.progressState?.collectAsState()?.value
+    // Keep progress & offset as State holders and derive the active line via binary search so
+    // 15 Hz position ticks only recompose when the sung lyric line actually changes (~every 3–5 s).
+    val progressState = playerConnection?.uiState?.progressState?.collectAsState()
+    val lyricsOffsetState = playerConnection?.lyricsOffsetMs?.collectAsState()
     val isPlaying = playerConnection?.isEffectivelyPlaying?.collectAsState()?.value == true
     val raw = lyricsEntity?.lyrics
     val parsedLines = remember(raw) {
@@ -1657,11 +1660,25 @@ private fun MiniLiveLyricsSubtitle(fallbackSubtitle: String) {
             runCatching { com.mochyy.mochymusic.lyrics.LyricsUtils.parseLyricsCached(raw) }.getOrDefault(emptyList())
         }
     }
-    val posMs = (progressState?.position ?: 0L) + (playerConnection?.lyricsOffsetMs?.value?.toLong() ?: 0L)
-    val activeLyric = if (isPlaying && parsedLines.size >= 2) {
-        val idx = parsedLines.indexOfLast { it.time <= posMs }
-        if (idx >= 0) parsedLines[idx].text.trim().takeIf { it.isNotEmpty() } else null
-    } else null
+    val activeLyric by remember(parsedLines, isPlaying, progressState, lyricsOffsetState) {
+        derivedStateOf {
+            if (!isPlaying || parsedLines.size < 2) return@derivedStateOf null
+            val posMs = (progressState?.value?.position ?: 0L) + (lyricsOffsetState?.value?.toLong() ?: 0L)
+            var lo = 0
+            var hi = parsedLines.lastIndex
+            var idx = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (parsedLines[mid].time <= posMs) {
+                    idx = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            if (idx >= 0) parsedLines[idx].text.trim().takeIf { it.isNotEmpty() } else null
+        }
+    }
 
     val shownText = activeLyric ?: fallbackSubtitle
     if (shownText.isNotBlank()) {

@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -124,12 +125,9 @@ fun StyleLyricsPage(
         val connection = LocalPlayerConnection.current ?: return@StyleOverlayShell
         val track by connection.uiState.trackInfo.collectAsState()
         val transport by connection.uiState.transportState.collectAsState()
-        val progressState by connection.uiState.progressState.collectAsState()
 
         val isPlaying = transport.isPlaying
         val isLiked = track.liked
-        val durationMs = progressState.duration.coerceAtLeast(0L)
-        val positionMs = progressState.position.coerceAtLeast(0L)
         val isLandscape = isLandscapeWindow()
 
         if (isLandscape) {
@@ -249,8 +247,6 @@ fun StyleLyricsPage(
                     Spacer(Modifier.height(8.dp))
 
                     CompactLyricsSeekBar(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
                         onSeek = { connection.seekTo(it) },
                         modifier = Modifier.fillMaxWidth(0.92f),
                     )
@@ -438,8 +434,6 @@ fun StyleLyricsPage(
                         .padding(top = 4.dp, bottom = nav + 12.dp),
                 ) {
                     CompactLyricsSeekBar(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
                         onSeek = { connection.seekTo(it) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -496,21 +490,18 @@ fun StyleLyricsPage(
 
 @Composable
 private fun CompactLyricsSeekBar(
-    positionMs: Long,
-    durationMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val connection = LocalPlayerConnection.current
+    val progressState = connection?.uiState?.progressState?.collectAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
-    var lastPositionMs by remember { mutableLongStateOf(positionMs) }
-    if (!dragging) lastPositionMs = positionMs
 
-    val liveFraction = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val shownFraction = if (dragging) dragFraction else liveFraction
-    val shownPosMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else lastPositionMs
-    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+    val durationMs by remember(progressState) {
+        derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
+    }
 
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) 9.dp else 5.dp,
@@ -559,6 +550,9 @@ private fun CompactLyricsSeekBar(
                     .fillMaxWidth()
                     .height(trackHeight)
                     .drawBehind {
+                        val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+                        val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                        val shownFraction = if (dragging) dragFraction else liveFraction
                         val cr = CornerRadius(size.height / 2f, size.height / 2f)
                         drawRoundRect(
                             color = Color.White.copy(alpha = 0.22f),
@@ -577,26 +571,54 @@ private fun CompactLyricsSeekBar(
             )
         }
         Spacer(Modifier.height(2.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = makeTimeString(shownPosMs),
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.60f),
-            )
-            Text(
-                text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.60f),
-            )
+        CompactLyricsSeekTimestamps(
+            progressState = progressState,
+            durationMs = durationMs,
+            dragging = dragging,
+            dragFraction = dragFraction,
+        )
+    }
+}
+
+@Composable
+private fun CompactLyricsSeekTimestamps(
+    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
+    durationMs: Long,
+    dragging: Boolean,
+    dragFraction: Float,
+) {
+    val shownSec by remember(progressState, durationMs, dragging, dragFraction) {
+        derivedStateOf {
+            val posMs = if (dragging && durationMs > 0L) {
+                (dragFraction * durationMs).toLong()
+            } else {
+                (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
+            }
+            posMs / 1000L
         }
+    }
+    val shownPosMs = shownSec * 1000L
+    val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = makeTimeString(shownPosMs),
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.60f),
+        )
+        Text(
+            text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.60f),
+        )
     }
 }
 

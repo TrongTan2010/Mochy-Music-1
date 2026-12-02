@@ -39,12 +39,9 @@ import com.mochyy.mochymusic.utils.reportException
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectIndexed
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -116,39 +113,6 @@ class App : Application(), SingletonImageLoader.Factory {
         }
 
         applicationScope.launch(Dispatchers.IO) {
-            // the plain 5 s crossfade used to be the default and onboarding's pick, and it never mixed a thing: anyone left on it moves to crossmix once
-            try {
-                if (dataStore.data.first()[CrossmixDefaultMovedKey] != true) {
-                    dataStore.edit { prefs ->
-                        if (prefs[CrossmixModeKey] == CrossmixMode.AUTO_CROSSFADE.name) prefs[CrossmixModeKey] = CrossmixMode.CROSSMIX.name
-                        prefs[CrossmixDefaultMovedKey] = true
-                    }
-                }
-            } catch (e: Exception) {
-                reportException(e)
-            }
-        }
-
-        applicationScope.launch(Dispatchers.IO) {
-            // lyrics saved by older versions are cleared once, the first time 7.1.0 runs, so every
-            // song fetches them fresh. only the lyrics table is touched (songs, playlists, the
-            // library and the profile stay), and lyrics someone typed in or edited by hand are kept.
-            try {
-                if ((dataStore.data.first()[LyricsCacheWipeKey] ?: 0) < LyricsCacheWipeGeneration) {
-                    musicDatabase.clearFetchedLyrics(
-                        keepProviders = listOf(
-                            com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel.USER_EDITED,
-                            "Manual",
-                        ),
-                    )
-                    dataStore.edit { it[LyricsCacheWipeKey] = LyricsCacheWipeGeneration }
-                }
-            } catch (e: Exception) {
-                reportException(e)
-            }
-        }
-
-        applicationScope.launch {
             initializeSettings()
             observeSettingsChanges()
         }
@@ -233,48 +197,97 @@ class App : Application(), SingletonImageLoader.Factory {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
         }
+
+        // Reuse the initial DataStore snapshot for one-time migrations instead of launching
+        // extra cold-start coroutines and redundant disk reads on every app launch.
+        if (settings[CrossmixDefaultMovedKey] != true) {
+            applicationScope.launch(Dispatchers.IO) {
+                try {
+                    dataStore.edit { prefs ->
+                        if (prefs[CrossmixModeKey] == CrossmixMode.AUTO_CROSSFADE.name) prefs[CrossmixModeKey] = CrossmixMode.CROSSMIX.name
+                        prefs[CrossmixDefaultMovedKey] = true
+                    }
+                } catch (e: Exception) {
+                    reportException(e)
+                }
+            }
+        }
+
+        if ((settings[LyricsCacheWipeKey] ?: 0) < LyricsCacheWipeGeneration) {
+            applicationScope.launch(Dispatchers.IO) {
+                try {
+                    musicDatabase.clearFetchedLyrics(
+                        keepProviders = listOf(
+                            com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel.USER_EDITED,
+                            "Manual",
+                        ),
+                    )
+                    dataStore.edit { it[LyricsCacheWipeKey] = LyricsCacheWipeGeneration }
+                } catch (e: Exception) {
+                    reportException(e)
+                }
+            }
+        }
     }
 
     private fun observeSettingsChanges() {
+        // Consolidate all 9 preference observers into one DataStore collector so writing any
+        // single preference wakes 1 coroutine instead of 9, dispatching only keys that changed.
         applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[OfflineModeKey] ?: false }
-                .distinctUntilChanged()
-                .collect { com.mochyy.mochymusic.utils.OfflineMode.set(it) }
-        }
+            val unset = Any()
+            var lastOffline: Any? = unset
+            var lastVisitorData: Any? = unset
+            var lastDataSyncId: Any? = unset
+            var lastCookie: Any? = unset
+            var lastAccountPremium: Any? = unset
+            var lastLocalePair: Any? = unset
+            var lastProxyConfig: Any? = unset
+            var lastIpVersion: Any? = unset
+            var lastStreamBackend: Any? = unset
+            var visitorFetchJob: Job? = null
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[VisitorDataKey] }
-                .distinctUntilChanged()
-                .collect { visitorData ->
-                    YouTube.visitorData = visitorData?.takeIf { it != "null" }
-                        ?: YouTube.visitorData().getOrNull()?.also { newVisitorData ->
-                            dataStore.edit { settings ->
-                                settings[VisitorDataKey] = newVisitorData
+            dataStore.data.collect { prefs ->
+                val offline = prefs[OfflineModeKey] ?: false
+                if (offline != lastOffline) {
+                    lastOffline = offline
+                    com.mochyy.mochymusic.utils.OfflineMode.set(offline)
+                }
+
+                val visitorData = prefs[VisitorDataKey]
+                if (visitorData != lastVisitorData) {
+                    lastVisitorData = visitorData
+                    val validVisitor = visitorData?.takeIf { it != "null" }
+                    if (validVisitor != null) {
+                        visitorFetchJob?.cancel()
+                        YouTube.visitorData = validVisitor
+                    } else if (visitorFetchJob?.isActive != true) {
+                        visitorFetchJob = applicationScope.launch(Dispatchers.IO) {
+                            val fetched = runCatching { YouTube.visitorData().getOrNull() }.getOrNull()
+                            if (fetched != null) {
+                                YouTube.visitorData = fetched
+                                runCatching {
+                                    dataStore.edit { settings ->
+                                        settings[VisitorDataKey] = fetched
+                                    }
+                                }
                             }
                         }
+                    }
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[DataSyncIdKey] }
-                .distinctUntilChanged()
-                .collect { dataSyncId ->
+                val dataSyncId = prefs[DataSyncIdKey]
+                if (dataSyncId != lastDataSyncId) {
+                    lastDataSyncId = dataSyncId
                     YouTube.dataSyncId = dataSyncId?.let {
                         it.takeIf { !it.contains("||") }
                             ?: it.takeIf { it.endsWith("||") }?.substringBefore("||")
                             ?: it.substringAfter("||")
                     }
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[InnerTubeCookieKey] }
-                .distinctUntilChanged()
-                .collect { cookie ->
+                val cookie = prefs[InnerTubeCookieKey]
+                if (cookie != lastCookie) {
+                    lastCookie = cookie
                     try {
                         YouTube.cookie = cookie?.takeIf { it.isNotBlank() }
                     } catch (e: Exception) {
@@ -282,22 +295,17 @@ class App : Application(), SingletonImageLoader.Factory {
                         forgetAccount(this@App)
                     }
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[YtAccountIsPremiumKey] }
-                .distinctUntilChanged()
-                .collect { isPremium ->
+                val isPremium = prefs[YtAccountIsPremiumKey]
+                if (isPremium != lastAccountPremium) {
+                    lastAccountPremium = isPremium
                     com.mochyy.mochymusic.utils.YTPlayerUtils.accountIsPremium = isPremium
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[ContentCountryKey] to it[ContentLanguageKey] }
-                .distinctUntilChanged()
-                .collect { (contentCountry, contentLanguage) ->
+                val localePair = prefs[ContentCountryKey] to prefs[ContentLanguageKey]
+                if (localePair != lastLocalePair) {
+                    lastLocalePair = localePair
+                    val (contentCountry, contentLanguage) = localePair
                     // UI language must not silently change content preferences.
                     val systemLocale = AppLanguage.systemLocale(this@App)
                     YouTube.locale = YouTubeLocale(
@@ -310,34 +318,26 @@ class App : Application(), SingletonImageLoader.Factory {
                             ?: "en"
                     )
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { AppProxy.configFrom(it) }
-                .distinctUntilChanged()
-                .collect { config ->
+                val proxyConfig = AppProxy.configFrom(prefs)
+                if (proxyConfig != lastProxyConfig) {
+                    lastProxyConfig = proxyConfig
                     // a new way out gets a fresh guest session too, the old one may be what youtube flagged
-                    if (AppProxy.apply(config) && YouTube.cookie == null) BotDetectionMitigator.rotateGuestSession()
+                    if (AppProxy.apply(proxyConfig) && YouTube.cookie == null) BotDetectionMitigator.rotateGuestSession()
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[IpVersionKey] }
-                .distinctUntilChanged()
-                .collect { ipVersion ->
+                val ipVersion = prefs[IpVersionKey]
+                if (ipVersion != lastIpVersion) {
+                    lastIpVersion = ipVersion
                     YouTube.ipVersion = ipVersion?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it[StreamBackendKey]?.toEnum(defaultValue = StreamBackend.INNERTUBEX) ?: StreamBackend.INNERTUBEX }
-                .distinctUntilChanged()
-                .collectIndexed { _, backend ->
-                    com.mochyy.mochymusic.utils.YTPlayerUtils.backend = backend
+                val streamBackend = prefs[StreamBackendKey]?.toEnum(defaultValue = StreamBackend.INNERTUBEX) ?: StreamBackend.INNERTUBEX
+                if (streamBackend != lastStreamBackend) {
+                    lastStreamBackend = streamBackend
+                    com.mochyy.mochymusic.utils.YTPlayerUtils.backend = streamBackend
                 }
+            }
         }
     }
 

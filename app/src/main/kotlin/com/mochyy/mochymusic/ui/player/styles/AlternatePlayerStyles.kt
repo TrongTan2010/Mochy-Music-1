@@ -209,8 +209,12 @@ internal fun rememberBackdropClock(running: Boolean): () -> Float {
         androidx.compose.runtime.snapshotFlow { showing() }.collectLatest { shown ->
             if (!shown) return@collectLatest
             time.floatValue = backdropTime(System.nanoTime())
+            var lastNs = 0L
             while (true) {
                 androidx.compose.animation.core.withInfiniteAnimationFrameNanos { frameTimeNanos ->
+                    // 100-second ambient mesh drift looks identical at ~30fps while cutting full-screen GPU redraws by 50–75%
+                    if (lastNs != 0L && frameTimeNanos - lastNs < 32_000_000L) return@withInfiniteAnimationFrameNanos
+                    lastNs = frameTimeNanos
                     time.floatValue = backdropTime(frameTimeNanos)
                 }
             }
