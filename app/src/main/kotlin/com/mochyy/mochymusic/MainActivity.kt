@@ -1294,16 +1294,24 @@ class MainActivity : ComponentActivity() {
                                                     .graphicsLayer {
                                                         val progress = playerBottomSheetState.progress.coerceIn(0f, 1f)
                                                         val rawCollapse = dockCollapseProvider()
-                                                        val clamped = rawCollapse.coerceIn(0f, 1f) * (1f - progress)
-                                                        val dropT = com.mochyy.mochymusic.ui.component.miniPlayerDropCollapseT(clamped)
-                                                        val overshoot = (rawCollapse - 1f).coerceAtLeast(0f) * (1f - progress)
-                                                        if (dropT > 0.0005f || overshoot > 0.0005f) {
-                                                            // Staggered descent: Mini-Player drops into the dock row only after the dock shrinks to orb width,
-                                                            // and rises clear above the dock before the 4-tab bar widens back open.
+                                                        val clampedRaw = rawCollapse.coerceIn(0f, 1f)
+                                                        // Decouple dock-collapse drop from player-open progress so expanding/collapsing
+                                                        // the Full Player directly from the collapsed dock is one continuous zero-hitch arc.
+                                                        val openLift = 1f - (1f - progress) * (1f - progress)
+                                                        val dropT = com.mochyy.mochymusic.ui.component.miniPlayerDropCollapseT(clampedRaw) * (1f - openLift)
+                                                        val overshoot = (rawCollapse - 1f).coerceIn(-0.08f, 0.12f) * (1f - progress)
+                                                        if (dropT > 0.0005f || kotlin.math.abs(overshoot) > 0.0005f) {
                                                             val dropPx = (MiniPlayerHeight + MiniPlayerBottomSpacing + 10.dp).toPx()
-                                                            translationY = dropPx * (dropT + overshoot * 0.35f)
+                                                            translationY = dropPx * (dropT + overshoot * 0.22f)
+                                                            // Gentle mid-flight glass cushion dip while settling between the 2 orbs
+                                                            val dip = kotlin.math.sin(dropT * kotlin.math.PI).toFloat() * (1f - progress)
+                                                            val s = 1f - 0.032f * dip
+                                                            scaleX = s
+                                                            scaleY = s
                                                         } else {
                                                             translationY = 0f
+                                                            scaleX = 1f
+                                                            scaleY = 1f
                                                         }
                                                     },
                                             )

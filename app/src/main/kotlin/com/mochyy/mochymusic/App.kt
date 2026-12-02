@@ -117,7 +117,14 @@ class App : Application(), SingletonImageLoader.Factory {
             observeSettingsChanges()
         }
 
-        // potoken webview and innertubex both boot on demand when a song actually needs them, keeping ~80 mb of chromium and quackjs out of startup and background ram
+        // Pre-warm InnerTubeX & BotGuard PoToken off the main thread AFTER the launch intro settles
+        // so cold startup frames stay instant while the first played YouTube song loads quickly.
+        applicationScope.launch(Dispatchers.IO) {
+            com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            kotlinx.coroutines.delay(1_200L)
+            launch { runCatching { com.mochyy.mochymusic.utils.YTPlayerUtils.preWarmInnerTubeX() } }
+            launch { runCatching { com.mochyy.mochymusic.utils.YTPlayerUtils.preWarmPoToken() } }
+        }
 
         applicationScope.launch(Dispatchers.IO) {
             // only boot the background link service at process start when the user opted in and a paired tv needs it;

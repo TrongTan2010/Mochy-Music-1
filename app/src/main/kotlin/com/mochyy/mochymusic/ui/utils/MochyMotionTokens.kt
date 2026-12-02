@@ -112,10 +112,10 @@ object MochyMotionTokens {
         stiffness = 380f,
     )
 
-    /** Weighted scroll-collapse morph spring between 4-tab dock and collapsed orbs (zero rubbery wobble). */
+    /** Fluid scroll/swipe dock collapse morph spring between 4-tab capsule and 2 orbs + compact Mini-Player. */
     val DockCollapseSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.93f,
-        stiffness = 280f,
+        dampingRatio = 0.80f,
+        stiffness = 250f,
         visibilityThreshold = 0.0005f,
     )
 

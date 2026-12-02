@@ -514,27 +514,37 @@ object YTPlayerUtils {
         var premiumOnly = mainPlayerResponse?.isPremiumOnly() == true
 
         var metadataResponse: PlayerResponse? = null
-        if (isLoggedIn) {
-            Timber.tag(logTag).d("Fetching metadata from METADATA_CLIENT (WEB_REMIX) for authenticated tracking")
-            try {
-
-                var metaPoToken: PoTokenResult? = null
-                val metaSessionId = YouTube.dataSyncId
-                if (METADATA_CLIENT.useWebPoTokens && metaSessionId != null) {
-                    try {
-                        metaPoToken = poTokenGenerator.poTokenFor(videoId, metaSessionId)
-                    } catch (e: Exception) {
-                        Timber.tag(logTag).e(e, "Metadata PoToken generation failed")
+        // Only fetch WEB_REMIX eagerly when probing/preferring Premium 256kbps audio (bounded to 4.5s
+        // so non-Premium playback never blocks on BotGuard before using VISIONOS; YouTubePlayReporter
+        // already fetches authenticated playbackTracking asynchronously once playback begins).
+        if (wantsPremiumAudio) {
+            Timber.tag(logTag).d("Fetching metadata from METADATA_CLIENT (WEB_REMIX) for Premium audio probe")
+            metadataResponse = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                try {
+                    var metaPoToken: PoTokenResult? = null
+                    val metaSessionId = YouTube.dataSyncId
+                    if (METADATA_CLIENT.useWebPoTokens && metaSessionId != null) {
+                        try {
+                            metaPoToken = poTokenGenerator.poTokenFor(videoId, metaSessionId)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.tag(logTag).e(e, "Metadata PoToken generation failed")
+                        }
                     }
+                    YouTube.player(
+                        videoId, playlistId, METADATA_CLIENT,
+                        if (METADATA_CLIENT.useSignatureTimestamp) signatureTimestamp.timestamp else null,
+                        metaPoToken?.playerRequestPoToken
+                    ).getOrNull().also {
+                        Timber.tag(logTag).d("Metadata response obtained: ${it?.playabilityStatus?.status}")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag(logTag).e(e, "Failed to fetch metadata from METADATA_CLIENT")
+                    null
                 }
-                metadataResponse = YouTube.player(
-                    videoId, playlistId, METADATA_CLIENT,
-                    if (METADATA_CLIENT.useSignatureTimestamp) signatureTimestamp.timestamp else null,
-                    metaPoToken?.playerRequestPoToken
-                ).getOrNull()
-                Timber.tag(logTag).d("Metadata response obtained: ${metadataResponse?.playabilityStatus?.status}")
-            } catch (e: Exception) {
-                Timber.tag(logTag).e(e, "Failed to fetch metadata from METADATA_CLIENT")
             }
         }
 

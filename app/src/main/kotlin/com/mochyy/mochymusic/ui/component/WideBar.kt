@@ -81,13 +81,14 @@ private fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
 }
 
 /**
- * Staggered 2-phase dock collapse choreography so the Mini-Player never collides over the 4-tab dock:
- * - Collapsing (0 -> 1): dock shrinks to left orb (0..0.50), Mini-Player narrows (0.15..0.60), then drops into the row (0.45..1.0).
- * - Expanding  (1 -> 0): Mini-Player lifts completely clear above the dock row first (1.0..0.45), then the dock widens back (0.50..0.0).
+ * Continuous overlapping liquid dock collapse choreography:
+ * - Collapsing (0 -> 1): 4-tab dock smoothly splits into orbs (0..0.62) while Mini-Player narrows
+ *   in lockstep (0.08..0.72) and glides smoothly down into the center slot (0.22..1.0) without a jerky pause.
+ * - Expanding  (1 -> 0): Mini-Player lifts out while both orbs glide inward and fuse back into the 4-tab bar.
  */
-internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.50f)
-internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.15f, 0.60f)
-internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.45f, 1f)
+internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.62f)
+internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.08f, 0.72f)
+internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.22f, 1f)
 
 /**
  * 0f = full 4-tab dock + full-width Mini-Player stacked above it.

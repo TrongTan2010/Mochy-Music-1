@@ -435,17 +435,20 @@ fun AppNavigationBar(
                 },
             )
 
-            // Expanded 4-tab row: falls back to 2D crystal droplet only when shader doesn't draw the optical pill
+            // Expanded 4-tab row: compresses gently toward the left orb as the dock splits
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val c = collapseProgress().coerceIn(0f, 1f)
-                        alpha = (1f - c / 0.30f).coerceIn(0f, 1f)
-                        val s = 1f - 0.12f * dockWidthCollapseT(c)
+                        val t = (c / 0.38f).coerceIn(0f, 1f)
+                        val eased = t * t * (3f - 2f * t)
+                        alpha = 1f - eased
+                        val s = 1f - 0.14f * eased
                         scaleX = s
                         scaleY = s
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.15f, 0.5f)
+                        translationX = -10.dp.toPx() * eased
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.14f, 0.5f)
                     }
                     .padding(horizontal = NavRowPadding)
                     .navHighlight(pill, tabCount) { collapseProgress() < 0.28f && moduleGlass?.drawsPill != true }
@@ -498,12 +501,16 @@ fun AppNavigationBar(
                 .align(Alignment.CenterStart)
                 .size(DockOrbSize)
                 .graphicsLayer {
-                    val c = collapseProgress().coerceIn(0f, 1f)
-                    val vis = ((c - 0.42f) / 0.40f).coerceIn(0f, 1f)
+                    val raw = collapseProgress()
+                    val c = raw.coerceIn(0f, 1f)
+                    val t = ((c - 0.34f) / 0.46f).coerceIn(0f, 1f)
+                    val vis = t * t * (3f - 2f * t)
+                    val bounce = (raw - 1f).coerceIn(-0.08f, 0.12f)
                     alpha = vis
-                    val s = 0.90f + 0.10f * vis
+                    val s = (0.82f + 0.18f * vis + 0.20f * bounce).coerceIn(0.78f, 1.06f)
                     scaleX = s
                     scaleY = s
+                    translationX = (1f - vis) * 6.dp.toPx()
                 }
                 .liquidGlassPress(
                     expandedScale = 1.06f,
@@ -564,14 +571,18 @@ fun AppNavigationBar(
                     .align(Alignment.CenterEnd)
                     .size(DockOrbSize)
                     .graphicsLayer {
-                        val c = collapseProgress().coerceIn(0f, 1f)
-                        val vis = ((c - 0.28f) / 0.44f).coerceIn(0f, 1f)
+                        val raw = collapseProgress()
+                        val c = raw.coerceIn(0f, 1f)
+                        val t = ((c - 0.18f) / 0.60f).coerceIn(0f, 1f)
+                        val vis = t * t * (3f - 2f * t)
+                        val bounce = (raw - 1f).coerceIn(-0.08f, 0.12f)
                         alpha = vis
-                        val litPop = 1f + 0.025f * searchLit.value
-                        val s = ((0.86f + 0.14f * vis) * litPop).coerceIn(0.84f, 1.05f)
+                        val litPop = 1f + 0.03f * searchLit.value
+                        val s = ((0.70f + 0.30f * vis) * litPop + 0.18f * bounce).coerceIn(0.68f, 1.06f)
                         scaleX = s
                         scaleY = s
-                        translationX = (1f - vis) * (-10.dp.toPx())
+                        // Detaches smoothly outward from the right end of the 4-tab bar and glides back to fuse on expand
+                        translationX = (1f - vis) * (-28.dp.toPx())
                     }
                     .liquidGlassPress(
                         expandedScale = 1.06f,
@@ -625,7 +636,15 @@ fun AppNavigationBar(
                     modifier = Modifier.fillMaxSize(),
                     pill = null,
                 )
-                Box(contentAlignment = Alignment.Center) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.graphicsLayer {
+                        val c = collapseProgress().coerceIn(0f, 1f)
+                        val t = ((c - 0.18f) / 0.60f).coerceIn(0f, 1f)
+                        val vis = t * t * (3f - 2f * t)
+                        rotationZ = (1f - vis) * -18f
+                    },
+                ) {
                     Icon(
                         painter = searchOrbPainter,
                         contentDescription = "Tìm kiếm",

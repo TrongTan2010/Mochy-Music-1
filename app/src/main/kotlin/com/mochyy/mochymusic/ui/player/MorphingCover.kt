@@ -275,16 +275,30 @@ private val TurntableDim = Color.Black.copy(alpha = 0.58f)
 private fun lerpF(start: Float, stop: Float, fraction: Float): Float =
     start + (stop - start) * fraction
 
-// a late-growing cover starts growing once the sheet is this far open
-private const val LateGrowFrom = 0.7f
+// Squared/card covers start expanding smoothly early in the lift instead of waiting until 70%
+private const val LateGrowFrom = 0.14f
 
-// how far the cover has grown at sheet progress p; a late one keeps its mini size until it's nearly in place
-private fun coverGrowth(p: Float, growLate: Boolean): Float =
-    if (growLate) smoothstep((p - LateGrowFrom) / (1f - LateGrowFrom)) else p
+// Fluid Apple Music shared-element cover expansion curve across the full open/collapse travel
+private fun coverGrowth(p: Float, growLate: Boolean): Float {
+    val c = p.coerceIn(0f, 1f)
+    return if (growLate) {
+        smoothstep((c - LateGrowFrom) / (1f - LateGrowFrom))
+    } else {
+        val eased = smoothstep(c)
+        lerpF(c, eased, 0.72f)
+    }
+}
 
-// how far the cover's middle has travelled; a late one eases out, so it's almost there by the time it grows
-private fun coverTravel(p: Float, growLate: Boolean): Float =
-    if (growLate) 1f - (1f - p) * (1f - p) else p
+// Parabolic ease-out travel arc so the cover lifts briskly out of the Mini-Player and lands softly
+private fun coverTravel(p: Float, growLate: Boolean): Float {
+    val c = p.coerceIn(0f, 1f)
+    val inv = 1f - c
+    return if (growLate) {
+        1f - kotlin.math.pow(inv.toDouble(), 2.1).toFloat()
+    } else {
+        1f - kotlin.math.pow(inv.toDouble(), 1.75).toFloat()
+    }
+}
 
 private fun discWeight(
     progressProvider: () -> Float,
@@ -354,6 +368,7 @@ private fun Modifier.morphLayout(
     lyricsProgressProvider: () -> Float = { 0f },
 ) = this.layout { measurable, constraints ->
     val p = progressProvider()
+    val pSmooth = smoothstep(p.coerceIn(0f, 1f))
     val hOffset = horizontalOffsetProvider()
 
     val (x, y, w, h) = when (element) {
@@ -363,8 +378,8 @@ private fun Modifier.morphLayout(
             val threeSlot = endpointsPx.compactThreeSlot()
             // When collapsed into 3 slots (Home + Music + Search), Play glides into the Skip slot for spacious text room
             val baseMiniPlayX = lerpF(endpointsPx.miniPlayXPx, endpointsPx.miniSkipXPx, threeSlot) - endShift
-            val playCenterX = lerpF(baseMiniPlayX + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx + 18f * endpointsPx.dpPx, p)
-            val playCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, p)
+            val playCenterX = lerpF(baseMiniPlayX + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx + 18f * endpointsPx.dpPx, pSmooth)
+            val playCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, pSmooth)
             // Generous full-height hit target (44dp normal, 56dp in 3-slot collapsed mode) so Play/Pause is effortless to tap
             val hitW = lerpF(44f * endpointsPx.dpPx, 56f * endpointsPx.dpPx, threeSlot)
             val hitH = endpointsPx.miniHeightPx
@@ -372,16 +387,16 @@ private fun Modifier.morphLayout(
         }
         MorphElement.SKIP -> {
             val endShift = endpointsPx.dockEndShiftPx()
-            val skipCenterX = lerpF(endpointsPx.miniSkipXPx - endShift + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx + 98f * endpointsPx.dpPx, p)
-            val skipCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, p)
+            val skipCenterX = lerpF(endpointsPx.miniSkipXPx - endShift + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx + 98f * endpointsPx.dpPx, pSmooth)
+            val skipCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, pSmooth)
             val hitW = 44f * endpointsPx.dpPx
             val hitH = endpointsPx.miniHeightPx
             floatArrayOf(skipCenterX - hitW / 2f, skipCenterY - hitH / 2f, hitW, hitH)
         }
         MorphElement.PREVIOUS -> {
             val endShift = endpointsPx.dockEndShiftPx()
-            val prevCenterX = lerpF(endpointsPx.miniPrevXPx - endShift + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx - 62f * endpointsPx.dpPx, p)
-            val prevCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, p)
+            val prevCenterX = lerpF(endpointsPx.miniPrevXPx - endShift + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx - 62f * endpointsPx.dpPx, pSmooth)
+            val prevCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, pSmooth)
             val hitW = 42f * endpointsPx.dpPx
             val hitH = endpointsPx.miniHeightPx
             floatArrayOf(prevCenterX - hitW / 2f, prevCenterY - hitH / 2f, hitW, hitH)
@@ -395,10 +410,10 @@ private fun Modifier.morphLayout(
             val likeBonus = if (com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLike) {
                 (endpointsPx.miniPlayXPx - endpointsPx.miniPrevXPx) * dockCollapsed
             } else 0f
-            val textX = lerpF(endpointsPx.miniTextXPx + shift, endpointsPx.fullTextXPx, p) + hOffset
-            val textY = lerpF(0f, endpointsPx.fullTextYPx + endpointsPx.coverOffset(), p)
+            val textX = lerpF(endpointsPx.miniTextXPx + shift, endpointsPx.fullTextXPx, pSmooth) + hOffset
+            val textY = lerpF(0f, endpointsPx.fullTextYPx + endpointsPx.coverOffset(), pSmooth)
             val miniWidth = (endpointsPx.miniTextWidthPx - shift - endShift + skipBonus + likeBonus).coerceAtLeast(48f)
-            val textW = lerpF(miniWidth, endpointsPx.fullTextWidthPx, p)
+            val textW = lerpF(miniWidth, endpointsPx.fullTextWidthPx, pSmooth)
             floatArrayOf(textX, textY, textW, endpointsPx.miniHeightPx)
         }
         MorphElement.BACKDROP -> {
