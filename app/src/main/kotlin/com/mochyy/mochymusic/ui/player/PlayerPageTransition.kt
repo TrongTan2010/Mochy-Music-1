@@ -62,7 +62,7 @@ private val CloseSpring
 /** Switching straight from one page to the other, under a header that stays put. */
 private val SwitchTween
     get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-        tween(durationMillis = 280, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+        tween(durationMillis = 320, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
     )
 
 /** A fling faster than this (progress per second) decides the direction on its own. */

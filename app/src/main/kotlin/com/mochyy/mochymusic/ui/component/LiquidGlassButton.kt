@@ -47,16 +47,14 @@ import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 /**
- * Interactive iOS 27 Liquid Glass jelly press effect:
- * magnifies the glass surface like a real water droplet under the finger (up to 1.32x–1.38x),
- * stretches elastically into an oval along the finger's pull direction with subtle rubber-band
- * follow, projects a bright focal refraction sheen + glowing crystal rim, and rebounds with a
- * juicy jelly spring on release.
+ * Refined tactile Liquid Glass optical press effect:
+ * gently lifts the glass surface under the finger with subtle micro-parallax, a soft focal
+ * refraction sheen + specular rim, and a calm weighted spring settle (no exaggerated jelly wobble).
  * Uses PointerEventPass.Initial without consuming events so click handlers keep working normally.
  */
 fun Modifier.liquidGlassPress(
-    expandedScale: Float = 1.30f,
-    maxTilt: Float = 8.5f,
+    expandedScale: Float = 1.05f,
+    maxTilt: Float = 3.0f,
     cornerRadiusFraction: Float = 0.5f,
     enabled: Boolean = true,
 ): Modifier = composed {
@@ -84,11 +82,11 @@ fun Modifier.liquidGlassPress(
                         pointerLocal = pos
                         if (b.width > 0 && b.height > 0) {
                             normalized = Offset(
-                                x = ((pos.x / b.width) * 2f - 1f).coerceIn(-1.4f, 1.4f),
-                                y = ((pos.y / b.height) * 2f - 1f).coerceIn(-1.4f, 1.4f),
+                                x = ((pos.x / b.width) * 2f - 1f).coerceIn(-1.1f, 1.1f),
+                                y = ((pos.y / b.height) * 2f - 1f).coerceIn(-1.1f, 1.1f),
                             )
-                            val dx = ((pos.x - startPos.x) / b.width.coerceAtLeast(1)).coerceIn(-1.2f, 1.2f)
-                            val dy = ((pos.y - startPos.y) / b.height.coerceAtLeast(1)).coerceIn(-1.2f, 1.2f)
+                            val dx = ((pos.x - startPos.x) / b.width.coerceAtLeast(1)).coerceIn(-1f, 1f)
+                            val dy = ((pos.y - startPos.y) / b.height.coerceAtLeast(1)).coerceIn(-1f, 1f)
                             scope.launch { pullX.snapTo(dx) }
                             scope.launch { pullY.snapTo(dy) }
                         }
@@ -99,7 +97,7 @@ fun Modifier.liquidGlassPress(
                         press.animateTo(
                             targetValue = 1f,
                             animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-                                spring(dampingRatio = 0.50f, stiffness = 460f),
+                                spring(dampingRatio = 0.88f, stiffness = 460f),
                             ),
                         )
                     }
@@ -111,7 +109,7 @@ fun Modifier.liquidGlassPress(
                     }
 
                     val releaseSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-                        spring(dampingRatio = 0.42f, stiffness = 340f),
+                        spring(dampingRatio = 0.86f, stiffness = 340f),
                     )
                     scope.launch { press.animateTo(0f, releaseSpec) }
                     scope.launch { pullX.animateTo(0f, releaseSpec) }
@@ -124,34 +122,35 @@ fun Modifier.liquidGlassPress(
             val px = pullX.value
             val py = pullY.value
             if (abs(t) > 0.001f || abs(px) > 0.001f || abs(py) > 0.001f) {
-                val baseScale = 1f + (expandedScale - 1f) * t
-                val nx = (normalized.x * 0.45f + px * 1.15f).coerceIn(-1.4f, 1.4f)
-                val ny = (normalized.y * 0.45f + py * 1.15f).coerceIn(-1.4f, 1.4f)
-                val stretch = 0.14f * t.coerceIn(0f, 1.2f)
-                scaleX = (baseScale + abs(nx) * stretch - abs(ny) * stretch * 0.48f).coerceIn(0.78f, expandedScale * 1.22f)
-                scaleY = (baseScale + abs(ny) * stretch - abs(nx) * stretch * 0.48f).coerceIn(0.78f, expandedScale * 1.22f)
-                val maxPullPx = 7.dp.toPx()
+                val safeExpanded = expandedScale.coerceIn(0.95f, 1.12f)
+                val baseScale = 1f + (safeExpanded - 1f) * t
+                val nx = (normalized.x * 0.35f + px * 0.65f).coerceIn(-1f, 1f)
+                val ny = (normalized.y * 0.35f + py * 0.65f).coerceIn(-1f, 1f)
+                val stretch = 0.025f * t.coerceIn(0f, 1f)
+                scaleX = (baseScale + abs(nx) * stretch - abs(ny) * stretch * 0.4f).coerceIn(0.94f, safeExpanded + 0.03f)
+                scaleY = (baseScale + abs(ny) * stretch - abs(nx) * stretch * 0.4f).coerceIn(0.94f, safeExpanded + 0.03f)
+                val maxPullPx = 2.5.dp.toPx()
                 translationX = (px * maxPullPx * t.coerceIn(0f, 1f)).coerceIn(-maxPullPx, maxPullPx)
                 translationY = (py * maxPullPx * t.coerceIn(0f, 1f)).coerceIn(-maxPullPx, maxPullPx)
-                rotationX = -ny.coerceIn(-1f, 1f) * maxTilt * t
-                rotationY = nx.coerceIn(-1f, 1f) * maxTilt * t
+                rotationX = -ny * maxTilt * t
+                rotationY = nx * maxTilt * t
                 cameraDistance = (boundsSize.width.takeIf { it > 0 }?.toFloat() ?: 900f) * 3f
             }
         }
         .drawWithContent {
             drawContent()
-            val t = press.value.coerceIn(0f, 1.25f)
+            val t = press.value.coerceIn(0f, 1f)
             if (t > 0.005f) {
                 val cornerR = (size.minDimension * cornerRadiusFraction).coerceAtLeast(0f)
                 val focal = if (pointerLocal == Offset.Zero) center else Offset(
                     pointerLocal.x.coerceIn(0f, size.width),
                     pointerLocal.y.coerceIn(0f, size.height),
                 )
-                val lensRadius = (size.maxDimension * 0.92f).coerceAtLeast(1f)
+                val lensRadius = (size.maxDimension * 0.88f).coerceAtLeast(1f)
                 drawRoundRect(
                     brush = Brush.radialGradient(
-                        0f to Color.White.copy(alpha = (0.36f * t).coerceIn(0f, 1f)),
-                        0.58f to Color.White.copy(alpha = (0.12f * t).coerceIn(0f, 1f)),
+                        0f to Color.White.copy(alpha = (0.24f * t).coerceIn(0f, 1f)),
+                        0.58f to Color.White.copy(alpha = (0.08f * t).coerceIn(0f, 1f)),
                         1f to Color.Transparent,
                         center = focal,
                         radius = lensRadius,
@@ -159,13 +158,13 @@ fun Modifier.liquidGlassPress(
                     cornerRadius = CornerRadius(cornerR, cornerR),
                 )
                 val rimAlpha = t.coerceIn(0f, 1f)
-                val strokePx = 1.9.dp.toPx()
+                val strokePx = 1.4.dp.toPx()
                 val half = strokePx / 2f
                 drawRoundRect(
                     brush = Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.88f * rimAlpha),
-                        0.45f to Color.White.copy(alpha = 0.24f * rimAlpha),
-                        1f to Color.White.copy(alpha = 0.62f * rimAlpha),
+                        0f to Color.White.copy(alpha = 0.65f * rimAlpha),
+                        0.45f to Color.White.copy(alpha = 0.18f * rimAlpha),
+                        1f to Color.White.copy(alpha = 0.45f * rimAlpha),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height),
                     ),
@@ -241,7 +240,7 @@ fun LiquidGlassCircleButton(
     containerColor: Color = Color.White.copy(alpha = 0.16f),
     active: Boolean = false,
     activeColor: Color = AppleMusicAccent,
-    expandedScale: Float = 1.30f,
+    expandedScale: Float = 1.06f,
     enabled: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -302,7 +301,7 @@ fun LiquidGlassPillButton(
     containerColor: Color = Color.White.copy(alpha = 0.14f),
     active: Boolean = false,
     activeColor: Color = AppleMusicAccent,
-    expandedScale: Float = 1.16f,
+    expandedScale: Float = 1.04f,
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {

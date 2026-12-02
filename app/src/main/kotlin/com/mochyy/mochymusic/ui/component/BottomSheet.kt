@@ -109,9 +109,9 @@ private val SheetCloseTravel = 36.dp
 // the mini player let go of slowly opens once it was pulled this far up; less drops back into the mini player
 private val SheetOpenTravel = 36.dp
 
-// how quickly a sheet let go of still settles (iOS 27 fluid spring pace); a faster finger raises it
-private const val SettleOmega = 14.5f
-private const val MaxSettleOmega = 42f
+// how quickly a sheet let go of still settles (rooted in Mochy's weighted spring pace); a faster finger raises it
+private const val SettleOmega = 11.8f
+private const val MaxSettleOmega = 34f
 
 /**
  * How far the mini player has to be pulled down, summed over the drag, before it's dismissed
@@ -139,8 +139,8 @@ private val PillCornerRadius = 32.dp
 private val PillShape = RoundedCornerShape(50)
 
 private val PillTiltSpring = spring<Float>(
-    dampingRatio = 0.62f,
-    stiffness = 420f,
+    dampingRatio = 0.92f,
+    stiffness = 400f,
 )
 
 /** The mini player's press: how far in (0 to 1), and where it landed, -1 to 1 across the sheet. */

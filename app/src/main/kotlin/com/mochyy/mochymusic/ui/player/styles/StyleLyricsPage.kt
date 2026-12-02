@@ -349,12 +349,12 @@ fun StyleLyricsPage(
                         contentDescription = "Thu gọn",
                         size = 38.dp,
                         iconSize = 20.dp,
-                        expandedScale = 1.32f,
+                        expandedScale = 1.06f,
                         onClick = onClose,
                     )
                     LiquidGlassPillButton(
                         height = 34.dp,
-                        expandedScale = 1.18f,
+                        expandedScale = 1.04f,
                         onClick = { connection.toggleLike() },
                     ) {
                         Text(
@@ -374,7 +374,7 @@ fun StyleLyricsPage(
                             contentDescription = "Tùy chọn",
                             size = 38.dp,
                             iconSize = 20.dp,
-                            expandedScale = 1.32f,
+                            expandedScale = 1.06f,
                             onClick = onMoreMenu,
                         )
                     } else {
@@ -438,7 +438,7 @@ fun StyleLyricsPage(
                                 contentDescription = "Dịch lời bài hát",
                                 size = 38.dp,
                                 iconSize = 18.dp,
-                                expandedScale = 1.30f,
+                                expandedScale = 1.06f,
                                 onClick = onTranslate,
                             )
                         }
@@ -449,7 +449,7 @@ fun StyleLyricsPage(
                             iconSize = 18.dp,
                             active = isLiked,
                             activeColor = AppleMusicAccent,
-                            expandedScale = 1.30f,
+                            expandedScale = 1.06f,
                             onClick = { connection.toggleLike() },
                         )
                     }
@@ -506,7 +506,7 @@ fun StyleLyricsPage(
                             iconSize = 20.dp,
                             active = true,
                             activeColor = AppleMusicAccent,
-                            expandedScale = 1.16f,
+                            expandedScale = 1.06f,
                             onClick = onClose,
                         )
                         if (onOutput != null) {
@@ -515,7 +515,7 @@ fun StyleLyricsPage(
                                 contentDescription = "Thiết bị phát",
                                 size = 40.dp,
                                 iconSize = 20.dp,
-                                expandedScale = 1.16f,
+                                expandedScale = 1.06f,
                                 onClick = onOutput,
                             )
                         }
@@ -525,7 +525,7 @@ fun StyleLyricsPage(
                                 contentDescription = "Danh sách phát",
                                 size = 40.dp,
                                 iconSize = 20.dp,
-                                expandedScale = 1.16f,
+                                expandedScale = 1.06f,
                                 onClick = onQueue,
                             )
                         }
@@ -874,11 +874,11 @@ private fun StyleOverlayShell(
                     val clamped = p.coerceIn(0f, 1f)
                     alpha = clamped
                     if (!com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
-                        val s = 0.955f + 0.045f * p
+                        val s = 0.975f + 0.025f * p
                         scaleX = s
                         scaleY = s
-                        translationY = (1f - p) * 48.dp.toPx()
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.56f)
+                        translationY = (1f - p) * 24.dp.toPx()
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.54f)
                     }
                     if (modulateAlpha) compositingStrategy = CompositingStrategy.ModulateAlpha
                 },

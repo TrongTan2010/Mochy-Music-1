@@ -1366,10 +1366,10 @@ class MainActivity : ComponentActivity() {
                                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
                         ) {
                             Row(Modifier.fillMaxSize()) {
-                                // Pre-allocated rounded shapes (0dp..34dp in 0.5dp steps) so continuous iOS 27
-                                // player-backdrop corner morphing allocates zero objects per frame.
+                                // Pre-allocated rounded shapes (0dp..28dp in 0.5dp steps) for silky player-backdrop
+                                // corner morphing with zero per-frame allocations.
                                 val sheetRecedeShapes = remember {
-                                    Array(69) { step -> RoundedCornerShape((step * 0.5f).dp) }
+                                    Array(57) { step -> RoundedCornerShape((step * 0.5f).dp) }
                                 }
                                 Box(
                                     Modifier
@@ -1381,14 +1381,14 @@ class MainActivity : ComponentActivity() {
                                             if (p > 0.001f) {
                                                 val eased = p * p * (3f - 2f * p)
                                                 val motionOn = !com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion
-                                                val scale = if (motionOn) 1f - 0.08f * eased else 1f - 0.06f * p
+                                                val scale = if (motionOn) 1f - 0.06f * eased else 1f - 0.05f * p
                                                 scaleX = scale
                                                 scaleY = scale
-                                                translationY = if (motionOn) 14.dp.toPx() * eased else 0f
+                                                translationY = if (motionOn) 8.dp.toPx() * eased else 0f
                                                 val hideFade = ((1f - p) / 0.25f).coerceIn(0f, 1f)
-                                                alpha = if (motionOn) (1f - 0.34f * eased) * hideFade else hideFade
+                                                alpha = if (motionOn) (1f - 0.24f * eased) * hideFade else hideFade
                                                 if (motionOn) {
-                                                    shape = sheetRecedeShapes[(eased * 68f + 0.5f).toInt().coerceIn(0, 68)]
+                                                    shape = sheetRecedeShapes[(eased * 56f + 0.5f).toInt().coerceIn(0, 56)]
                                                     clip = true
                                                 } else {
                                                     clip = false
@@ -1474,10 +1474,11 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // Authentic iOS 27 Liquid Glass navigation cadence:
-                                        // - Peer tab switches use a weightless optical lift (0.985 -> 1.0 + 130ms ease-out fade, zero horizontal jank).
-                                        // - Hierarchical push/pop glides full-width on fluid physics springs (NavPushSpring) while the covered page
-                                        //   recedes in depth (-28% parallax, scale 0.965, dim to 0.70) and un-recedes cleanly on pop.
+                                        // Built on original Mochy's tab-ownership directional slide, upgraded to critically-damped
+                                        // flagship physics:
+                                        // - Peer tab switches glide subtly in tab order (±1/14 width) with a silky ease-out fade.
+                                        // - Hierarchical push/pop glides smoothly (1/5 width in, -1/14 parallax out) with zero
+                                        //   heavy scale pop or full-width swipe jank.
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
@@ -1486,19 +1487,16 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    fadeIn(tween(130, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut)) +
-                                                        scaleIn(
-                                                            animationSpec = tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut),
-                                                            initialScale = 0.985f,
-                                                        )
+                                                    val dir = if (currentRouteIndex >= previousRouteIndex) 1 else -1
+                                                    slideInHorizontally(
+                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
+                                                    ) { dir * (it / 14) } +
+                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it } +
-                                                        fadeIn(
-                                                            animationSpec = tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut),
-                                                            initialAlpha = 0.88f,
-                                                        )
+                                                    ) { it / 5 } +
+                                                        fadeIn(tween(210, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1511,19 +1509,16 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    fadeOut(tween(100, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    val dir = if (targetRouteIndex >= currentRouteIndex) -1 else 1
+                                                    slideOutHorizontally(
+                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
+                                                    ) { dir * (it / 14) } +
+                                                        fadeOut(tween(140, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it * 28 / 100) } +
-                                                        scaleOut(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            targetScale = 0.965f,
-                                                        ) +
-                                                        fadeOut(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            targetAlpha = 0.70f,
-                                                        )
+                                                    ) { -(it / 14) } +
+                                                        fadeOut(tween(170, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1536,23 +1531,16 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && previousRouteIndex != -1 && currentRouteIndex != previousRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    fadeIn(tween(130, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut)) +
-                                                        scaleIn(
-                                                            animationSpec = tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut),
-                                                            initialScale = 0.985f,
-                                                        )
+                                                    val dir = if (currentRouteIndex >= previousRouteIndex) 1 else -1
+                                                    slideInHorizontally(
+                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
+                                                    ) { dir * (it / 14) } +
+                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it * 28 / 100) } +
-                                                        scaleIn(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            initialScale = 0.965f,
-                                                        ) +
-                                                        fadeIn(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            initialAlpha = 0.70f,
-                                                        )
+                                                    ) { -(it / 14) } +
+                                                        fadeIn(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1565,15 +1553,16 @@ class MainActivity : ComponentActivity() {
                                                 val isTabSwitch = currentRouteIndex != -1 && targetRouteIndex != -1 && currentRouteIndex != targetRouteIndex
 
                                                 if (isTabSwitch) {
-                                                    fadeOut(tween(100, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    val dir = if (targetRouteIndex >= currentRouteIndex) -1 else 1
+                                                    slideOutHorizontally(
+                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
+                                                    ) { dir * (it / 14) } +
+                                                        fadeOut(tween(140, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it } +
-                                                        fadeOut(
-                                                            animationSpec = tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
-                                                            targetAlpha = 0.90f,
-                                                        )
+                                                    ) { it / 5 } +
+                                                        fadeOut(tween(170, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },

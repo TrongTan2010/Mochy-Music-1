@@ -226,7 +226,7 @@ private fun BottomToolButton(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .height(28.dp)
-                .liquidGlassPress(expandedScale = 1.10f, maxTilt = 4f, cornerRadiusFraction = 0.5f)
+                .liquidGlassPress(expandedScale = 1.04f, maxTilt = 2.5f, cornerRadiusFraction = 0.5f)
                 .liquidGlassPillSurface(backgroundColor = bgColor, active = active)
                 .padding(horizontal = 12.dp),
         ) {
@@ -412,7 +412,7 @@ private fun OutputPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .widthIn(min = 84.dp, max = 160.dp)
                     .height(PillHeight)
-                    .liquidGlassPress(expandedScale = 1.08f, maxTilt = 3.5f, cornerRadiusFraction = 0.5f)
+                    .liquidGlassPress(expandedScale = 1.04f, maxTilt = 2.5f, cornerRadiusFraction = 0.5f)
                     .liquidGlassPillSurface(backgroundColor = PillFill, active = false)
                     .padding(horizontal = 11.dp),
             ) {

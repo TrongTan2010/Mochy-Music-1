@@ -362,7 +362,7 @@ fun AppNavigationBar(
                 .align(Alignment.CenterStart)
                 .fillMaxWidth()
                 .height(NavBarHeight)
-                .press3D(maxTilt = 3.2f, pressedScale = 0.985f, enabled = tabsInteractive)
+                .press3D(maxTilt = 2.0f, pressedScale = 0.99f, enabled = tabsInteractive)
                 .graphicsLayer {
                     val raw = collapseProgress()
                     val c = raw.coerceIn(0f, 1f)
@@ -384,25 +384,12 @@ fun AppNavigationBar(
                     shape = nextShape
                     clip = true
 
-                    // Crossfade capsule out right as the true 360° spherical Left Orb takes over at CenterStart
+                    // Crossfade capsule out smoothly as the spherical Left Orb takes over at CenterStart
                     alpha = (1f - ((c - 0.50f) / 0.30f).coerceIn(0f, 1f))
 
                     shadowElevation = if (moduleGlass?.shadow == false) 0f else 18.dp.toPx() * (1f - c)
                     ambientShadowColor = Color.Black.copy(alpha = 0.48f)
                     spotShadowColor = Color.Black.copy(alpha = 0.56f)
-
-                    // Preserve subtle liquid spring overshoot as elastic squash-and-stretch
-                    val bounce = raw - c
-                    val pivotX = ((targetW / 2f) / fullW.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.5f)
-                    if (bounce > 0.0005f) {
-                        scaleX = (1f - 0.45f * bounce).coerceIn(0.90f, 1.10f)
-                        scaleY = (1f + 0.45f * bounce).coerceIn(0.90f, 1.10f)
-                    } else if (bounce < -0.0005f) {
-                        val b = -bounce
-                        scaleX = (1f + 0.25f * b).coerceIn(0.94f, 1.06f)
-                        scaleY = (1f - 0.20f * b).coerceIn(0.94f, 1.06f)
-                    }
                 }
                 .drawWithContent {
                     drawContent()
@@ -483,18 +470,16 @@ fun AppNavigationBar(
                 .align(Alignment.CenterStart)
                 .size(DockOrbSize)
                 .graphicsLayer {
-                    val raw = collapseProgress()
-                    val c = raw.coerceIn(0f, 1f)
-                    val bounce = (raw - 1f).coerceAtLeast(0f)
+                    val c = collapseProgress().coerceIn(0f, 1f)
                     val vis = ((c - 0.42f) / 0.40f).coerceIn(0f, 1f)
                     alpha = vis
-                    val s = 0.84f + 0.16f * vis + 0.32f * bounce
+                    val s = 0.90f + 0.10f * vis
                     scaleX = s
                     scaleY = s
                 }
                 .liquidGlassPress(
-                    expandedScale = 1.34f,
-                    maxTilt = 9f,
+                    expandedScale = 1.06f,
+                    maxTilt = 3.5f,
                     cornerRadiusFraction = 0.5f,
                     enabled = orbClickable,
                 )
@@ -551,20 +536,18 @@ fun AppNavigationBar(
                     .align(Alignment.CenterEnd)
                     .size(DockOrbSize)
                     .graphicsLayer {
-                        val raw = collapseProgress()
-                        val c = raw.coerceIn(0f, 1f)
-                        val bounce = (raw - 1f).coerceAtLeast(0f)
+                        val c = collapseProgress().coerceIn(0f, 1f)
                         val vis = ((c - 0.28f) / 0.44f).coerceIn(0f, 1f)
                         alpha = vis
-                        val litPop = 1f + 0.04f * searchLit.value
-                        val s = ((0.72f + 0.28f * vis) * litPop + 0.26f * bounce).coerceIn(0.68f, 1.18f)
+                        val litPop = 1f + 0.025f * searchLit.value
+                        val s = ((0.86f + 0.14f * vis) * litPop).coerceIn(0.84f, 1.05f)
                         scaleX = s
                         scaleY = s
-                        translationX = (1f - vis) * (-14.dp.toPx())
+                        translationX = (1f - vis) * (-10.dp.toPx())
                     }
                     .liquidGlassPress(
-                        expandedScale = 1.36f,
-                        maxTilt = 9.5f,
+                        expandedScale = 1.06f,
+                        maxTilt = 3.5f,
                         cornerRadiusFraction = 0.5f,
                         enabled = searchOrbInteractive,
                     )
@@ -739,13 +722,13 @@ internal fun RowScope.NavTab(
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
-                    val t = lit.value.coerceIn(0f, 1.25f)
+                    val t = lit.value.coerceIn(0f, 1.05f)
                     val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
-                    // iOS 26 Liquid Glass lens magnification as the droplet scrubs over each dock button
-                    val s = (1f + 0.07f * t) * (1f + 0.14f * lens)
+                    // Refined optical lens lift as the glass pill glides across each dock tab
+                    val s = (1f + 0.04f * t) * (1f + 0.07f * lens)
                     scaleX = s
                     scaleY = s
-                    translationY = -1.5.dp.toPx() * t - 2.2.dp.toPx() * lens
+                    translationY = -1.0.dp.toPx() * t - 1.2.dp.toPx() * lens
                 }
         ) {
             if (screen == Screens.Library) {

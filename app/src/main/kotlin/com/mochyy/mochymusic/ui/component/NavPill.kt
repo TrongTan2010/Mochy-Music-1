@@ -57,14 +57,14 @@ internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 private val NavHighlightLead = MochyMotionTokens.DockDropletLeadSpring
 private val NavHighlightTrail = MochyMotionTokens.DockDropletTrailSpring
 
-// Direct 1:1 elastic finger tracking while scrubbing across dock buttons (lead clings to finger, trail creates liquid inertia)
-private val DragLeadSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 1450f)
-private val DragTrailSpring = spring<Float>(dampingRatio = 0.76f, stiffness = 460f)
+// Direct 1:1 finger tracking while scrubbing across dock buttons (clean lead/trail inertia, zero jiggle)
+private val DragLeadSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 1200f)
+private val DragTrailSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 440f)
 
-// rising under a finger overshoots softly like a liquid glass drop being lifted
-private val PillRise = spring<Float>(dampingRatio = 0.52f, stiffness = 480f)
-private val PillSettle = spring<Float>(dampingRatio = 0.64f, stiffness = 340f)
-private val ElasticReset = spring<Float>(dampingRatio = 0.58f, stiffness = 380f)
+// Smooth lift under a finger and poised settle back into the bar (rooted in original Mochy's NavPill)
+private val PillRise = spring<Float>(dampingRatio = 0.80f, stiffness = 420f)
+private val PillSettle = spring<Float>(dampingRatio = 0.90f, stiffness = 320f)
+private val ElasticReset = spring<Float>(dampingRatio = 0.86f, stiffness = 360f)
 
 // after a plain tap the tab's own click picks the page; if nothing changes by then, the pill goes back to the lit tab
 private const val TapSettleMs = 450L
@@ -173,11 +173,11 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     val shown = pill.shown.value.coerceIn(0f, 1f)
     if (shown <= 0.005f) return@drawBehind
     val vel = abs(pill.dragVelocity.value).coerceIn(0f, 1.2f)
-    // Elastic droplet swell when held & dragged, capped cleanly inside the 4.5dp concentric inset
-    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.2f)
-    val energy = (lift + stretch * 0.42f + vel * 0.30f).coerceIn(0f, 1.4f)
-    val growX = (lift * 3.8.dp.toPx() + stretch * 1.8.dp.toPx() + vel * 2.0.dp.toPx())
-    val growY = (lift * 2.4.dp.toPx() + stretch * 0.7.dp.toPx() - vel * 0.5.dp.toPx()).coerceIn(0f, 3.4.dp.toPx())
+    // Subtle crystal lens swell when held & dragged, capped cleanly inside the concentric inset
+    val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.0f)
+    val energy = (lift + stretch * 0.30f + vel * 0.22f).coerceIn(0f, 1.15f)
+    val growX = (lift * 2.2.dp.toPx() + stretch * 1.1.dp.toPx() + vel * 1.0.dp.toPx())
+    val growY = (lift * 1.4.dp.toPx() + stretch * 0.4.dp.toPx()).coerceIn(0f, 2.2.dp.toPx())
     val topLeft = Offset(rect.left - growX, rect.top - growY)
     val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
     val cr = CornerRadius(pillSize.height / 2f)

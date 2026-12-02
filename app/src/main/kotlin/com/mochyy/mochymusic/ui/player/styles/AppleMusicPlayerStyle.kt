@@ -891,7 +891,7 @@ private fun AppleMusicBottomToolbar(
             iconSize = 21.dp,
             tint = Color.White.copy(alpha = 0.86f),
             containerColor = Color.White.copy(alpha = 0.12f),
-            expandedScale = 1.18f,
+            expandedScale = 1.06f,
             onClick = onLyrics,
         )
         LiquidGlassCircleButton(
@@ -901,7 +901,7 @@ private fun AppleMusicBottomToolbar(
             iconSize = 21.dp,
             tint = Color.White.copy(alpha = 0.86f),
             containerColor = Color.White.copy(alpha = 0.12f),
-            expandedScale = 1.18f,
+            expandedScale = 1.06f,
             onClick = onOutput,
         )
         LiquidGlassCircleButton(
@@ -911,7 +911,7 @@ private fun AppleMusicBottomToolbar(
             iconSize = 21.dp,
             tint = Color.White.copy(alpha = 0.86f),
             containerColor = Color.White.copy(alpha = 0.12f),
-            expandedScale = 1.18f,
+            expandedScale = 1.06f,
             onClick = onQueue,
         )
     }

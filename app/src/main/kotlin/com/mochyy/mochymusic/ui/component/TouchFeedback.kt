@@ -187,14 +187,14 @@ fun Modifier.pressBounce(
             when (interaction) {
                 is PressInteraction.Press -> {
                     pressed++
-                    // Instant zero-latency press-in feedback (110ms strong EaseOut)
-                    launch { scale.animateTo(pressedScale, tween(110, easing = MochyMotionTokens.EaseOut)) }
+                    // Crisp, controlled press-in feedback (90ms EaseOut)
+                    launch { scale.animateTo(pressedScale, tween(90, easing = MochyMotionTokens.EaseOut)) }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     pressed = (pressed - 1).coerceAtLeast(0)
                     if (pressed == 0) {
                         launch {
-                            if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(40, easing = MochyMotionTokens.EaseOut))
+                            if (scale.value > pressedScale + 0.02f) scale.animateTo(pressedScale, tween(35, easing = MochyMotionTokens.EaseOut))
                             scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring)
                         }
                     }
