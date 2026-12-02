@@ -73,13 +73,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.constants.PlayerBackgroundStyle
 import com.mochyy.mochymusic.constants.PlayerBackgroundStyleKey
+import com.mochyy.mochymusic.extensions.toggleRepeatMode
 import com.mochyy.mochymusic.ui.component.AppleMusicAccent
 import com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton
+import com.mochyy.mochymusic.ui.component.LiquidGlassPillButton
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
 import com.mochyy.mochymusic.ui.player.LyricsHeaderArtSize
 import com.mochyy.mochymusic.ui.player.LyricsHeaderArtTopFromStatusBar
@@ -127,6 +130,8 @@ fun StyleLyricsPage(
         val transport by connection.uiState.transportState.collectAsState()
 
         val isPlaying = transport.isPlaying
+        val shuffleOn = transport.shuffleModeEnabled
+        val repeatMode = transport.repeatMode
         val isLiked = track.liked
         val isLandscape = isLandscapeWindow()
 
@@ -327,14 +332,60 @@ fun StyleLyricsPage(
                 }
             }
         } else {
-            // Portrait layout: compact header + glass orbs, live scrolling lyrics, bottom mini controls & red lyrics pill
+            // Portrait layout matching iOS 27 Apple Music Lyrics:
+            // Top glass bar ([v orb] ["Yêu thích" glass pill] [... orb]) + track row + live blurred lyrics + 5-button transport
             Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .stableStatusBarsPadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 6.dp, bottom = 6.dp),
+                ) {
+                    LiquidGlassCircleButton(
+                        icon = R.drawable.expand_more,
+                        contentDescription = "Thu gọn",
+                        size = 38.dp,
+                        iconSize = 20.dp,
+                        expandedScale = 1.32f,
+                        onClick = onClose,
+                    )
+                    LiquidGlassPillButton(
+                        height = 34.dp,
+                        expandedScale = 1.18f,
+                        onClick = { connection.toggleLike() },
+                    ) {
+                        Text(
+                            text = if (isLiked) "Yêu thích" else "Đang phát",
+                            style = TextStyle(
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = Color.White.copy(alpha = 0.94f),
+                            ),
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                    if (onMoreMenu != null) {
+                        LiquidGlassCircleButton(
+                            icon = R.drawable.more_horiz,
+                            contentDescription = "Tùy chọn",
+                            size = 38.dp,
+                            iconSize = 20.dp,
+                            expandedScale = 1.32f,
+                            onClick = onMoreMenu,
+                        )
+                    } else {
+                        Spacer(Modifier.size(38.dp))
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .stableStatusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
                 ) {
                     AsyncImage(
                         model = track.thumbnailUrl?.resize(300, 300),
@@ -385,29 +436,22 @@ fun StyleLyricsPage(
                             LiquidGlassCircleButton(
                                 icon = R.drawable.translate,
                                 contentDescription = "Dịch lời bài hát",
-                                size = 36.dp,
+                                size = 38.dp,
                                 iconSize = 18.dp,
+                                expandedScale = 1.30f,
                                 onClick = onTranslate,
                             )
                         }
                         LiquidGlassCircleButton(
                             icon = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
                             contentDescription = "Yêu thích",
-                            size = 36.dp,
+                            size = 38.dp,
                             iconSize = 18.dp,
                             active = isLiked,
                             activeColor = AppleMusicAccent,
+                            expandedScale = 1.30f,
                             onClick = { connection.toggleLike() },
                         )
-                        if (onMoreMenu != null) {
-                            LiquidGlassCircleButton(
-                                icon = R.drawable.more_horiz,
-                                contentDescription = "Tùy chọn",
-                                size = 36.dp,
-                                iconSize = 19.dp,
-                                onClick = onMoreMenu,
-                            )
-                        }
                     }
                 }
 
@@ -440,9 +484,13 @@ fun StyleLyricsPage(
                     Spacer(Modifier.height(6.dp))
                     CompactLyricsTransportRow(
                         isPlaying = isPlaying,
+                        shuffleOn = shuffleOn,
+                        repeatMode = repeatMode,
+                        onToggleShuffle = { connection.player.shuffleModeEnabled = !shuffleOn },
                         onPrevious = { connection.seekToPrevious() },
                         onPlayPause = { connection.togglePlayPause() },
                         onNext = { connection.seekToNext() },
+                        onToggleRepeat = { connection.player.toggleRepeatMode() },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(6.dp))
@@ -629,12 +677,26 @@ private fun CompactLyricsTransportRow(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    shuffleOn: Boolean = false,
+    repeatMode: Int = Player.REPEAT_MODE_OFF,
+    onToggleShuffle: (() -> Unit)? = null,
+    onToggleRepeat: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
         modifier = modifier,
     ) {
+        if (onToggleShuffle != null) {
+            CompactTransportButton(
+                iconRes = if (shuffleOn) R.drawable.shuffle_on else R.drawable.shuffle,
+                contentDescription = "Trộn bài",
+                iconSize = 20.dp,
+                hitSize = 40.dp,
+                tint = if (shuffleOn) AppleMusicAccent else Color.White.copy(alpha = 0.65f),
+                onClick = onToggleShuffle,
+            )
+        }
         CompactTransportButton(
             iconRes = R.drawable.skip_previous,
             contentDescription = "Bài trước",
@@ -656,6 +718,21 @@ private fun CompactLyricsTransportRow(
             hitSize = 46.dp,
             onClick = onNext,
         )
+        if (onToggleRepeat != null) {
+            val repeatIcon = when (repeatMode) {
+                Player.REPEAT_MODE_ONE -> R.drawable.repeat_one_on
+                Player.REPEAT_MODE_ALL -> R.drawable.repeat_on
+                else -> R.drawable.repeat
+            }
+            CompactTransportButton(
+                iconRes = repeatIcon,
+                contentDescription = "Lặp lại",
+                iconSize = 20.dp,
+                hitSize = 40.dp,
+                tint = if (repeatMode != Player.REPEAT_MODE_OFF) AppleMusicAccent else Color.White.copy(alpha = 0.65f),
+                onClick = onToggleRepeat,
+            )
+        }
     }
 }
 
@@ -666,6 +743,7 @@ private fun CompactTransportButton(
     iconSize: Dp,
     hitSize: Dp,
     onClick: () -> Unit,
+    tint: Color = Color.White,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -709,7 +787,7 @@ private fun CompactTransportButton(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = tint,
             modifier = Modifier.size(iconSize),
         )
     }

@@ -294,43 +294,42 @@ fun AppNavigationBar(
     }
     val glassState = LocalGlassState.current ?: remember { GlassState() }
     val accentWash = rememberChromeAccentWash()
-    // Authentic iOS 26 Apple Music Split Dock:
-    // Left Liquid Glass capsule holds [Trang chủ · Thư viện · Cài đặt], right detached circular orb holds [Tìm kiếm].
-    val hasDetachedSearch = remember(navigationItems) { navigationItems.any { it == Screens.Search } }
-    val capsuleItems = remember(navigationItems, hasDetachedSearch) {
-        if (hasDetachedSearch) navigationItems.filter { it != Screens.Search } else navigationItems
-    }
+    // Unified iOS 27 Liquid Glass 4-Tab Capsule when expanded ([Home · Library · Settings · Search]),
+    // morphing smoothly on scroll into two spherical Liquid Glass orbs:
+    // [Active Tab Red Orb] [Mini-Player Pill] [Search Orb] with true 360° lens refraction & jelly press.
+    val hasSearchTab = remember(navigationItems) { navigationItems.any { it == Screens.Search } }
+    val capsuleItems = navigationItems
     val selectedIndex = capsuleItems.indexOfFirst { it.route == selectedTabRoute }
     val tabCount = capsuleItems.size
     val pill = rememberNavPill(selectedIndex)
     // a look's glass can draw its own edge, and then mochy leaves its hairline or shadow out
     val moduleGlass = rememberChromeModuleGlass()
-    val leftOrbScreen = if (showCollapsedSearch) {
-        Screens.Home
-    } else {
-        capsuleItems.getOrNull(selectedIndex.coerceAtLeast(0)) ?: Screens.Home
-    }
+    // Left collapsed orb always reflects the currently active tab in vivid Apple Music red
+    // (or Home if currently sitting on Search so the two orbs never duplicate the magnifying glass).
+    val leftOrbScreen = capsuleItems.getOrNull(selectedIndex.coerceAtLeast(0))
+        ?.takeUnless { showCollapsedSearch && it == Screens.Search }
+        ?: Screens.Home
     val orbIconPainter = coil3.compose.rememberAsyncImagePainter(model = leftOrbScreen.iconIdActive)
     val searchOrbPainter = coil3.compose.rememberAsyncImagePainter(model = Screens.Search.iconIdActive)
     val tabsInteractive by remember(collapseProgress) {
         androidx.compose.runtime.derivedStateOf { collapseProgress() < 0.35f }
     }
     val orbClickable by remember(collapseProgress) {
-        androidx.compose.runtime.derivedStateOf { collapseProgress() >= 0.50f }
+        androidx.compose.runtime.derivedStateOf { collapseProgress() >= 0.45f }
     }
     val searchOrbInteractive by remember(collapseProgress, showCollapsedSearch) {
-        androidx.compose.runtime.derivedStateOf { showCollapsedSearch || collapseProgress() < 0.50f }
+        androidx.compose.runtime.derivedStateOf { showCollapsedSearch && collapseProgress() >= 0.45f }
     }
 
+    val density = LocalDensity.current
     val customDockCorner = UiCustomTheme.dockCornerDp.dp
     // Two pre-allocated mutable clip shapes alternated on morph frames so GPU outline updates with 0 allocations and 0 layout passes
     val dockShapeA = remember { MutableDockClipShape() }
     val dockShapeB = remember { MutableDockClipShape() }
     val dockShapeToggle = remember { booleanArrayOf(false) }
 
-    val searchViewConfig = LocalViewConfiguration.current
     val searchInteractionSource = remember { MutableInteractionSource() }
-    val searchLastTap = remember { longArrayOf(0L) }
+    val orbInteractionSource = remember { MutableInteractionSource() }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isOnSearch = selectedTabRoute == Screens.Search.route
     val searchLit = animateFloatAsState(
@@ -348,12 +347,12 @@ fun AppNavigationBar(
                 .padding(start = 22.dp, end = 22.dp, top = 8.dp)
                 .height(NavBarHeight)
         ) {
-        // Left iOS 26 Liquid Glass Capsule (3 tabs expanded -> morphs smoothly on GPU into 58dp circular Home Orb on scroll)
+        // Unified 4-Tab Crystal Liquid Glass Capsule: spans full width when expanded, shrinks smoothly
+        // toward the left 58dp orb on scroll and hands off seamlessly to the true spherical Left Orb.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxWidth()
-                .padding(end = if (hasDetachedSearch) NavBarHeight + DockSearchGap else 0.dp)
                 .height(NavBarHeight)
                 .press3D(maxTilt = 3.2f, pressedScale = 0.985f, enabled = tabsInteractive)
                 .graphicsLayer {
@@ -377,7 +376,10 @@ fun AppNavigationBar(
                     shape = nextShape
                     clip = true
 
-                    shadowElevation = if (moduleGlass?.shadow == false) 0f else 18.dp.toPx()
+                    // Crossfade capsule out right as the true 360° spherical Left Orb takes over at CenterStart
+                    alpha = (1f - ((c - 0.50f) / 0.30f).coerceIn(0f, 1f))
+
+                    shadowElevation = if (moduleGlass?.shadow == false) 0f else 18.dp.toPx() * (1f - c)
                     ambientShadowColor = Color.Black.copy(alpha = 0.48f)
                     spotShadowColor = Color.Black.copy(alpha = 0.56f)
 
@@ -408,16 +410,20 @@ fun AppNavigationBar(
                     }
                 }
         ) {
-            // Static optical glass backdrop (pill = null so sliding tabs NEVER rebuilds native AGSL RenderEffect!)
+            // Real optical AGSL magnifying lens droplet tracks the active / dragged tab inside the shader
             FrostedChromeGlass(
                 state = glassState,
                 pureBlack = pureBlack,
                 accentWash = accentWash,
                 modifier = Modifier.fillMaxSize(),
-                pill = null,
+                pill = { barSize ->
+                    if (collapseProgress() < 0.28f) {
+                        pill.forGlass(barSize, with(density) { NavRowPadding.toPx() }, tabCount, density)
+                    } else null
+                },
             )
 
-            // Expanded 3-tab row: crisp crystal Liquid Glass droplet pill in drawBehind, fades smoothly before orb appears
+            // Expanded 4-tab row: falls back to 2D crystal droplet only when shader doesn't draw the optical pill
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -430,7 +436,7 @@ fun AppNavigationBar(
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.15f, 0.5f)
                     }
                     .padding(horizontal = NavRowPadding)
-                    .navHighlight(pill, tabCount) { collapseProgress() < 0.28f }
+                    .navHighlight(pill, tabCount) { collapseProgress() < 0.28f && moduleGlass?.drawsPill != true }
                     .navPillDrag(
                         pill = pill,
                         tabCount = tabCount,
@@ -458,98 +464,100 @@ fun AppNavigationBar(
                     )
                 }
             }
+        }
 
-            // Collapsed floating left Home Orb content anchored to the left 58dp circle
+        // Collapsed Left Spherical Liquid Glass Active Orb (58dp): dedicated circular FrostedChromeGlass
+        // for true 360° spherical marble refraction + iOS 27 jelly droplet press stretch (unclipped sibling!)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .size(DockOrbSize)
+                .graphicsLayer {
+                    val raw = collapseProgress()
+                    val c = raw.coerceIn(0f, 1f)
+                    val bounce = (raw - 1f).coerceAtLeast(0f)
+                    val vis = ((c - 0.42f) / 0.40f).coerceIn(0f, 1f)
+                    alpha = vis
+                    val s = 0.84f + 0.16f * vis + 0.32f * bounce
+                    scaleX = s
+                    scaleY = s
+                }
+                .liquidGlassPress(
+                    expandedScale = 1.34f,
+                    maxTilt = 9f,
+                    cornerRadiusFraction = 0.5f,
+                    enabled = orbClickable,
+                )
+                .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
+                .clip(NavBarShape)
+                .drawWithContent {
+                    drawContent()
+                    if (moduleGlass?.outline != false) {
+                        drawChromeOutline(Offset.Zero, size, cornerRadius = size.height / 2f)
+                    }
+                }
+                .then(
+                    if (orbClickable) {
+                        Modifier.clickable(
+                            interactionSource = orbInteractionSource,
+                            indication = null,
+                            onClick = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                onExpandDock()
+                            },
+                        )
+                    } else Modifier
+                ),
+        ) {
+            FrostedChromeGlass(
+                state = glassState,
+                pureBlack = pureBlack,
+                accentWash = accentWash,
+                modifier = Modifier.fillMaxSize(),
+                pill = null,
+            )
+            Icon(
+                painter = orbIconPainter,
+                contentDescription = stringResource(leftOrbScreen.titleId),
+                tint = AppleMusicAccent,
+                modifier = Modifier.size(23.dp),
+            )
+        }
+
+        // Collapsed Right Spherical Liquid Glass Search Orb (58dp): emerges smoothly from the right end
+        // of the 4-tab bar when collapsed, with true 360° spherical refraction + extreme iOS 27 jelly stretch.
+        if (hasSearchTab && showCollapsedSearch) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.CenterEnd)
                     .size(DockOrbSize)
                     .graphicsLayer {
                         val raw = collapseProgress()
                         val c = raw.coerceIn(0f, 1f)
                         val bounce = (raw - 1f).coerceAtLeast(0f)
-                        val vis = ((c - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                        val vis = ((c - 0.28f) / 0.44f).coerceIn(0f, 1f)
                         alpha = vis
-                        val s = 0.72f + 0.28f * vis + 0.55f * bounce
+                        val litPop = 1f + 0.04f * searchLit.value
+                        val s = ((0.72f + 0.28f * vis) * litPop + 0.26f * bounce).coerceIn(0.68f, 1.18f)
                         scaleX = s
                         scaleY = s
+                        translationX = (1f - vis) * (-14.dp.toPx())
                     }
-                    .drawBehind {
-                        val c = collapseProgress().coerceIn(0f, 1f)
-                        val vis = ((c - 0.45f) / 0.55f).coerceIn(0f, 1f)
-                        if (vis > 0.01f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.14f * vis),
-                                        Color.Transparent,
-                                    ),
-                                    center = center,
-                                    radius = size.minDimension * 0.48f,
-                                )
-                            )
-                        }
-                    }
-                    .then(
-                        if (orbClickable) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    onExpandDock()
-                                },
-                            )
-                        } else Modifier
-                    ),
-            ) {
-                Icon(
-                    painter = orbIconPainter,
-                    contentDescription = "Trang chủ",
-                    tint = AppleMusicAccent,
-                    modifier = Modifier.size(23.dp),
-                )
-            }
-        }
-
-        // Detached circular iOS 26 Liquid Glass Search Orb anchored on the right (always mounted: 64dp expanded -> 58dp collapsed on GPU)
-        if (hasDetachedSearch) {
-            val collapsedScale = DockOrbSize.value / NavBarHeight.value
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(NavBarHeight)
-                    .graphicsLayer {
-                        val raw = collapseProgress()
-                        val c = raw.coerceIn(0f, 1f)
-                        val bounce = (raw - 1f).coerceAtLeast(0f)
-                        if (showCollapsedSearch) {
-                            val wT = dockWidthCollapseT(c)
-                            val baseScale = 1f + (collapsedScale - 1f) * wT
-                            val litPop = 1f + 0.04f * searchLit.value
-                            val s = (baseScale * litPop + 0.18f * bounce).coerceIn(0.84f, 1.12f)
-                            scaleX = s
-                            scaleY = s
-                            alpha = 1f
-                        } else {
-                            val vis = (1f - c / 0.50f).coerceIn(0f, 1f)
-                            val s = 0.72f + 0.28f * vis
-                            scaleX = s
-                            scaleY = s
-                            alpha = vis
-                        }
-                    }
-                    .pressBounce(searchInteractionSource, pressedScale = MochyMotionTokens.TactilePressedScale)
+                    .liquidGlassPress(
+                        expandedScale = 1.36f,
+                        maxTilt = 9.5f,
+                        cornerRadiusFraction = 0.5f,
+                        enabled = searchOrbInteractive,
+                    )
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                     .clip(NavBarShape)
                     .drawWithContent {
                         drawContent()
                         val litV = searchLit.value.coerceIn(0f, 1f)
                         if (litV > 0.01f) {
-                            // Subtle iOS 26 inner crystal highlight circle when Search tab is active
-                            val inset = 4.5.dp.toPx()
+                            val inset = 4.dp.toPx()
                             val r = (size.minDimension / 2f - inset).coerceAtLeast(1f)
                             drawCircle(
                                 color = Color.White.copy(alpha = 0.14f * litV),
@@ -568,13 +576,7 @@ fun AppNavigationBar(
                                 indication = RemoteFocus,
                                 onClick = {
                                     haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    if (collapseProgress() >= 0.50f) {
-                                        onSearchOrbClick()
-                                    } else {
-                                        tabTapped(searchLastTap, searchViewConfig.doubleTapTimeoutMillis, onSearchDoubleTap) {
-                                            onItemClick(Screens.Search, isOnSearch)
-                                        }
-                                    }
+                                    onSearchOrbClick()
                                 },
                             )
                         } else Modifier
@@ -587,7 +589,6 @@ fun AppNavigationBar(
                     modifier = Modifier.fillMaxSize(),
                     pill = null,
                 )
-                // Crossfade crisp white Search icon <-> Apple Music crimson active icon in graphicsLayer (0 recompositions)
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         painter = searchOrbPainter,
@@ -597,7 +598,7 @@ fun AppNavigationBar(
                             .size(23.dp)
                             .graphicsLayer {
                                 val t = searchLit.value.coerceIn(0f, 1f)
-                                alpha = (0.86f * (1f - t)).coerceIn(0f, 1f)
+                                alpha = (0.90f * (1f - t)).coerceIn(0f, 1f)
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
                             },
                     )

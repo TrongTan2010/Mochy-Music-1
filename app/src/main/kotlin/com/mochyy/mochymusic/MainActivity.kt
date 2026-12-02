@@ -1356,9 +1356,6 @@ class MainActivity : ComponentActivity() {
                                                 collapseProgress = dockCollapseProvider,
                                                 onExpandDock = {
                                                     dockCollapsed = false
-                                                    if (dockCollapsedSearch && selectedTabRoute != Screens.Home.route) {
-                                                        onNavItemClick(Screens.Home, false)
-                                                    }
                                                 },
                                                 showCollapsedSearch = dockCollapsedSearch,
                                                 onSearchOrbClick = {

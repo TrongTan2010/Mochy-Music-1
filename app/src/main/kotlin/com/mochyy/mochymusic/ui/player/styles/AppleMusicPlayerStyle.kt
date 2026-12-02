@@ -65,9 +65,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.extensions.toggleRepeatMode
 import com.mochyy.mochymusic.modules.skin.SheetKind
 import com.mochyy.mochymusic.ui.component.AppleMusicAccent
 import com.mochyy.mochymusic.ui.player.flagship.AmbientBackdrop
@@ -108,6 +110,8 @@ internal fun AppleMusicPlayerStyle(
     val playingFromMap = connection?.service?.playingFrom?.collectAsState()?.value.orEmpty()
 
     val isPlaying = transport?.isPlaying == true
+    val shuffleOn = transport?.shuffleModeEnabled == true
+    val repeatMode = transport?.repeatMode ?: Player.REPEAT_MODE_OFF
     val isLiked = currentSong?.song?.liked == true
     val mediaId = currentSong?.id ?: connection?.mediaMetadata?.value?.id
     FollowPicture(ambient, track.artwork, trackId = mediaId)
@@ -208,13 +212,15 @@ internal fun AppleMusicPlayerStyle(
                     Spacer(Modifier.height(22.dp))
                     AppleMusicTransportRow(
                         isPlaying = isPlaying,
+                        shuffleOn = shuffleOn,
+                        repeatMode = repeatMode,
+                        onToggleShuffle = { if (!preview) connection?.player?.shuffleModeEnabled = !shuffleOn },
                         onPrevious = { if (!preview) connection?.seekToPrevious() },
                         onPlayPause = { if (!preview) connection?.togglePlayPause() },
                         onNext = { if (!preview) connection?.seekToNext() },
+                        onToggleRepeat = { if (!preview) connection?.player?.toggleRepeatMode() },
                     )
-                    Spacer(Modifier.height(20.dp))
-                    AppleMusicVolumeBar(enabled = !preview)
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(22.dp))
                     AppleMusicBottomToolbar(
                         onLyrics = { if (!preview) actions.onLyrics?.invoke() },
                         onOutput = { if (!preview) actions.onOpenSheet?.invoke(SheetKind.Output) },
@@ -312,16 +318,16 @@ internal fun AppleMusicPlayerStyle(
 
                 AppleMusicTransportRow(
                     isPlaying = isPlaying,
+                    shuffleOn = shuffleOn,
+                    repeatMode = repeatMode,
+                    onToggleShuffle = { if (!preview) connection?.player?.shuffleModeEnabled = !shuffleOn },
                     onPrevious = { if (!preview) connection?.seekToPrevious() },
                     onPlayPause = { if (!preview) connection?.togglePlayPause() },
                     onNext = { if (!preview) connection?.seekToNext() },
+                    onToggleRepeat = { if (!preview) connection?.player?.toggleRepeatMode() },
                 )
 
-                Spacer(Modifier.height(26.dp))
-
-                AppleMusicVolumeBar(enabled = !preview)
-
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(28.dp))
 
                 AppleMusicBottomToolbar(
                     onLyrics = { if (!preview) actions.onLyrics?.invoke() },
@@ -635,20 +641,32 @@ private fun AppleMusicSeekTimestamps(
 @Composable
 private fun AppleMusicTransportRow(
     isPlaying: Boolean,
+    shuffleOn: Boolean,
+    repeatMode: Int,
+    onToggleShuffle: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onToggleRepeat: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier.fillMaxWidth(),
     ) {
+        AppleBounceButton(
+            iconRes = if (shuffleOn) R.drawable.shuffle_on else R.drawable.shuffle,
+            contentDescription = "Trộn bài",
+            iconSize = 22.dp,
+            hitSize = 44.dp,
+            tint = if (shuffleOn) AppleMusicAccent else Color.White.copy(alpha = 0.68f),
+            onClick = onToggleShuffle,
+        )
         AppleBounceButton(
             iconRes = R.drawable.skip_previous,
             contentDescription = "Bài trước",
             iconSize = 36.dp,
-            hitSize = 58.dp,
+            hitSize = 56.dp,
             onClick = onPrevious,
         )
         AppleBounceButton(
@@ -662,8 +680,21 @@ private fun AppleMusicTransportRow(
             iconRes = R.drawable.skip_next,
             contentDescription = "Bài tiếp",
             iconSize = 36.dp,
-            hitSize = 58.dp,
+            hitSize = 56.dp,
             onClick = onNext,
+        )
+        val repeatIcon = when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> R.drawable.repeat_one_on
+            Player.REPEAT_MODE_ALL -> R.drawable.repeat_on
+            else -> R.drawable.repeat
+        }
+        AppleBounceButton(
+            iconRes = repeatIcon,
+            contentDescription = "Lặp lại",
+            iconSize = 22.dp,
+            hitSize = 44.dp,
+            tint = if (repeatMode != Player.REPEAT_MODE_OFF) AppleMusicAccent else Color.White.copy(alpha = 0.68f),
+            onClick = onToggleRepeat,
         )
     }
 }
@@ -675,6 +706,7 @@ private fun AppleBounceButton(
     iconSize: Dp,
     hitSize: Dp,
     onClick: () -> Unit,
+    tint: Color = Color.White,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -718,7 +750,7 @@ private fun AppleBounceButton(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = tint,
             modifier = Modifier.size(iconSize),
         )
     }
