@@ -58,17 +58,17 @@ object MochyMotionTokens {
         visibilityThreshold = 0.0005f,
     )
 
-    /** Mini-Player <-> Full Player morph spring: spring(0.82f, 320f) for natural upward expansion from Mini Player. */
+    /** Mini-Player <-> Full Player morph spring: lush Apple Music / Material You card expansion curve. */
     val PlayerMorphSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.82f,
-        stiffness = 320f,
+        stiffness = 260f,
         visibilityThreshold = 0.0005f,
     )
 
     /** Dp-typed counterpart of [PlayerMorphSpring] for [BottomSheetState] vertical travel. */
     val PlayerMorphDpSpring: SpringSpec<Dp> = spring(
         dampingRatio = 0.82f,
-        stiffness = 320f,
+        stiffness = 260f,
         visibilityThreshold = 0.15.dp,
     )
 
@@ -159,11 +159,11 @@ object MochyMotionTokens {
     const val LyricInactiveScale: Float = 0.94f
     const val LyricInactiveAlpha: Float = 0.35f
 
-    /** Secondary full-player controls fade/rise in over the final 35% of opening (0.65 -> 1.0). */
-    const val PlayerSecondaryRevealStart: Float = 0.65f
+    /** Full-player controls bloom smoothly out of the rising card over 0.32 -> 0.96. */
+    const val PlayerSecondaryRevealStart: Float = 0.32f
 
-    /** Pulling the full player down fades secondary controls out immediately over 1.0 -> 0.78. */
-    const val PlayerSecondaryCollapseFadeFloor: Float = 0.78f
+    /** Pulling the full player down tucks secondary controls away cleanly over 1.0 -> 0.68. */
+    const val PlayerSecondaryCollapseFadeFloor: Float = 0.68f
 
     /** Specular rim border width for floating Liquid Glass dock and mini-player capsules. */
     val LiquidGlassSpecularBorderWidth: Dp = 0.75.dp

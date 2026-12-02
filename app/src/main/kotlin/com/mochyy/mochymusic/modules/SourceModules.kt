@@ -254,8 +254,8 @@ class SourceModules @Inject constructor(
 
     companion object {
         private const val Tag = "SourceModules"
-        // Fast parallel provider budget (3.5s) so a slow/unreachable source falls through to YouTube immediately
-        private const val ModuleTimeoutMs = 3_500L
+        // Faster provider timeout (7.5s) so an unreachable source never stalls playback
+        private const val ModuleTimeoutMs = 7_500L
         // the choice every module names its stream quality with, and the option data saver steps down to
         const val QualityChoice = "quality"
         private const val SaverOption = "high"

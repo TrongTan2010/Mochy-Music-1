@@ -109,8 +109,8 @@ private val SheetCloseTravel = 36.dp
 // the mini player let go of slowly opens once it was pulled this far up; less drops back into the mini player
 private val SheetOpenTravel = 36.dp
 
-// how quickly a sheet let go of still settles (rooted in Mochy's weighted spring pace); a faster finger raises it
-private const val SettleOmega = 11.8f
+// how quickly a sheet let go of still settles (lush Apple Music spring pace); a faster finger raises it
+private const val SettleOmega = 10.5f
 private const val MaxSettleOmega = 34f
 
 /**
@@ -396,9 +396,18 @@ fun BottomSheet(
                             val c = if (pillFrame.merged) 0f else miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
                             val extraStart = DockOrbClearance * c
                             val extraEnd = if (showCollapsedSearch) DockOrbClearance * c else 0.dp
-                            sheetClipShape.cr = androidx.compose.ui.unit.lerp(pillCorner, 0.dp, p).toPx()
-                            sheetClipShape.left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, p) + extraStart).toPx()
-                            sheetClipShape.right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, p) + extraEnd).toPx()
+                            // Apple Music / Material You container-transform card morph:
+                            // width expands swiftly out of the pill while lush rounded card corners (38dp)
+                            // stay visible through mid-flight and flatten smoothly into full screen in the last 28%.
+                            val wEased = 1f - (1f - p).pow(2.2f)
+                            val cardCorner = if (p < 0.72f) {
+                                androidx.compose.ui.unit.lerp(pillCorner, 38.dp, (p / 0.72f).coerceIn(0f, 1f))
+                            } else {
+                                androidx.compose.ui.unit.lerp(38.dp, 0.dp, ((p - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                            }
+                            sheetClipShape.cr = cardCorner.toPx()
+                            sheetClipShape.left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, wEased) + extraStart).toPx()
+                            sheetClipShape.right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, wEased) + extraEnd).toPx()
                             sheetClipShape.visibleHeight = androidx.compose.ui.unit.lerp(currentPillFrame.height, state.expandedBound, p).toPx()
 
                             shape = sheetClipShape
@@ -413,15 +422,16 @@ fun BottomSheet(
                             if (edge > 0f && !pillFrame.merged && moduleGlass?.outline != false) {
                                 val c = miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
                                 val extraEnd = if (showCollapsedSearch) DockOrbClearance * c else 0.dp
-                                val left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, p) + DockOrbClearance * c).toPx()
-                                val right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, p) + extraEnd).toPx()
+                                val wEased = 1f - (1f - p).pow(2.2f)
+                                val left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, wEased) + DockOrbClearance * c).toPx()
+                                val right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, wEased) + extraEnd).toPx()
                                 drawChromeOutline(
                                     topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
                                     size = androidx.compose.ui.geometry.Size(
                                         size.width - left - right,
                                         androidx.compose.ui.unit.lerp(currentPillFrame.height, state.expandedBound, p).toPx(),
                                     ),
-                                    cornerRadius = androidx.compose.ui.unit.lerp(pillCorner, 0.dp, p).toPx(),
+                                    cornerRadius = androidx.compose.ui.unit.lerp(pillCorner, 38.dp, (p / 0.72f).coerceIn(0f, 1f)).toPx(),
                                     alpha = edge,
                                 )
                             }
@@ -762,21 +772,25 @@ fun BottomSheet(
                                 .graphicsLayer {
                                     val p = state.progress.coerceIn(0f, 1f)
                                     val reduced = AppMotion.isReducedMotion
+                                    val closing = !state.isExpandedOrExpanding || state.isHeld
                                     val reveal = if (reduced) {
                                         ((p - 0.50f) / 0.50f).coerceIn(0f, 1f)
-                                    } else if (!state.isExpandedOrExpanding || state.isHeld) {
-                                        // Pulling down / closing: fade secondary controls out immediately so they never overlap morphing text/cover
+                                    } else if (closing) {
+                                        // Closing: tuck full-player content smoothly back into the shrinking Mini-Player card
                                         MochyMotionTokens.smoothRange(p, contentCollapseFadeFloor, 1f)
                                     } else {
-                                        // Opening: staggered liquid rise + subtle depth scale over the final 35%
-                                        MochyMotionTokens.smoothRange(p, contentRevealStart, 1f)
+                                        // Opening: expressive GPU container-transform bloom upward out of the Mini-Player
+                                        MochyMotionTokens.smoothRange(p, contentRevealStart, 0.96f)
                                     }
                                     alpha = reveal
                                     if (!reduced && reveal < 0.999f) {
-                                        translationY = (1f - reveal) * 24.dp.toPx()
-                                        val s = 0.965f + 0.035f * reveal
+                                        val riseDp = if (closing) 48.dp else 68.dp
+                                        val minScale = if (closing) 0.88f else 0.86f
+                                        translationY = (1f - reveal) * riseDp.toPx()
+                                        val s = minScale + (1f - minScale) * reveal
                                         scaleX = s
                                         scaleY = s
+                                        transformOrigin = TransformOrigin(0.5f, 0.28f)
                                     } else {
                                         translationY = 0f
                                         scaleX = 1f

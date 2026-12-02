@@ -4192,8 +4192,6 @@ class MusicService :
                     }
                 }
             })
-            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
             .build()
     }
 

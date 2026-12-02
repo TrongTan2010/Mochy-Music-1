@@ -1366,10 +1366,10 @@ class MainActivity : ComponentActivity() {
                                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
                         ) {
                             Row(Modifier.fillMaxSize()) {
-                                // Pre-allocated rounded shapes (0dp..28dp in 0.5dp steps) for silky player-backdrop
-                                // corner morphing with zero per-frame allocations.
+                                // Pre-allocated rounded shapes (0dp..36dp in 0.5dp steps) for Apple Music 3D
+                                // stacked-card backdrop depth behind the rising Full Player (0 per-frame allocations).
                                 val sheetRecedeShapes = remember {
-                                    Array(57) { step -> RoundedCornerShape((step * 0.5f).dp) }
+                                    Array(73) { step -> RoundedCornerShape((step * 0.5f).dp) }
                                 }
                                 Box(
                                     Modifier
@@ -1381,14 +1381,14 @@ class MainActivity : ComponentActivity() {
                                             if (p > 0.001f) {
                                                 val eased = p * p * (3f - 2f * p)
                                                 val motionOn = !com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion
-                                                val scale = if (motionOn) 1f - 0.06f * eased else 1f - 0.05f * p
+                                                val scale = if (motionOn) 1f - 0.11f * eased else 1f - 0.05f * p
                                                 scaleX = scale
                                                 scaleY = scale
-                                                translationY = if (motionOn) 8.dp.toPx() * eased else 0f
+                                                translationY = if (motionOn) 22.dp.toPx() * eased else 0f
                                                 val hideFade = ((1f - p) / 0.25f).coerceIn(0f, 1f)
-                                                alpha = if (motionOn) (1f - 0.24f * eased) * hideFade else hideFade
+                                                alpha = if (motionOn) (1f - 0.48f * eased) * hideFade else hideFade
                                                 if (motionOn) {
-                                                    shape = sheetRecedeShapes[(eased * 56f + 0.5f).toInt().coerceIn(0, 56)]
+                                                    shape = sheetRecedeShapes[(eased * 72f + 0.5f).toInt().coerceIn(0, 72)]
                                                     clip = true
                                                 } else {
                                                     clip = false

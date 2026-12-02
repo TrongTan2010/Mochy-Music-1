@@ -56,10 +56,6 @@ internal class InnerTubeXStreams(
     @Volatile private var engineInstance: Engine? = null
     private val engineLock = Any()
 
-    // Circuit breaker: if InnerTubeX stalls/misses twice in a row, cool down and hand directly to the fast client walk
-    @Volatile private var consecutiveMisses = 0
-    @Volatile private var cooldownUntilMs = 0L
-
     // built on demand and dropped in the background so quackjs's parsed player ast doesn't sit in heap forever
     private fun getOrBuildEngine(): Engine =
         engineInstance ?: synchronized(engineLock) {
@@ -152,10 +148,6 @@ internal class InnerTubeXStreams(
         preferMp4: Boolean = false,
         preferAuthenticatedPremium: Boolean = false,
     ): YTPlayerUtils.PlaybackData? {
-        if (System.currentTimeMillis() < cooldownUntilMs) return null
-
-        val startedAt = System.currentTimeMillis()
-        val deadlineMs = startedAt + TotalBudgetMs
         val engine = getOrBuildEngine()
         mirrorSession(engine.innerTube)
         val isSignedIn = !YouTube.cookie.isNullOrBlank()
@@ -166,7 +158,7 @@ internal class InnerTubeXStreams(
             .withStreamCapabilities(allowHls = false, allowSabr = false, allowBoundedRange = false)
 
         if (isSignedIn && preferAuthenticatedPremium && requestedQuality == XAudioQuality.HIGH) {
-            val authStream = withTimeoutOrNull(PremiumGiveUpMs) {
+            val authStream = withTimeoutOrNull(GiveUpMs) {
                 engine.extractor.extract(
                     videoId = videoId,
                     hints = hints,
@@ -176,7 +168,6 @@ internal class InnerTubeXStreams(
                 )
             }
             if (authStream != null && authStream.sabrBootstrap == null && authStream.audioUrl.isNotBlank()) {
-                consecutiveMisses = 0
                 val isPremiumQuality = YTPlayerUtils.isPremiumStream(authStream.itag, authStream.bitrate)
                 if (isPremiumQuality) {
                     YTPlayerUtils.notifyPremiumStatus(true)
@@ -187,13 +178,7 @@ internal class InnerTubeXStreams(
             }
         }
 
-        val remainingMs = (deadlineMs - System.currentTimeMillis()).coerceAtMost(GiveUpMs)
-        if (remainingMs < 500L) {
-            noteMiss()
-            return null
-        }
-
-        val stream = withTimeoutOrNull(remainingMs) {
+        val stream = withTimeoutOrNull(GiveUpMs) {
             engine.extractor.extract(
                 videoId = videoId,
                 hints = hints,
@@ -201,30 +186,15 @@ internal class InnerTubeXStreams(
                 audioQuality = requestedQuality,
                 clientPlaybackNonce = generateClientPlaybackNonce(),
             )
-        }
-        if (stream == null) {
-            noteMiss()
-            return null
-        }
-        if (stream.sabrBootstrap != null || stream.audioUrl.isBlank()) {
-            noteMiss()
-            return null
-        }
+        } ?: return null
+        if (stream.sabrBootstrap != null || stream.audioUrl.isBlank()) return null
         // cast receivers (especially samsung and other dlna tvs) reject opus/webm, so fall through to the client walk if innertubex still handed out non-mp4
         if (preferMp4 && stream.mimeType?.contains("mp4", ignoreCase = true) != true) return null
-        consecutiveMisses = 0
         if (isSignedIn && YTPlayerUtils.isPremiumStream(stream.itag, stream.bitrate)) {
             YTPlayerUtils.notifyPremiumStatus(true)
         }
         val wasAuthenticatedClient = isSignedIn && stream.clientName !in unauthenticatedClientNames
         return stream.toPlaybackData(authenticatedTracking = wasAuthenticatedClient)
-    }
-
-    private fun noteMiss() {
-        if (++consecutiveMisses >= CooldownMissThreshold) {
-            cooldownUntilMs = System.currentTimeMillis() + CooldownDurationMs
-            consecutiveMisses = 0
-        }
     }
 
     // copied over only when something changed, since every change starts innertubex's per-session caches again
@@ -334,12 +304,8 @@ internal class InnerTubeXStreams(
     }
 
     private companion object {
-        // Past this the fast direct client walk takes over so a stuck InnerTubeX lookup never stalls playback
-        const val GiveUpMs = 5_500L
-        const val PremiumGiveUpMs = 3_500L
-        const val TotalBudgetMs = 6_500L
-        const val CooldownMissThreshold = 2
-        const val CooldownDurationMs = 3 * 60_000L
+        // past this the walk takes over, so a stuck lookup never holds a song for innertubex's own 30 s budget
+        const val GiveUpMs = 12_000L
         // links without an expiry are refetched after five minutes, like innertubex's own default
         const val DefaultLinkLifeSeconds = 5 * 60
     }
