@@ -65,6 +65,7 @@ jobs:
 
       - name: Build Release APK
         env:
+          CI_RUN_NUMBER: ${{ github.run_number }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
           # what makes these the official builds the module store answers; forks' runs never get it
@@ -97,11 +98,15 @@ jobs:
           fi
 
           VERSION_NAME=$(grep -m1 -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_CODE=$(grep -m1 -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
-          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
-            echo "Failed to read versionName/versionCode from app/build.gradle.kts" >&2
+          BASE_VERSION_CODE=$(grep -m1 -E '^\s*val\s+baseVersionCode\s*=' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/' || true)
+          if [ -z "$BASE_VERSION_CODE" ]; then
+            BASE_VERSION_CODE=$(grep -m1 -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          fi
+          if [ -z "$VERSION_NAME" ] || [ -z "$BASE_VERSION_CODE" ]; then
+            echo "Failed to read versionName/baseVersionCode from app/build.gradle.kts" >&2
             exit 1
           fi
+          VERSION_CODE=$((BASE_VERSION_CODE + GITHUB_RUN_NUMBER))
 
           TAG="v${VERSION_NAME}-b${VERSION_CODE}"
           TITLE="v${VERSION_NAME} (#${VERSION_CODE})"

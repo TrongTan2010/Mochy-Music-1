@@ -527,17 +527,60 @@ class MainActivity : ComponentActivity() {
         val enableHighRefreshRate by rememberPreference(EnableHighRefreshRateKey, defaultValue = true)
         val context = LocalContext.current
 
-        LaunchedEffect(Unit) {
-            if (getAutoUpdateCheckSetting(context)) {
-                delay(2000L)
+        val autoUpdateCheck by rememberPreference(
+            com.mochyy.mochymusic.constants.AutoUpdateCheckKey,
+            defaultValue = true,
+        )
+        val autoUpdateDownload by rememberPreference(
+            com.mochyy.mochymusic.constants.AutoUpdateDownloadKey,
+            defaultValue = true,
+        )
+        val autoUpdateWifiOnly by rememberPreference(
+            com.mochyy.mochymusic.constants.AutoUpdateWifiOnlyKey,
+            defaultValue = true,
+        )
+        val hideUpdateNotice by rememberPreference(
+            com.mochyy.mochymusic.constants.HideUpdateNoticeKey,
+            defaultValue = false,
+        )
+
+        LaunchedEffect(autoUpdateCheck, autoUpdateDownload, autoUpdateWifiOnly, hideUpdateNotice) {
+            if (autoUpdateCheck && getAutoUpdateCheckSetting(context)) {
+                delay(1800L)
                 val channel = com.mochyy.mochymusic.core.updater.updateChannel(context)
                 val release = com.mochyy.mochymusic.core.updater.getLatestRelease(channel).getOrNull()
                 val isAvailable = release != null &&
                     com.mochyy.mochymusic.core.updater.isNewerThanInstalled(release.version)
                 saveUpdateAvailableState(context, isAvailable)
 
-                if (release != null && isAvailable && getUpdateNotificationsSetting(context)) {
-                    com.mochyy.mochymusic.ui.screens.update.maybeNotifyUpdate(context, release)
+                if (!isAvailable) {
+                    com.mochyy.mochymusic.core.updater.cleanupObsoleteUpdateApks(context)
+                } else if (release != null) {
+                    val alreadyDownloaded = com.mochyy.mochymusic.core.updater.isDownloaded(context, release)
+                    val canNotify = !hideUpdateNotice && getUpdateNotificationsSetting(context)
+                    if (autoUpdateDownload && !alreadyDownloaded) {
+                        com.mochyy.mochymusic.core.updater.startBackgroundDownload(
+                            context = context,
+                            release = release,
+                            wifiOnly = autoUpdateWifiOnly,
+                            onReady = {
+                                if (canNotify) {
+                                    com.mochyy.mochymusic.ui.screens.update.maybeNotifyUpdate(
+                                        context = context,
+                                        release = release,
+                                        readyToInstall = true,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    if (canNotify) {
+                        com.mochyy.mochymusic.ui.screens.update.maybeNotifyUpdate(
+                            context = context,
+                            release = release,
+                            readyToInstall = alreadyDownloaded,
+                        )
+                    }
                 }
             }
         }
@@ -1971,6 +2014,8 @@ private const val UpdateSnoozeWindowMillis = 24L * 60L * 60L * 1000L
 @Composable
 private fun HomeUpdatePrompt(currentRoute: String?) {
     if (currentRoute != Screens.Home.route) return
+    val (autoUpdateCheck) = rememberPreference(com.mochyy.mochymusic.constants.AutoUpdateCheckKey, defaultValue = true)
+    if (!autoUpdateCheck) return
     val (noticeHidden) = rememberPreference(com.mochyy.mochymusic.constants.HideUpdateNoticeKey, defaultValue = false)
     if (noticeHidden) return
 
@@ -1984,12 +2029,18 @@ private fun HomeUpdatePrompt(currentRoute: String?) {
         com.mochyy.mochymusic.constants.UpdatePromptSnoozedAtKey,
         defaultValue = 0L,
     )
+    val (snoozedTag, setSnoozedTag) = rememberPreference(
+        com.mochyy.mochymusic.constants.UpdatePromptSnoozedTagKey,
+        defaultValue = "",
+    )
     val (userName) = rememberPreference(com.mochyy.mochymusic.constants.UsernameKey, "")
 
     var dismissed by rememberSaveable { mutableStateOf(false) }
 
     val release = (updateState as? com.mochyy.mochymusic.core.updater.UpdateState.Available)?.release
-    val snoozeExpired = System.currentTimeMillis() - snoozedAt > UpdateSnoozeWindowMillis
+    val releaseKey = release?.tag?.ifBlank { release.version }.orEmpty()
+    val snoozeExpired = snoozedTag != releaseKey ||
+        (System.currentTimeMillis() - snoozedAt > UpdateSnoozeWindowMillis)
 
     if (release != null && snoozeExpired && !dismissed) {
         com.mochyy.mochymusic.ui.screens.update.UpdatePromptSheet(
@@ -1997,6 +2048,7 @@ private fun HomeUpdatePrompt(currentRoute: String?) {
             userName = userName,
             onSnooze = {
                 setSnoozedAt(System.currentTimeMillis())
+                setSnoozedTag(releaseKey)
                 dismissed = true
             },
             onDismiss = { dismissed = true },

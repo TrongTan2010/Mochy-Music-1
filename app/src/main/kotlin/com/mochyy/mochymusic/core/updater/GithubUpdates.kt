@@ -2,15 +2,24 @@ package com.mochyy.mochymusic.core.updater
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.mochyy.mochymusic.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
 
 const val GithubOwner = "realidkroo"
 const val GithubRepo = "Mochy-Music"
@@ -202,22 +211,33 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
                 var fallbackSize = 0L
 
                 if (assets != null) {
+                    val wantDebug = BuildConfig.DEBUG
                     for (a in 0 until assets.length()) {
                         val asset = assets.getJSONObject(a)
                         val name = asset.optString("name").orEmpty()
                         if (!name.endsWith(".apk", ignoreCase = true)) continue
+                        val lower = name.lowercase()
+                        val isDebugAsset = lower.contains("-debug") || lower.contains("_debug") || lower.contains(".debug")
+                        val isReleaseAsset = lower.contains("-release") || lower.contains("_release")
+                        if (!wantDebug && isDebugAsset) continue
+                        if (wantDebug && isReleaseAsset) continue
+
                         val url = asset.optString("browser_download_url").orEmpty()
                         val size = asset.optLong("size", 0L)
 
-                        if (appArch.isNotBlank() && appArch != "universal" && name.contains(appArch, ignoreCase = true)) {
-                            selectedUrl = url
-                            selectedName = name
-                            selectedSize = size
-                        } else if (name.contains("universal", ignoreCase = true)) {
-                            universalUrl = url
-                            universalName = name
-                            universalSize = size
-                        } else if (fallbackUrl == null) {
+                        if (appArch.isNotBlank() && appArch != "universal" && lower.contains(appArch.lowercase())) {
+                            if (selectedUrl == null || (!wantDebug && isReleaseAsset)) {
+                                selectedUrl = url
+                                selectedName = name
+                                selectedSize = size
+                            }
+                        } else if (lower.contains("universal")) {
+                            if (universalUrl == null || (!wantDebug && isReleaseAsset)) {
+                                universalUrl = url
+                                universalName = name
+                                universalSize = size
+                            }
+                        } else if (fallbackUrl == null || (!wantDebug && isReleaseAsset)) {
                             fallbackUrl = url
                             fallbackName = name
                             fallbackSize = size
@@ -376,4 +396,96 @@ fun formatBytes(bytes: Long): String = when {
     bytes <= 0 -> "unknown size"
     bytes >= 1_000_000 -> String.format("%.1f MB", bytes / 1_000_000f)
     else -> String.format("%.0f KB", bytes / 1000f)
+}
+
+sealed interface BackgroundDownloadState {
+    data object Idle : BackgroundDownloadState
+    data class Downloading(val releaseTag: String, val progress: Float) : BackgroundDownloadState
+    data class Ready(val releaseTag: String, val file: File) : BackgroundDownloadState
+    data class Failed(val releaseTag: String, val message: String) : BackgroundDownloadState
+}
+
+private val bgDownloadLock = Any()
+private var bgDownloadJob: Job? = null
+private var bgDownloadTag: String? = null
+private val _autoDownloadState = MutableStateFlow<BackgroundDownloadState>(BackgroundDownloadState.Idle)
+val autoDownloadState: StateFlow<BackgroundDownloadState> = _autoDownloadState.asStateFlow()
+
+@Suppress("DEPRECATION")
+fun isOnUnmeteredWifi(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    } else {
+        !cm.isActiveNetworkMetered
+    }
+}
+
+/** Removes cached update APKs once the phone is already up to date (or older partial files). */
+fun cleanupObsoleteUpdateApks(context: Context) {
+    updateScope.launch {
+        val active = synchronized(bgDownloadLock) { bgDownloadJob?.isActive == true }
+        if (active) return@launch
+        ApkVerifier.updatesDir(context).listFiles()?.forEach { file ->
+            if (file.isFile) runCatching { file.delete() }
+        }
+    }
+}
+
+/**
+ * Starts (or attaches to) a deduplicated background APK download on [updateScope].
+ * Verifies package ID + signing certificate via [ApkVerifier] before exposing [BackgroundDownloadState.Ready].
+ */
+fun startBackgroundDownload(
+    context: Context,
+    release: GithubRelease,
+    wifiOnly: Boolean = false,
+    onReady: ((File) -> Unit)? = null,
+) {
+    if (release.apkUrl.isNullOrBlank()) return
+    val appContext = context.applicationContext
+    val releaseKey = release.tag.ifBlank { release.version }
+
+    if (isDownloaded(appContext, release)) {
+        val readyFile = apkFileFor(appContext, release)
+        _autoDownloadState.value = BackgroundDownloadState.Ready(releaseKey, readyFile)
+        onReady?.invoke(readyFile)
+        return
+    }
+    if (wifiOnly && !isOnUnmeteredWifi(appContext)) return
+
+    synchronized(bgDownloadLock) {
+        if (bgDownloadJob?.isActive == true && bgDownloadTag == releaseKey) return
+        bgDownloadJob?.cancel()
+        bgDownloadTag = releaseKey
+        _autoDownloadState.value = BackgroundDownloadState.Downloading(releaseKey, 0f)
+        bgDownloadJob = updateScope.launch {
+            var lastEmitted = -1f
+            val result = downloadApk(appContext, release) { progress ->
+                if (progress >= 1f || abs(progress - lastEmitted) >= 0.02f) {
+                    lastEmitted = progress
+                    _autoDownloadState.value = BackgroundDownloadState.Downloading(releaseKey, progress)
+                }
+            }
+            result.fold(
+                onSuccess = { file ->
+                    _autoDownloadState.value = BackgroundDownloadState.Ready(releaseKey, file)
+                    onReady?.invoke(file)
+                },
+                onFailure = { err ->
+                    _autoDownloadState.value = BackgroundDownloadState.Failed(
+                        releaseTag = releaseKey,
+                        message = err.message ?: "Tải bản cập nhật thất bại",
+                    )
+                },
+            )
+            synchronized(bgDownloadLock) {
+                if (bgDownloadTag == releaseKey) {
+                    bgDownloadJob = null
+                }
+            }
+        }
+    }
 }

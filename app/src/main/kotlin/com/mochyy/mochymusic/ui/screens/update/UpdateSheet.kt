@@ -48,8 +48,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,15 +77,17 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.mochyy.mochymusic.BuildConfig
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.core.updater.BackgroundDownloadState
 import com.mochyy.mochymusic.core.updater.GithubRelease
 import com.mochyy.mochymusic.core.updater.UpdateChannel
 import com.mochyy.mochymusic.core.updater.UpdateState
+import com.mochyy.mochymusic.core.updater.autoDownloadState
 import com.mochyy.mochymusic.core.updater.canLeaveNightly
 import com.mochyy.mochymusic.core.updater.installedIsNightly
 import com.mochyy.mochymusic.core.updater.saveUpdateChannel
+import com.mochyy.mochymusic.core.updater.startBackgroundDownload
 import com.mochyy.mochymusic.core.updater.updateChannel
 import com.mochyy.mochymusic.core.updater.apkFileFor
-import com.mochyy.mochymusic.core.updater.downloadApk
 import com.mochyy.mochymusic.core.updater.formatBytes
 import com.mochyy.mochymusic.core.updater.getLatestRelease
 import com.mochyy.mochymusic.core.updater.getNewMochyRelease
@@ -254,6 +256,12 @@ private fun ColumnScope.UpdateSheetContent(
                 Spacer(Modifier.width(14.dp))
                 ChannelBadge(latestRelease)
             }
+            Text(
+                text = "Build #${BuildConfig.VERSION_CODE}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.5f),
+            )
 
             Spacer(Modifier.height(16.dp))
             UpdateStatusCard(
@@ -387,12 +395,22 @@ private fun UpdateStatusCard(
             label = "updateStatus",
         ) { shown ->
             when (shown) {
-                is UpdateState.Available -> StatusRow(
-                    title = stringResource(R.string.update_status_new_update),
-                    big = shortVersion(shown.release.version),
-                    action = stringResource(R.string.update_action_update_now),
-                    onAction = { onUpdate(shown.release) },
-                )
+                is UpdateState.Available -> {
+                    val installedShort = shortVersion(BuildConfig.VERSION_NAME)
+                    val candidateShort = shortVersion(shown.release.version)
+                    val parsedCandidate = parseFullVersion(shown.release.version)
+                    val bigLabel = if (candidateShort == installedShort && parsedCandidate.buildNumber > 0) {
+                        "#${parsedCandidate.buildNumber}"
+                    } else {
+                        candidateShort
+                    }
+                    StatusRow(
+                        title = stringResource(R.string.update_status_new_update),
+                        big = bigLabel,
+                        action = stringResource(R.string.update_action_update_now),
+                        onAction = { onUpdate(shown.release) },
+                    )
+                }
                 UpdateState.Checking -> StatusRow(title = stringResource(R.string.update_status_looking), big = "…", pulsing = true)
                 UpdateState.UpToDate -> StatusRow(title = stringResource(R.string.update_status_latest), big = stringResource(R.string.update_status_all_good))
                 is UpdateState.Failed -> StatusRow(
@@ -534,11 +552,20 @@ private fun ColumnScope.UpdateDetailContent(
     onLocked: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val releaseKey = release.tag.ifBlank { release.version }
+    val bgState by autoDownloadState.collectAsState()
 
-    var downloading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val progress = remember { mutableFloatStateOf(0f) }
+    var installWhenReady by remember { mutableStateOf(false) }
+    var readyToInstall by remember(release.apkName) {
+        mutableStateOf(isDownloaded(context, release))
+    }
+
+    val downloading = bgState is BackgroundDownloadState.Downloading &&
+        (bgState as BackgroundDownloadState.Downloading).releaseTag == releaseKey
+    val currentProgress = (bgState as? BackgroundDownloadState.Downloading)
+        ?.takeIf { it.releaseTag == releaseKey }
+        ?.progress ?: 0f
 
     // a tv remote starts on Install, the back row at the top would close this the moment OK is pressed
     val installFocus = remember { FocusRequester() }
@@ -550,6 +577,25 @@ private fun ColumnScope.UpdateDetailContent(
     val startInstall: (java.io.File) -> Unit = { file ->
         if (!installApk(context, file)) {
             error = context.getString(R.string.update_allow_unknown_apps)
+        }
+    }
+
+    LaunchedEffect(bgState, installWhenReady, releaseKey) {
+        when (val s = bgState) {
+            is BackgroundDownloadState.Ready -> if (s.releaseTag == releaseKey) {
+                readyToInstall = true
+                onLocked(false)
+                if (installWhenReady) {
+                    installWhenReady = false
+                    startInstall(s.file)
+                }
+            }
+            is BackgroundDownloadState.Failed -> if (s.releaseTag == releaseKey && installWhenReady) {
+                installWhenReady = false
+                onLocked(false)
+                error = s.message
+            }
+            else -> Unit
         }
     }
 
@@ -653,7 +699,7 @@ private fun ColumnScope.UpdateDetailContent(
     Spacer(modifier = Modifier.height(18.dp))
 
     val animatedProgress by animateFloatAsState(
-        targetValue = progress.floatValue,
+        targetValue = currentProgress,
         animationSpec = tween(durationMillis = 120),
         label = "downloadProgress",
     )
@@ -676,18 +722,9 @@ private fun ColumnScope.UpdateDetailContent(
                     if (isDownloaded(context, release)) {
                         startInstall(apkFileFor(context, release))
                     } else {
-                        downloading = true
+                        installWhenReady = true
                         onLocked(true)
-                        progress.floatValue = 0f
-                        scope.launch {
-                            val result = downloadApk(context, release) { progress.floatValue = it }
-                            downloading = false
-                            onLocked(false)
-                            result.fold(
-                                onSuccess = { startInstall(it) },
-                                onFailure = { error = it.message ?: context.getString(R.string.update_download_failed) },
-                            )
-                        }
+                        startBackgroundDownload(context = context, release = release, wifiOnly = false)
                     }
                 },
             )
@@ -703,6 +740,7 @@ private fun ColumnScope.UpdateDetailContent(
             text = when {
                 downloading -> stringResource(R.string.update_downloading_progress, (animatedProgress * 100).toInt())
                 release.apkUrl == null -> stringResource(R.string.update_no_apk)
+                readyToInstall -> "Cài đặt ngay (đã tải sẵn)"
                 else -> stringResource(R.string.update_install_here)
             },
             fontSize = 14.sp,

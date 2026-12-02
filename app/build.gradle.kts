@@ -28,7 +28,9 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.mochyy.mochymusic"
         minSdk = 24
         targetSdk = 37
-        versionCode = 83
+        val baseVersionCode = 83
+        val ciRunNumber = System.getenv("CI_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 } ?: 0
+        versionCode = baseVersionCode + ciRunNumber
         versionName = "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -1421,6 +1421,10 @@ const val PlayerNavBarDefault = false
 val HideSettingsDescriptionsKey = booleanPreferencesKey("hideSettingsDescriptions")
 // no update popup on home and no update notification, the updater page still shows what's new when opened
 val HideUpdateNoticeKey = booleanPreferencesKey("hideUpdateNotice")
+val AutoUpdateCheckKey = booleanPreferencesKey("autoUpdateCheck")
+val AutoUpdateDownloadKey = booleanPreferencesKey("autoUpdateDownload")
+val AutoUpdateWifiOnlyKey = booleanPreferencesKey("autoUpdateWifiOnly")
+val UpdatePromptSnoozedTagKey = stringPreferencesKey("updatePromptSnoozedTag")
 val AudioQualityBadgeDevKey = booleanPreferencesKey("audioQualityBadgeDev")
 val YtVideoBackgroundLyricsSyncKey = booleanPreferencesKey("ytVideoBackgroundLyricsSync")
 val ForceYtBackdropBlur1500Key = booleanPreferencesKey("forceYtBackdropBlur1500")
