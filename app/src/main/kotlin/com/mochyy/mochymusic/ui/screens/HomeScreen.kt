@@ -1016,6 +1016,7 @@ fun HomeScreen(
     }
 
     val ytItemCard: @Composable (YTItem) -> Unit = { item ->
+        val activeMeta = mediaMetadataState.value
         HomeCoverCard(
             title = item.title,
             subtitle = when (item) {
@@ -1026,7 +1027,7 @@ fun HomeScreen(
             },
             thumbnailUrl = item.thumbnail,
             circular = item is ArtistItem,
-            isActive = item.id in listOf(mediaMetadataState.value?.album?.id, mediaMetadataState.value?.id),
+            isActive = item.id == activeMeta?.album?.id || item.id == activeMeta?.id,
             isPlaying = isPlayingNow,
             sharedElementKey = when (item) {
                 is AlbumItem -> "album-${item.id}"
@@ -1346,6 +1347,7 @@ fun HomeScreen(
             }
 
             val homeGlassState = remember { GlassState() }
+            val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
 
             Box(
                 modifier = Modifier
@@ -1358,7 +1360,11 @@ fun HomeScreen(
                     LazyColumn(
                         modifier = Modifier.glassRoot(
                             homeGlassState,
-                            isActive = { heroGlassActive.value }
+                            isActive = {
+                                !disableBlur &&
+                                    heroGlassActive.value &&
+                                    (playerBottomSheetState?.progress ?: 0f) < 0.99f
+                            }
                         ),
                         state = lazylistState,
                         contentPadding = PaddingValues(
@@ -1805,18 +1811,19 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .graphicsLayer { alpha = heroScrollProgressProvider().coerceIn(0f, 1f) }
+                            .graphicsLayer {
+                                val sheetProgress = playerBottomSheetState?.progress ?: 0f
+                                alpha = heroScrollProgressProvider().coerceIn(0f, 1f) *
+                                    (1f - sheetProgress.coerceIn(0f, 1f))
+                            }
                     ) {
+                        // Fixed blur radius faded via GPU alpha above -> zero native RenderEffect rebuilds per scroll/sheet frame
                         ProgressiveGlassBackground(
                             state = homeGlassState,
-                            maxBlurRadius = {
-                                val sheetProgress = playerBottomSheetState?.progress ?: 0f
-                                50f * heroScrollProgressProvider().coerceIn(0f, 1f) * (1f - sheetProgress.coerceIn(0f, 1f))
-                            },
+                            maxBlurRadius = { 44f },
                             foundationColor = backgroundColor,
                             direction = BlurDirection.BottomToTop,
-
-                            steps = 3,
+                            steps = 2,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -2145,7 +2152,11 @@ private fun HomeSoundCloudShelf(
                     horizontalArrangement = Arrangement.spacedBy(HomeCardSpacing),
                     userScrollEnabled = false,
                 ) {
-                    items(4) {
+                    items(
+                        count = 4,
+                        key = { "sc_skeleton_$it" },
+                        contentType = { "sc_skeleton" },
+                    ) {
                         Column(modifier = Modifier.width(cardSize)) {
                             Box(
                                 modifier = Modifier

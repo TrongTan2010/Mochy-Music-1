@@ -880,12 +880,13 @@ fun ProfileScreen(navController: NavController) {
                         .height(statusBarTop + 84.dp)
                         .align(Alignment.TopCenter),
                 ) {
+                    // Fixed blur radius faded via GPU alpha -> zero native RenderEffect rebuilds per scroll frame
                     ProgressiveGlassBackground(
                         state = glassState,
-                        maxBlurRadius = { 55f * collapseProgress },
+                        maxBlurRadius = { 48f },
                         foundationColor = Color.Black.copy(alpha = 0.55f),
                         direction = BlurDirection.BottomToTop,
-                        steps = 3,
+                        steps = 2,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = (collapseProgress * 1.5f).coerceIn(0f, 1f) },

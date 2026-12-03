@@ -1494,3 +1494,8 @@ val DynamicDockIntensityKey = floatPreferencesKey("dynamicDockIntensity")
 // Built-in iOS 26 Liquid Glass keys
 val LiquidGlassRefractionKey = floatPreferencesKey("liquidGlassRefraction")
 val LiquidGlassSurfacesKey = booleanPreferencesKey("liquidGlassSurfaces")
+
+// Collapsed dock orb Liquid Glass rubber-band stretch & spring bounce keys
+val DockOrbStretchEnabledKey = booleanPreferencesKey("dockOrbStretchEnabled")
+val DockOrbStretchStrengthKey = floatPreferencesKey("dockOrbStretchStrength")
+val DockOrbBounceKey = floatPreferencesKey("dockOrbBounce")

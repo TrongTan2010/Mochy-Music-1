@@ -164,40 +164,43 @@ fun SubSettingsScaffold(
             Spacer(modifier = Modifier.height(bottomInset.calculateBottomPadding() + 24.dp))
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(totalHeaderHeight)
-                .align(Alignment.TopCenter)
-                .graphicsLayer { alpha = collapseProgress }
-        ) {
-            ProgressiveGlassBackground(
-                state = glassState,
-                maxBlurRadius = { 40f * collapseProgress },
-                foundationColor = headerFoundationColor.copy(alpha = 0.55f),
-                direction = BlurDirection.BottomToTop,
-                steps = 2,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            val progressive = rememberProgressiveBlur()
+        if (collapseProgress > 0.005f) {
             Box(
                 modifier = Modifier
-                    .matchParentSize()
-                    .drawWithCache {
-                        val gradient = if (progressive) {
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.90f),
-                                0.20f to Color.Black.copy(alpha = 0.50f),
-                                0.45f to Color.Black.copy(alpha = 0.18f),
-                                0.75f to Color.Transparent,
-                            )
-                        } else {
-                            SolidColor(Color.Black.copy(alpha = FlatBarScrimAlpha))
+                    .fillMaxWidth()
+                    .height(totalHeaderHeight)
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer { alpha = collapseProgress }
+            ) {
+                // Fixed blur radius faded via GPU alpha above -> zero native RenderEffect rebuilds per scroll frame
+                ProgressiveGlassBackground(
+                    state = glassState,
+                    maxBlurRadius = { 36f },
+                    foundationColor = headerFoundationColor.copy(alpha = 0.55f),
+                    direction = BlurDirection.BottomToTop,
+                    steps = 2,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                val progressive = rememberProgressiveBlur()
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .drawWithCache {
+                            val gradient = if (progressive) {
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.90f),
+                                    0.20f to Color.Black.copy(alpha = 0.50f),
+                                    0.45f to Color.Black.copy(alpha = 0.18f),
+                                    0.75f to Color.Transparent,
+                                )
+                            } else {
+                                SolidColor(Color.Black.copy(alpha = FlatBarScrimAlpha))
+                            }
+                            onDrawBehind { drawRect(brush = gradient) }
                         }
-                        onDrawBehind { drawRect(brush = gradient) }
-                    }
-            )
+                )
+            }
         }
 
         Box(

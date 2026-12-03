@@ -52,6 +52,9 @@ import com.mochyy.mochymusic.constants.CustomDockCornerKey
 import com.mochyy.mochymusic.constants.CustomGlassOpacityKey
 import com.mochyy.mochymusic.constants.CustomLyricsGlowKey
 import com.mochyy.mochymusic.constants.CustomPlayerCoverCornerKey
+import com.mochyy.mochymusic.constants.DockOrbBounceKey
+import com.mochyy.mochymusic.constants.DockOrbStretchEnabledKey
+import com.mochyy.mochymusic.constants.DockOrbStretchStrengthKey
 import com.mochyy.mochymusic.constants.DynamicDockColorKey
 import com.mochyy.mochymusic.constants.DynamicDockIntensityKey
 import com.mochyy.mochymusic.constants.DynamicSongAccentKey
@@ -105,6 +108,9 @@ fun UiCustomizerScreen(navController: NavController) {
     var chromeGlassStyle by rememberEnumPreference(ChromeGlassStyleKey, ChromeGlassStyle.LIQUID_GLASS)
     var liquidGlassRefraction by rememberPreference(LiquidGlassRefractionKey, UiCustomTheme.DefaultLiquidGlassRefraction)
     var liquidGlassSurfaces by rememberPreference(LiquidGlassSurfacesKey, true)
+    var dockOrbStretchEnabled by rememberPreference(DockOrbStretchEnabledKey, true)
+    var dockOrbStretchStrength by rememberPreference(DockOrbStretchStrengthKey, UiCustomTheme.DefaultDockOrbStretchStrength)
+    var dockOrbBounce by rememberPreference(DockOrbBounceKey, UiCustomTheme.DefaultDockOrbBounce)
 
     var bgPath by rememberPreference(CustomBgPathKey, "")
     var bgBlur by rememberPreference(CustomBgBlurKey, UiCustomTheme.DefaultBgBlurDp)
@@ -432,6 +438,53 @@ fun UiCustomizerScreen(navController: NavController) {
                         UiCustomTheme.liquidGlassSurfaces = it
                     },
                 ),
+                switchItem(
+                    key = "Dock orb rubber stretch",
+                    title = "Kéo giãn đàn hồi nút Dock thu gọn",
+                    description = "Kéo giãn giọt kính và nảy lò xo khi vuốt nút tròn Trang chủ & Tìm kiếm thu gọn",
+                    icon = painterResource(R.drawable.tune),
+                    checked = dockOrbStretchEnabled,
+                    onCheckedChange = {
+                        dockOrbStretchEnabled = it
+                        UiCustomTheme.dockOrbStretchEnabled = it
+                    },
+                ),
+                SettingsItem(
+                    title = { ValueTitle("Độ kéo giãn nút tròn", "${(dockOrbStretchStrength * 100).roundToInt()}%") },
+                    description = {
+                        DefaultPlayerSeekBarSlider(
+                            value = dockOrbStretchStrength.coerceIn(0.40f, 1.80f),
+                            onValueChange = {
+                                dockOrbStretchStrength = it
+                                UiCustomTheme.dockOrbStretchStrength = it
+                            },
+                            valueRange = 0.40f..1.80f,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    },
+                    icon = painterResource(R.drawable.tune),
+                    iconShape = CircleShape,
+                    isVisible = dockOrbStretchEnabled,
+                    isSubOption = true,
+                ),
+                SettingsItem(
+                    title = { ValueTitle("Độ nảy lò xo nút tròn", "${(dockOrbBounce * 100).roundToInt()}%") },
+                    description = {
+                        DefaultPlayerSeekBarSlider(
+                            value = dockOrbBounce.coerceIn(0.0f, 1.60f),
+                            onValueChange = {
+                                dockOrbBounce = it
+                                UiCustomTheme.dockOrbBounce = it
+                            },
+                            valueRange = 0.0f..1.60f,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    },
+                    icon = painterResource(R.drawable.tune),
+                    iconShape = CircleShape,
+                    isVisible = dockOrbStretchEnabled,
+                    isSubOption = true,
+                ),
                 SettingsItem(
                     title = { ValueTitle("Bo tròn Dock & Mini-Player", "${dockCorner.roundToInt()} dp") },
                     description = {
@@ -591,6 +644,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
                         liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
                         liquidGlassSurfaces = true
+                        dockOrbStretchEnabled = true
+                        dockOrbStretchStrength = UiCustomTheme.DefaultDockOrbStretchStrength
+                        dockOrbBounce = UiCustomTheme.DefaultDockOrbBounce
                         bgBlur = UiCustomTheme.DefaultBgBlurDp
                         bgDim = UiCustomTheme.DefaultBgDimAlpha
                         applyBgApp = true
@@ -617,6 +673,9 @@ fun UiCustomizerScreen(navController: NavController) {
                         UiCustomTheme.chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
                         UiCustomTheme.liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
                         UiCustomTheme.liquidGlassSurfaces = true
+                        UiCustomTheme.dockOrbStretchEnabled = true
+                        UiCustomTheme.dockOrbStretchStrength = UiCustomTheme.DefaultDockOrbStretchStrength
+                        UiCustomTheme.dockOrbBounce = UiCustomTheme.DefaultDockOrbBounce
                         UiCustomTheme.customBgPath = null
                         UiCustomTheme.bgBlurDp = UiCustomTheme.DefaultBgBlurDp
                         UiCustomTheme.bgDimAlpha = UiCustomTheme.DefaultBgDimAlpha

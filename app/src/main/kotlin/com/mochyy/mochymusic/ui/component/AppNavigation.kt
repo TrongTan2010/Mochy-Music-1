@@ -859,8 +859,8 @@ private fun Modifier.liquidOrbRubberStretch(
 
     val interactionModifier = if (enabled) {
         Modifier.pointerInput(absorbTap) {
-            val maxPullXPx = 12.dp.toPx()
-            val maxPullYPx = 10.dp.toPx()
+            val baseMaxPullXPx = 12.dp.toPx()
+            val baseMaxPullYPx = 10.dp.toPx()
             val resistPx = 42.dp.toPx()
             val dragSlop = viewConfiguration.touchSlop * 0.65f
             val pass = if (absorbTap) PointerEventPass.Main else PointerEventPass.Initial
@@ -882,7 +882,10 @@ private fun Modifier.liquidOrbRubberStretch(
 
             fun releaseSpring() {
                 cancelAnims()
-                val rebound = MochyMotionTokens.floatSpec(spring(dampingRatio = 0.56f, stiffness = 420f))
+                val bounce = UiCustomTheme.dockOrbBounce.coerceIn(0f, 1.60f)
+                // Default bounce=1.0 -> dampingRatio=0.56f; 0.0 -> 0.92f (smooth); 1.6 -> 0.36f (extra bouncy)
+                val damping = (0.92f - 0.36f * bounce).coerceIn(0.36f, 0.96f)
+                val rebound = MochyMotionTokens.floatSpec(spring(dampingRatio = damping, stiffness = 420f))
                 val pressOut = MochyMotionTokens.floatSpec(spring(dampingRatio = 0.76f, stiffness = 480f))
                 animX = scope.launch { offsetX.animateTo(0f, rebound) }
                 animY = scope.launch { offsetY.animateTo(0f, rebound) }
@@ -893,12 +896,19 @@ private fun Modifier.liquidOrbRubberStretch(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
                     if (absorbTap) down.consume()
+                    val stretchOn = UiCustomTheme.dockOrbStretchEnabled
+                    val strength = UiCustomTheme.dockOrbStretchStrength.coerceIn(0.40f, 1.80f)
+                    val maxPullXPx = baseMaxPullXPx * strength
+                    val maxPullYPx = baseMaxPullYPx * strength
+
                     cancelAnims()
-                    animPress = scope.launch {
-                        press.animateTo(
-                            1f,
-                            MochyMotionTokens.floatSpec(spring(dampingRatio = 0.85f, stiffness = 520f)),
-                        )
+                    if (stretchOn) {
+                        animPress = scope.launch {
+                            press.animateTo(
+                                1f,
+                                MochyMotionTokens.floatSpec(spring(dampingRatio = 0.85f, stiffness = 520f)),
+                            )
+                        }
                     }
 
                     var totalDx = 0f
@@ -913,6 +923,10 @@ private fun Modifier.liquidOrbRubberStretch(
                             if (!change.pressed) {
                                 if (absorbTap || dragged) change.consume()
                                 break
+                            }
+                            if (!stretchOn) {
+                                if (absorbTap) change.consume()
+                                continue
                             }
                             val d = change.positionChange()
                             totalDx += d.x
@@ -930,7 +944,10 @@ private fun Modifier.liquidOrbRubberStretch(
                                     offsetX.snapTo(rx)
                                     offsetY.snapTo(ry)
                                 }
-                                val stretchFrac = maxOf(abs(rx) / maxPullXPx, abs(ry) / maxPullYPx)
+                                val stretchFrac = maxOf(
+                                    abs(rx) / maxPullXPx.coerceAtLeast(1f),
+                                    abs(ry) / maxPullYPx.coerceAtLeast(1f),
+                                )
                                 if (!ticked && stretchFrac >= 0.55f) {
                                     ticked = true
                                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -957,22 +974,25 @@ private fun Modifier.liquidOrbRubberStretch(
             val p = press.value.coerceIn(0f, 1f)
             if (abs(ox) < 0.05f && abs(oy) < 0.05f && p < 0.005f) return@graphicsLayer
 
-            val maxPullXPx = 12.dp.toPx().coerceAtLeast(1f)
-            val maxPullYPx = 10.dp.toPx().coerceAtLeast(1f)
+            val strength = UiCustomTheme.dockOrbStretchStrength.coerceIn(0.40f, 1.80f)
+            val maxPullXPx = (12.dp.toPx() * strength).coerceAtLeast(1f)
+            val maxPullYPx = (10.dp.toPx() * strength).coerceAtLeast(1f)
             val pullX = (abs(ox) / maxPullXPx).coerceIn(0f, 1.3f)
             val pullY = (abs(oy) / maxPullYPx).coerceIn(0f, 1.3f)
 
             // Plain tap: gentle 4% press-in (never zooms); drag: area-preserving liquid droplet squash & stretch
+            val stretchScale = strength.coerceIn(0.50f, 1.55f)
             val pressCompress = 1f - 0.04f * p * (1f - maxOf(pullX, pullY).coerceIn(0f, 1f))
-            val sx = (pressCompress + 0.14f * pullX - 0.075f * pullY).coerceIn(0.86f, 1.18f)
-            val sy = (pressCompress + 0.14f * pullY - 0.075f * pullX).coerceIn(0.86f, 1.18f)
+            val sx = (pressCompress + 0.14f * stretchScale * pullX - 0.075f * stretchScale * pullY).coerceIn(0.82f, 1.24f)
+            val sy = (pressCompress + 0.14f * stretchScale * pullY - 0.075f * stretchScale * pullX).coerceIn(0.82f, 1.24f)
 
             translationX = ox
             translationY = oy
             scaleX = sx
             scaleY = sy
-            rotationY = (ox / maxPullXPx) * 7f
-            rotationX = -(oy / maxPullYPx) * 7f
+            val maxTilt = (7f * strength).coerceIn(3f, 11f)
+            rotationY = (ox / maxPullXPx) * maxTilt
+            rotationX = -(oy / maxPullYPx) * maxTilt
             cameraDistance = 12f * density
         }
 }

@@ -246,6 +246,8 @@ object UiCustomTheme {
     const val DefaultBgDimAlpha: Float = 0.48f
     const val DefaultDockColorIntensity: Float = 0.52f
     const val DefaultLiquidGlassRefraction: Float = 1.0f
+    const val DefaultDockOrbStretchStrength: Float = 1.0f
+    const val DefaultDockOrbBounce: Float = 1.0f
 
     var accentColor by mutableStateOf(Color(DefaultAccentArgb))
     var dockCornerDp by mutableFloatStateOf(DefaultDockCornerDp)
@@ -257,6 +259,11 @@ object UiCustomTheme {
     var chromeGlassStyle by mutableStateOf(com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS)
     var liquidGlassRefraction by mutableFloatStateOf(DefaultLiquidGlassRefraction)
     var liquidGlassSurfaces by mutableStateOf(true)
+
+    // Collapsed dock orb rubber-band stretch & spring rebound controls (live reactive)
+    var dockOrbStretchEnabled by mutableStateOf(true)
+    var dockOrbStretchStrength by mutableFloatStateOf(DefaultDockOrbStretchStrength)
+    var dockOrbBounce by mutableFloatStateOf(DefaultDockOrbBounce)
 
     // Custom background photo picked by the user from gallery (stored in app filesDir)
     var customBgPath by mutableStateOf<String?>(null)

@@ -1438,12 +1438,13 @@ class MainActivity : ComponentActivity() {
                                     // the settings list stays at the left of a wide screen while its pages open beside it
                                     val settingsPane = isWideLayout() &&
                                         com.mochyy.mochymusic.ui.screens.settings.showsSettingsPane(backStack, currentRoute)
+                                    val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
                                     // one glass capture for both panes so the bar frosts what's under it (including any app-wide module background)
                                     Box(
                                         Modifier
                                             .fillMaxSize()
                                             .windowInsetsPadding(WindowInsets.stableSystemBars.only(WindowInsetsSides.Horizontal))
-                                            .glassRoot(glassState, isActive = { launchIntro.done && playerBottomSheetState.progress < 0.999f })
+                                            .glassRoot(glassState, isActive = { !disableBlur && launchIntro.done && playerBottomSheetState.progress < 0.999f })
                                     ) {
                                     com.mochyy.mochymusic.ui.screens.settings.modules.ModuleAppBackground(
                                         currentRoute = currentRoute,
@@ -1794,6 +1795,11 @@ class MainActivity : ComponentActivity() {
                         liquidGlassRefraction = prefs[com.mochyy.mochymusic.constants.LiquidGlassRefractionKey]
                             ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultLiquidGlassRefraction,
                         liquidGlassSurfaces = prefs[com.mochyy.mochymusic.constants.LiquidGlassSurfacesKey] ?: true,
+                        dockOrbStretchEnabled = prefs[com.mochyy.mochymusic.constants.DockOrbStretchEnabledKey] ?: true,
+                        dockOrbStretchStrength = prefs[com.mochyy.mochymusic.constants.DockOrbStretchStrengthKey]
+                            ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultDockOrbStretchStrength,
+                        dockOrbBounce = prefs[com.mochyy.mochymusic.constants.DockOrbBounceKey]
+                            ?: com.mochyy.mochymusic.ui.component.UiCustomTheme.DefaultDockOrbBounce,
                     )
                 }
                 .distinctUntilChanged()
@@ -1827,6 +1833,9 @@ class MainActivity : ComponentActivity() {
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle = look.chromeGlassStyle
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassRefraction = look.liquidGlassRefraction.coerceIn(0.30f, 1.60f)
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassSurfaces = look.liquidGlassSurfaces
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dockOrbStretchEnabled = look.dockOrbStretchEnabled
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dockOrbStretchStrength = look.dockOrbStretchStrength.coerceIn(0.40f, 1.80f)
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dockOrbBounce = look.dockOrbBounce.coerceIn(0.0f, 1.60f)
                 }
         }
     }
@@ -1858,6 +1867,9 @@ class MainActivity : ComponentActivity() {
         val chromeGlassStyle: com.mochyy.mochymusic.constants.ChromeGlassStyle,
         val liquidGlassRefraction: Float,
         val liquidGlassSurfaces: Boolean,
+        val dockOrbStretchEnabled: Boolean,
+        val dockOrbStretchStrength: Float,
+        val dockOrbBounce: Float,
     )
 
     // people who had the old lyrics shader switch off land on the matching shaderless lyric style, once (off main thread)
