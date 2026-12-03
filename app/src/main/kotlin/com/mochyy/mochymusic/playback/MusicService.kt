@@ -896,11 +896,10 @@ class MusicService :
     private val _castConnectionHandlerFlow = MutableStateFlow<CastConnectionHandler?>(null)
     val castConnectionHandlerFlow: StateFlow<CastConnectionHandler?> = _castConnectionHandlerFlow.asStateFlow()
     var castConnectionHandler: CastConnectionHandler? = null
-        set(value) {
+        private set(value) {
             field = value
             _castConnectionHandlerFlow.value = value
         }
-        private set
 
     private var selfControllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var unregisterMemoryTrim: (() -> Unit)? = null
@@ -5941,7 +5940,7 @@ class MusicService :
             if (providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) {
                 "YouTube Music"
             } else {
-                sourceModules.module(providerId)?.name ?: providerId
+                sourceModules.module(providerId)?.info?.name ?: providerId
             }
 
         override fun notifySwitchStatus(message: String) {
