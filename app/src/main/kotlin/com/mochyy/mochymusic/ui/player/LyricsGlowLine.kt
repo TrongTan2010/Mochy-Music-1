@@ -1230,7 +1230,7 @@ internal fun KaraokeSweepText(
     val effect: Modifier
     val motion: Modifier
     if (wordMotion) {
-        effect = rememberBloomModifier(layoutHolder, head, text.length, waveAmplitudeProvider, highBloom)
+        effect = Modifier
         // Letters move by drawing, inside the bloom layer so the glow sees them where they are.
         // Without AGSL there's no bloom pass, so a soft light behind a held word stands in for it
         // (only while the lyrics shader setting is on - off means no glow at all).
@@ -1912,9 +1912,7 @@ internal fun rememberLegacyWaveModifier(
         shader.setAgslUniform("baseY", layout.getLineBaseline(headLine) + o)
         shader.setAgslUniform("lineTop", layout.getLineTop(headLine) + o)
         shader.setAgslUniform("lineBottom", layout.getLineBottom(headLine) + o)
-        val customGlow = com.mochyy.mochymusic.ui.component.UiCustomTheme.lyricsGlowStrength
-        val legacyGlow = maxOf(head.glow.floatValue, if (h > 0f) 0.48f else 0f) * customGlow
-        shader.setAgslUniform("bloom", BloomStrength * legacyGlow * amp)
+        shader.setAgslUniform("bloom", 0f)
         shader.setAgslUniform("bloomR", BloomRadiusDp.dp.toPx() * pixelScale)
         shader.setAgslUniform("bloomLag", charWidth * BloomLagChars)
         shader.setAgslUniform("bloomSpan", charWidth * BloomSpanChars)
