@@ -241,7 +241,12 @@ class SoundCloudSyncManager @Inject constructor(
                         MediaMetadata(
                             id = songId,
                             title = track.title,
-                            artists = listOf(MediaMetadata.Artist(id = null, name = artistName)),
+                            artists = listOf(
+                                MediaMetadata.Artist(
+                                    id = track.artistId?.let { "${com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistIdPrefix}$it" },
+                                    name = artistName,
+                                ),
+                            ),
                             duration = durationSec,
                             thumbnailUrl = track.artworkUrl,
                         ),
@@ -328,7 +333,12 @@ class SoundCloudSyncManager @Inject constructor(
                             MediaMetadata(
                                 id = songId,
                                 title = track.title,
-                                artists = listOf(MediaMetadata.Artist(id = null, name = artistName)),
+                                artists = listOf(
+                                    MediaMetadata.Artist(
+                                        id = track.artistId?.let { "${com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistIdPrefix}$it" },
+                                        name = artistName,
+                                    ),
+                                ),
                                 duration = durationSec,
                                 thumbnailUrl = track.artworkUrl,
                             ),

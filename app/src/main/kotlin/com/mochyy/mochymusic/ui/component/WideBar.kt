@@ -90,10 +90,10 @@ internal fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
  *   keeping the center completely unobstructed during pinch-off; on expand (1->0), Mini-Player lifts
  *   up to the upper tier first so the two water droplets can visibly reach out and coalesce.
  */
-internal fun dockTabFadeCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.36f)
-internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0.04f, 0.76f)
-internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.24f, 0.86f)
-internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.42f, 1f)
+internal fun dockTabFadeCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.34f)
+internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0.06f, 0.72f)
+internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.22f, 0.84f)
+internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.36f, 0.98f)
 
 /**
  * 0f = full 4-tab dock + full-width Mini-Player stacked above it.

@@ -346,17 +346,17 @@ fun AppNavigationBar(
     val searchOrbInteractive by remember(collapseProgress, showCollapsedSearch) {
         androidx.compose.runtime.derivedStateOf { showCollapsedSearch && collapseProgress() >= 0.45f }
     }
-    // Skip composing/drawing hidden FrostedChromeGlass AGSL passes at rest so startup runs 1 glass shader instead of 3
+    // Skip composing/drawing hidden FrostedChromeGlass AGSL passes at rest and avoid spring-settle flashing near 0f/1f
     val showExpandedCapsule by remember(collapseProgress) {
-        androidx.compose.runtime.derivedStateOf { collapseProgress() < 0.98f }
+        androidx.compose.runtime.derivedStateOf { collapseProgress() < 0.90f }
     }
     val showCollapsedOrbs by remember(collapseProgress) {
-        androidx.compose.runtime.derivedStateOf { collapseProgress() > 0.02f }
+        androidx.compose.runtime.derivedStateOf { collapseProgress() > 0.20f }
     }
-    // Draw the concave liquid meniscus bridge ONLY mid-split/merge (zero GPU cost at rest)
+    // Draw the concave liquid meniscus bridge ONLY in the open gap mid-split/merge (zero GPU cost at rest)
     val showLiquidBridge by remember(collapseProgress, hasSearchTab, showCollapsedSearch) {
         androidx.compose.runtime.derivedStateOf {
-            hasSearchTab && showCollapsedSearch && collapseProgress().let { it > 0.03f && it < 0.92f }
+            hasSearchTab && showCollapsedSearch && collapseProgress().let { it > 0.20f && it < 0.85f }
         }
     }
 
@@ -412,9 +412,9 @@ fun AppNavigationBar(
                     val fullH = size.height
                     val orbPx = DockOrbSize.toPx()
                     val targetW = floatLerp(fullW, orbPx, wT).coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
-                    // Visible vertical surface-tension waist pinch as liquid pulls inward into the left droplet
+                    // Subtle surface-tension waist pinch as liquid pulls inward into the exact 58dp left droplet
                     val pinch = sin(wT * PI).toFloat()
-                    val targetH = (floatLerp(fullH, orbPx, wT) * (1f - 0.11f * pinch)).coerceIn(orbPx * 0.84f, fullH.coerceAtLeast(orbPx))
+                    val targetH = (floatLerp(fullH, orbPx, wT) * (1f - 0.055f * pinch)).coerceIn(orbPx * 0.92f, fullH.coerceAtLeast(orbPx))
                     val topPx = (fullH - targetH) / 2f
                     val cornerPx = minOf(targetH / 2f, customDockCorner.toPx())
 
@@ -427,8 +427,8 @@ fun AppNavigationBar(
                     shape = nextShape
                     clip = true
 
-                    // Crossfade capsule out seamlessly once it has narrowed into the 58dp Mini Dock orb
-                    alpha = 1f - smoothDockPhase(c, 0.62f, 0.84f)
+                    // Hand off seamlessly ONLY once the capsule has narrowed to the exact 58dp Left Orb footprint
+                    alpha = 1f - smoothDockPhase(c, 0.72f, 0.86f)
 
                     shadowElevation = if (moduleGlass?.shadow == false) 0f else 18.dp.toPx() * (1f - c)
                     ambientShadowColor = Color.Black.copy(alpha = 0.48f)
@@ -442,7 +442,7 @@ fun AppNavigationBar(
                         val orbPx = DockOrbSize.toPx()
                         val pinch = sin(wT * PI).toFloat()
                         val w = floatLerp(size.width, orbPx, wT).coerceIn(orbPx, size.width.coerceAtLeast(orbPx))
-                        val h = (floatLerp(size.height, orbPx, wT) * (1f - 0.11f * pinch)).coerceIn(orbPx * 0.84f, size.height.coerceAtLeast(orbPx))
+                        val h = (floatLerp(size.height, orbPx, wT) * (1f - 0.055f * pinch)).coerceIn(orbPx * 0.92f, size.height.coerceAtLeast(orbPx))
                         val top = (size.height - h) / 2f
                         val outlineR = minOf(h / 2f, customDockCorner.toPx())
                         drawChromeOutline(Offset(0f, top), Size(w, h), cornerRadius = outlineR)
@@ -527,15 +527,15 @@ fun AppNavigationBar(
                 .graphicsLayer {
                     val raw = collapseProgress()
                     val c = raw.coerceIn(0f, 1f)
-                    val vis = smoothDockPhase(c, 0.50f, 0.80f)
-                    val bounce = (raw - 1f).coerceIn(-0.14f, 0.18f)
-                    // Unmistakable damped capillary mode-2 water-droplet wobble (opposite X/Y phases) after pinch-off
-                    val settlePhase = smoothDockPhase(c, 0.54f, 1.0f)
-                    val capillary = sin(settlePhase * PI * 2.0).toFloat() * (1f - settlePhase * 0.65f)
+                    // Crossfade in strictly as the narrowed 58dp capsule hands off (zero double glass / double icon)
+                    val vis = smoothDockPhase(c, 0.70f, 0.84f)
+                    val bounce = (raw - 1f).coerceIn(-0.08f, 0.10f)
+                    val settlePhase = smoothDockPhase(c, 0.72f, 1.0f)
+                    val capillary = sin(settlePhase * PI * 1.5).toFloat() * (1f - settlePhase)
                     alpha = vis
-                    val base = floatLerp(0.90f, 1f, vis)
-                    scaleX = (base - 0.11f * capillary + 0.45f * bounce).coerceIn(0.84f, 1.16f)
-                    scaleY = (base + 0.13f * capillary - 0.38f * bounce).coerceIn(0.84f, 1.18f)
+                    val base = floatLerp(0.96f, 1f, vis)
+                    scaleX = (base - 0.05f * capillary + 0.28f * bounce).coerceIn(0.92f, 1.08f)
+                    scaleY = (base + 0.06f * capillary - 0.24f * bounce).coerceIn(0.92f, 1.09f)
                 }
                 .liquidOrbRubberStretch(
                     enabled = orbClickable,
@@ -580,22 +580,21 @@ fun AppNavigationBar(
                     .graphicsLayer {
                         val raw = collapseProgress()
                         val c = raw.coerceIn(0f, 1f)
-                        val vis = smoothDockPhase(c, 0.06f, 0.42f)
-                        val bounce = (raw - 1f).coerceIn(-0.14f, 0.18f)
+                        // Emerge strictly as the Full Dock's right edge pulls clear of the Search orb (zero overlap!)
+                        val vis = smoothDockPhase(c, 0.24f, 0.50f)
+                        val bounce = (raw - 1f).coerceIn(-0.08f, 0.10f)
                         alpha = vis
                         val litPop = 1f + 0.03f * searchLit.value
-                        val base = floatLerp(0.86f, 1f, vis) * litPop
-                        // Real water droplet split: strong teardrop pull toward the stretching filament (0.08..0.60),
-                        // followed by a crisp mode-2 capillary recoil wobble (0.58..1.0) right as the filament snaps!
-                        val teardrop = sin(smoothDockPhase(c, 0.08f, 0.62f) * PI).toFloat()
-                        val snapPhase = smoothDockPhase(c, 0.58f, 1.0f)
-                        val capillary = sin(snapPhase * PI * 2.0).toFloat() * (1f - snapPhase * 0.60f)
-                        scaleX = (base + 0.30f * teardrop - 0.13f * capillary + 0.42f * bounce).coerceIn(0.76f, 1.34f)
-                        scaleY = (base - 0.20f * teardrop + 0.15f * capillary - 0.36f * bounce).coerceIn(0.74f, 1.22f)
+                        val base = floatLerp(0.90f, 1f, vis) * litPop
+                        // Smooth liquid teardrop stretch while separating, followed by gentle capillary recoil
+                        val teardrop = sin(smoothDockPhase(c, 0.24f, 0.66f) * PI).toFloat()
+                        val snapPhase = smoothDockPhase(c, 0.64f, 1.0f)
+                        val capillary = sin(snapPhase * PI * 1.5).toFloat() * (1f - snapPhase)
+                        scaleX = (base + 0.16f * teardrop - 0.06f * capillary + 0.26f * bounce).coerceIn(0.86f, 1.18f)
+                        scaleY = (base - 0.10f * teardrop + 0.07f * capillary - 0.22f * bounce).coerceIn(0.86f, 1.12f)
                         transformOrigin = TransformOrigin(1f, 0.5f)
-                        // Emerges fused at the right end of the bar, resists separation, then settles at CenterEnd
-                        val pullBack = sin(smoothDockPhase(c, 0.08f, 0.66f) * PI).toFloat()
-                        translationX = -18.dp.toPx() * pullBack * (1f - snapPhase)
+                        val pullBack = sin(smoothDockPhase(c, 0.24f, 0.66f) * PI).toFloat()
+                        translationX = -8.dp.toPx() * pullBack * (1f - snapPhase)
                     }
                     .liquidOrbRubberStretch(
                         enabled = searchOrbInteractive,
@@ -1108,42 +1107,43 @@ private fun LiquidDropletMeniscusBridge(
         val wT = dockWidthCollapseT(c)
         val targetW = floatLerp(fullW, orbPx, wT).coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
         val pinch = sin(wT * PI).toFloat()
-        val targetH = (floatLerp(fullH, orbPx, wT) * (1f - 0.11f * pinch)).coerceIn(orbPx * 0.84f, fullH.coerceAtLeast(orbPx))
+        val targetH = (floatLerp(fullH, orbPx, wT) * (1f - 0.055f * pinch)).coerceIn(orbPx * 0.92f, fullH.coerceAtLeast(orbPx))
         val rL = targetH * 0.5f
 
-        val visR = smoothDockPhase(c, 0.06f, 0.42f)
+        val visR = smoothDockPhase(c, 0.24f, 0.50f)
         if (visR <= 0.02f) return@Canvas
-        val snapPhase = smoothDockPhase(c, 0.58f, 1.0f)
-        val pullBack = sin(smoothDockPhase(c, 0.08f, 0.66f) * PI).toFloat()
-        val shiftRx = -18.dp.toPx() * pullBack * (1f - snapPhase)
+        val snapPhase = smoothDockPhase(c, 0.64f, 1.0f)
+        val pullBack = sin(smoothDockPhase(c, 0.24f, 0.66f) * PI).toFloat()
+        val shiftRx = -8.dp.toPx() * pullBack * (1f - snapPhase)
         val cRx = fullW - orbR + shiftRx
         val rightLeft = cRx - orbR
 
         val gap = rightLeft - targetW
-        // Stretch visibly across more than half the dock (~168dp) before surface-tension pinch-off!
-        val maxSpan = 168.dp.toPx()
-        val normDist = ((gap + orbR * 0.80f) / (maxSpan + orbR * 0.80f)).coerceIn(0f, 1f)
+        // Draw ONLY in the open gap once the two glass edges actually begin separating (zero seam bleed-through!)
+        if (gap < -4.dp.toPx()) return@Canvas
+        val maxSpan = 118.dp.toPx()
+        val normDist = ((gap + 4.dp.toPx()) / (maxSpan + 4.dp.toPx())).coerceIn(0f, 1f)
         if (normDist >= 0.99f) return@Canvas
 
-        val fadeIn = smoothDockPhase(c, 0.04f, 0.16f)
-        val snapFade = 1f - smoothDockPhase(normDist, 0.78f, 1f)
+        val fadeIn = smoothDockPhase(normDist, 0f, 0.14f)
+        val snapFade = 1f - smoothDockPhase(normDist, 0.76f, 1f)
         val bridgeAlpha = (fadeIn * snapFade * visR).coerceIn(0f, 1f)
         if (bridgeAlpha <= 0.01f) return@Canvas
 
-        // Anchor slightly inside each rounded glass shoulder so the bridge fuses seamlessly with zero seam
-        val xL = (targetW - rL * 0.58f).coerceAtLeast(orbR)
-        val xR = (cRx - orbR * 0.48f).coerceAtMost(fullW - orbR)
-        if (xR <= xL + 1f) return@Canvas
+        // Anchor right along the outer glass rim (never buried deep inside translucent pills)
+        val xL = (targetW - 3.dp.toPx()).coerceAtLeast(orbR)
+        val xR = (rightLeft + 3.dp.toPx()).coerceAtMost(fullW - orbR)
+        if (xR <= xL + 2f) return@Canvas
 
-        // Rayleigh–Plateau concave hourglass waist thinning smoothly down to a glistening liquid filament
-        val neckFactor = (1f - normDist).pow(1.65f)
-        val neckHalfH = (orbR * 0.90f * neckFactor).coerceAtLeast(2.2.dp.toPx())
-        val hL = rL * 0.92f
-        val hR = orbR * 0.92f
+        // Smooth concave hourglass liquid meniscus thinning cleanly into a fine glass filament
+        val neckFactor = (1f - normDist).pow(1.7f)
+        val neckHalfH = (orbR * 0.72f * neckFactor).coerceAtLeast(1.8.dp.toPx())
+        val hL = rL * 0.74f
+        val hR = orbR * 0.74f
         val midX = (xL + xR) * 0.5f
         val span = xR - xL
-        val ctrl1X = xL + span * 0.44f
-        val ctrl2X = xR - span * 0.44f
+        val ctrl1X = xL + span * 0.42f
+        val ctrl2X = xR - span * 0.42f
 
         fillPath.reset()
         fillPath.moveTo(xL, cy - hL)
@@ -1152,42 +1152,51 @@ private fun LiquidDropletMeniscusBridge(
         fillPath.cubicTo(ctrl2X, cy + neckHalfH, ctrl1X, cy + neckHalfH, xL, cy + hL)
         fillPath.close()
 
-        // Luminous Liquid Glass body clearly visible even over pure AMOLED black backgrounds
-        val glassBody = if (pureBlack) Color(0xFF1D202C) else Color(0xFF282C3C)
+        // Horizontal feathering melts both bridge shoulders invisibly into the translucent glass rims
+        val glassBody = if (pureBlack) Color(0xFF1A1D26) else Color(0xFF242836)
         val tintAccent = if (UiCustomTheme.dynamicDockColor) UiCustomTheme.detectedSongAccent else null
         drawPath(
             path = fillPath,
-            brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.36f * bridgeAlpha),
-                0.22f to glassBody.copy(alpha = 0.86f * bridgeAlpha),
-                0.52f to Color.White.copy(alpha = 0.18f * bridgeAlpha),
-                0.78f to glassBody.copy(alpha = 0.88f * bridgeAlpha),
-                1f to Color.White.copy(alpha = 0.24f * bridgeAlpha),
-                startY = cy - maxOf(hL, hR),
-                endY = cy + maxOf(hL, hR),
+            brush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.18f to glassBody.copy(alpha = 0.62f * bridgeAlpha),
+                0.50f to Color.White.copy(alpha = 0.20f * bridgeAlpha),
+                0.82f to glassBody.copy(alpha = 0.62f * bridgeAlpha),
+                1f to Color.Transparent,
+                startX = xL,
+                endX = xR,
             ),
         )
         if (tintAccent != null) {
             drawPath(
                 path = fillPath,
-                color = tintAccent.copy(alpha = 0.24f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * bridgeAlpha),
+                brush = Brush.horizontalGradient(
+                    0f to Color.Transparent,
+                    0.30f to tintAccent.copy(alpha = 0.16f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * bridgeAlpha),
+                    0.70f to tintAccent.copy(alpha = 0.16f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * bridgeAlpha),
+                    1f to Color.Transparent,
+                    startX = xL,
+                    endX = xR,
+                ),
             )
         }
 
-        // Soft glowing halo + razor-crisp Fresnel specular glint along top & bottom concave liquid edges
-        val glowStrokePx = 2.8.dp.toPx()
-        val crispStrokePx = 1.45.dp.toPx()
+        // Feathered Fresnel specular edges along the top & bottom concave liquid neck
+        val crispStrokePx = 1.15.dp.toPx()
         topEdgePath.reset()
         topEdgePath.moveTo(xL, cy - hL + crispStrokePx * 0.5f)
         topEdgePath.cubicTo(ctrl1X, cy - neckHalfH + crispStrokePx * 0.5f, ctrl2X, cy - neckHalfH + crispStrokePx * 0.5f, xR, cy - hR + crispStrokePx * 0.5f)
         drawPath(
             path = topEdgePath,
-            color = Color.White.copy(alpha = 0.26f * bridgeAlpha),
-            style = Stroke(width = glowStrokePx),
-        )
-        drawPath(
-            path = topEdgePath,
-            color = Color.White.copy(alpha = 0.80f * bridgeAlpha),
+            brush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.20f to Color.White.copy(alpha = 0.62f * bridgeAlpha),
+                0.50f to Color.White.copy(alpha = 0.78f * bridgeAlpha),
+                0.80f to Color.White.copy(alpha = 0.62f * bridgeAlpha),
+                1f to Color.Transparent,
+                startX = xL,
+                endX = xR,
+            ),
             style = Stroke(width = crispStrokePx),
         )
 
@@ -1196,19 +1205,27 @@ private fun LiquidDropletMeniscusBridge(
         bottomEdgePath.cubicTo(ctrl1X, cy + neckHalfH - crispStrokePx * 0.5f, ctrl2X, cy + neckHalfH - crispStrokePx * 0.5f, xR, cy + hR - crispStrokePx * 0.5f)
         drawPath(
             path = bottomEdgePath,
-            color = Color.White.copy(alpha = 0.44f * bridgeAlpha),
+            brush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.22f to Color.White.copy(alpha = 0.34f * bridgeAlpha),
+                0.50f to Color.White.copy(alpha = 0.44f * bridgeAlpha),
+                0.78f to Color.White.copy(alpha = 0.34f * bridgeAlpha),
+                1f to Color.Transparent,
+                startX = xL,
+                endX = xR,
+            ),
             style = Stroke(width = crispStrokePx),
         )
 
-        // Glistening Rayleigh–Plateau micro-droplet bead right as the water filament pinches off
-        if (normDist in 0.58f..0.96f) {
-            val beadPulse = sin(((normDist - 0.58f) / 0.38f).coerceIn(0f, 1f) * PI).toFloat()
-            val beadRadius = (4.2.dp.toPx() * beadPulse).coerceAtLeast(0.5f)
+        // Subtle Rayleigh–Plateau micro-droplet bead right as the liquid filament pinches off
+        if (normDist in 0.58f..0.94f) {
+            val beadPulse = sin(((normDist - 0.58f) / 0.36f).coerceIn(0f, 1f) * PI).toFloat()
+            val beadRadius = (3.4.dp.toPx() * beadPulse).coerceAtLeast(0.5f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.72f * beadPulse * bridgeAlpha),
-                        glassBody.copy(alpha = 0.65f * beadPulse * bridgeAlpha),
+                        Color.White.copy(alpha = 0.65f * beadPulse * bridgeAlpha),
+                        glassBody.copy(alpha = 0.45f * beadPulse * bridgeAlpha),
                         Color.Transparent,
                     ),
                     center = Offset(midX, cy - beadRadius * 0.25f),

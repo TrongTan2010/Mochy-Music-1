@@ -112,10 +112,10 @@ object MochyMotionTokens {
         stiffness = 380f,
     )
 
-    /** Slow, fluid water-droplet surface-tension spring (~500ms) so split/pinch-off and capillary wobble are clearly visible. */
+    /** Fluid liquid-droplet spring (~340ms): smooth surface-tension split with zero wild bounce/flash at rest. */
     val DockCollapseSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.66f,
-        stiffness = 135f,
+        dampingRatio = 0.78f,
+        stiffness = 210f,
         visibilityThreshold = 0.0005f,
     )
 
