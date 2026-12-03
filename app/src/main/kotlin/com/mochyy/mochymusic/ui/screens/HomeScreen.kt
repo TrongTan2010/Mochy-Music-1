@@ -71,6 +71,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -592,6 +595,7 @@ private fun HomeShell() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     navController: NavController,
@@ -1348,10 +1352,21 @@ fun HomeScreen(
 
             val homeGlassState = remember { GlassState() }
             val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
+            val isRefreshing by viewModel.isRefreshing.collectAsState()
+            var soundCloudRefreshNonce by remember { mutableIntStateOf(0) }
+            val pullToRefreshState = rememberPullToRefreshState()
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pullToRefresh(
+                        isRefreshing = isRefreshing,
+                        state = pullToRefreshState,
+                        onRefresh = {
+                            viewModel.refresh()
+                            soundCloudRefreshNonce++
+                        },
+                    )
             ) {
                 val backgroundColor = Color.Black
                 CompositionLocalProvider(
@@ -1471,6 +1486,7 @@ fun HomeScreen(
                         HomeSoundCloudShelf(
                             isPlayingNow = isPlayingNow,
                             onOpenSoundCloud = { navController.navigate(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudRoute) },
+                            externalReloadNonce = soundCloudRefreshNonce,
                         )
                         Spacer(modifier = Modifier.height(28.dp))
                     }
@@ -1973,6 +1989,16 @@ fun HomeScreen(
                     }
                 }
             }
+
+            PullToRefreshDefaults.Indicator(
+                state = pullToRefreshState,
+                isRefreshing = isRefreshing,
+                containerColor = Color(0xFF1C1C22),
+                color = com.mochyy.mochymusic.ui.component.AppleMusicAccent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = WindowInsets.stableSystemBars.asPaddingValues().calculateTopPadding() + 62.dp),
+            )
         }
 
 
@@ -1995,6 +2021,7 @@ private object HomeSoundCloudCache {
 private fun HomeSoundCloudShelf(
     isPlayingNow: () -> Boolean,
     onOpenSoundCloud: () -> Unit,
+    externalReloadNonce: Int = 0,
     modulesViewModel: com.mochyy.mochymusic.viewmodels.ModulesViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(),
 ) {
     val playerConnection = LocalPlayerConnection.current
@@ -2007,8 +2034,8 @@ private fun HomeSoundCloudShelf(
     var loading by remember { mutableStateOf(initialSnapshot == null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(modulesViewModel, reloadNonce) {
-        val forceReload = reloadNonce > 0
+    LaunchedEffect(modulesViewModel, reloadNonce, externalReloadNonce) {
+        val forceReload = reloadNonce > 0 || externalReloadNonce > 0
         val mod = withContext(Dispatchers.IO) {
             modulesViewModel.moduleInstance(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
                 as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
