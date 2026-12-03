@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,9 +20,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.sign
+import kotlin.math.sin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +54,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
@@ -346,6 +353,12 @@ fun AppNavigationBar(
     val showCollapsedOrbs by remember(collapseProgress) {
         androidx.compose.runtime.derivedStateOf { collapseProgress() > 0.02f }
     }
+    // Draw the concave liquid meniscus bridge ONLY mid-split/merge (zero GPU cost at rest)
+    val showLiquidBridge by remember(collapseProgress, hasSearchTab, showCollapsedSearch) {
+        androidx.compose.runtime.derivedStateOf {
+            hasSearchTab && showCollapsedSearch && collapseProgress().let { it > 0.06f && it < 0.84f }
+        }
+    }
 
     val density = LocalDensity.current
     val customDockCorner = UiCustomTheme.dockCornerDp.dp
@@ -364,6 +377,21 @@ fun AppNavigationBar(
     )
 
     Box(modifier = modifier.fillMaxWidth()) {
+        // Concave Liquid Glass metaball meniscus bridge connecting the shrinking Full Dock capsule
+        // and the detaching/merging Search droplet mid-morph (pure Canvas with reused Path, 0 allocs/frame).
+        if (showLiquidBridge) {
+            LiquidDropletMeniscusBridge(
+                collapseProgress = collapseProgress,
+                pureBlack = pureBlack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+                    .padding(start = 22.dp, end = 22.dp, top = 8.dp)
+                    .height(NavBarHeight),
+            )
+        }
+
         // Unified 4-Tab Crystal Liquid Glass Capsule: spans full width when expanded, shrinks smoothly
         // toward the left 58dp orb on scroll and hands off seamlessly to the true spherical Left Orb.
         // No press magnification/zoom lens: keeps taps crisp and saves an extra RenderEffect pass.
@@ -384,7 +412,9 @@ fun AppNavigationBar(
                     val fullH = size.height
                     val orbPx = DockOrbSize.toPx()
                     val targetW = floatLerp(fullW, orbPx, wT).coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
-                    val targetH = floatLerp(fullH, orbPx, wT).coerceIn(orbPx, fullH.coerceAtLeast(orbPx))
+                    // Subtle vertical surface-tension pinch as liquid pulls inward into the left droplet
+                    val pinch = sin(wT * PI).toFloat()
+                    val targetH = (floatLerp(fullH, orbPx, wT) * (1f - 0.055f * pinch)).coerceIn(orbPx * 0.90f, fullH.coerceAtLeast(orbPx))
                     val topPx = (fullH - targetH) / 2f
                     val cornerPx = minOf(targetH / 2f, customDockCorner.toPx())
 
@@ -410,8 +440,9 @@ fun AppNavigationBar(
                         val c = collapseProgress().coerceIn(0f, 1f)
                         val wT = dockWidthCollapseT(c)
                         val orbPx = DockOrbSize.toPx()
+                        val pinch = sin(wT * PI).toFloat()
                         val w = floatLerp(size.width, orbPx, wT).coerceIn(orbPx, size.width.coerceAtLeast(orbPx))
-                        val h = floatLerp(size.height, orbPx, wT).coerceIn(orbPx, size.height.coerceAtLeast(orbPx))
+                        val h = (floatLerp(size.height, orbPx, wT) * (1f - 0.055f * pinch)).coerceIn(orbPx * 0.90f, size.height.coerceAtLeast(orbPx))
                         val top = (size.height - h) / 2f
                         val outlineR = minOf(h / 2f, customDockCorner.toPx())
                         drawChromeOutline(Offset(0f, top), Size(w, h), cornerRadius = outlineR)
@@ -497,11 +528,13 @@ fun AppNavigationBar(
                     val raw = collapseProgress()
                     val c = raw.coerceIn(0f, 1f)
                     val vis = smoothDockPhase(c, 0.52f, 0.82f)
-                    val bounce = (raw - 1f).coerceIn(-0.08f, 0.12f)
+                    val bounce = (raw - 1f).coerceIn(-0.10f, 0.14f)
+                    // Area-preserving water-droplet surface-tension wobble as the Mini Dock droplet finishes forming
+                    val settleWobble = sin(smoothDockPhase(c, 0.56f, 0.98f) * PI).toFloat()
                     alpha = vis
-                    val s = (floatLerp(0.92f, 1f, vis) + 0.16f * bounce).coerceIn(0.88f, 1.06f)
-                    scaleX = s
-                    scaleY = s
+                    val base = floatLerp(0.92f, 1f, vis)
+                    scaleX = (base - 0.055f * settleWobble + 0.24f * bounce).coerceIn(0.86f, 1.12f)
+                    scaleY = (base + 0.068f * settleWobble - 0.18f * bounce).coerceIn(0.86f, 1.12f)
                 }
                 .liquidOrbRubberStretch(
                     enabled = orbClickable,
@@ -546,16 +579,19 @@ fun AppNavigationBar(
                     .graphicsLayer {
                         val raw = collapseProgress()
                         val c = raw.coerceIn(0f, 1f)
-                        val t = ((c - 0.18f) / 0.60f).coerceIn(0f, 1f)
-                        val vis = t * t * (3f - 2f * t)
-                        val bounce = (raw - 1f).coerceIn(-0.08f, 0.12f)
+                        val vis = smoothDockPhase(c, 0.10f, 0.58f)
+                        val bounce = (raw - 1f).coerceIn(-0.10f, 0.14f)
                         alpha = vis
                         val litPop = 1f + 0.03f * searchLit.value
-                        val s = ((0.70f + 0.30f * vis) * litPop + 0.18f * bounce).coerceIn(0.68f, 1.06f)
-                        scaleX = s
-                        scaleY = s
-                        // Detaches smoothly outward from the right end of the 4-tab bar and glides back to fuse on expand
-                        translationX = (1f - vis) * (-28.dp.toPx())
+                        val base = floatLerp(0.84f, 1f, vis) * litPop
+                        // Teardrop elongation while pulling free from the metaball neck -> plump droplet rebound after snap
+                        val teardrop = sin(smoothDockPhase(c, 0.12f, 0.58f) * PI).toFloat()
+                        val snapRebound = sin(smoothDockPhase(c, 0.54f, 0.96f) * PI).toFloat()
+                        scaleX = (base + 0.14f * teardrop - 0.065f * snapRebound + 0.22f * bounce).coerceIn(0.76f, 1.18f)
+                        scaleY = (base - 0.10f * teardrop + 0.075f * snapRebound - 0.18f * bounce).coerceIn(0.76f, 1.16f)
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                        // Emerges directly out of the right end of the 4-tab bar and glides back to fuse on expand
+                        translationX = (1f - vis) * (-14.dp.toPx())
                     }
                     .liquidOrbRubberStretch(
                         enabled = searchOrbInteractive,
@@ -1038,4 +1074,111 @@ private fun Modifier.liquidOrbRubberStretch(
             rotationX = -(oy / maxPullYPx) * maxTilt
             cameraDistance = 12f * density
         }
+}
+
+/**
+ * Draws the concave Liquid Glass metaball meniscus bridge connecting the shrinking 4-tab capsule
+ * and the detaching/merging Search droplet mid-morph. Reuses pre-allocated [Path] instances and
+ * runs purely in Draw phase for zero recompositions and zero per-frame allocations at 60/120fps.
+ */
+@Composable
+private fun LiquidDropletMeniscusBridge(
+    collapseProgress: () -> Float,
+    pureBlack: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val fillPath = remember { Path() }
+    val topEdgePath = remember { Path() }
+    val bottomEdgePath = remember { Path() }
+
+    Canvas(modifier = modifier) {
+        val c = collapseProgress().coerceIn(0f, 1f)
+        val fullW = size.width
+        val fullH = size.height
+        if (fullW <= 1f || fullH <= 1f) return@Canvas
+
+        val orbPx = DockOrbSize.toPx()
+        val orbR = orbPx * 0.5f
+        val cy = fullH * 0.5f
+
+        val wT = dockWidthCollapseT(c)
+        val targetW = floatLerp(fullW, orbPx, wT).coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
+        val pinch = sin(wT * PI).toFloat()
+        val targetH = (floatLerp(fullH, orbPx, wT) * (1f - 0.055f * pinch)).coerceIn(orbPx * 0.90f, fullH.coerceAtLeast(orbPx))
+        val rL = targetH * 0.5f
+
+        val visR = smoothDockPhase(c, 0.10f, 0.58f)
+        if (visR <= 0.02f) return@Canvas
+        val shiftRx = (1f - visR) * (-14.dp.toPx())
+        val cRx = fullW - orbR + shiftRx
+        val rightLeft = cRx - orbR
+
+        val gap = rightLeft - targetW
+        val maxSpan = 76.dp.toPx()
+        val normDist = ((gap + orbR * 0.65f) / (maxSpan + orbR * 0.65f)).coerceIn(0f, 1f)
+        if (normDist >= 0.99f) return@Canvas
+
+        val fadeIn = smoothDockPhase(c, 0.08f, 0.22f)
+        val snapFade = 1f - smoothDockPhase(normDist, 0.70f, 1f)
+        val bridgeAlpha = (fadeIn * snapFade * visR).coerceIn(0f, 1f)
+        if (bridgeAlpha <= 0.01f) return@Canvas
+
+        // Anchor slightly inside each rounded glass shoulder so there is never a visible seam
+        val xL = (targetW - rL * 0.55f).coerceAtLeast(orbR)
+        val xR = (cRx - orbR * 0.45f).coerceAtMost(fullW - orbR)
+        if (xR <= xL + 1f) return@Canvas
+
+        val neckFactor = (1f - normDist).pow(1.45f)
+        val neckHalfH = (orbR * 0.86f * neckFactor).coerceAtLeast(1.8.dp.toPx())
+        val hL = rL * 0.88f
+        val hR = orbR * 0.88f
+        val midX = (xL + xR) * 0.5f
+
+        fillPath.reset()
+        fillPath.moveTo(xL, cy - hL)
+        fillPath.cubicTo(midX, cy - neckHalfH, midX, cy - neckHalfH, xR, cy - hR)
+        fillPath.lineTo(xR, cy + hR)
+        fillPath.cubicTo(midX, cy + neckHalfH, midX, cy + neckHalfH, xL, cy + hL)
+        fillPath.close()
+
+        val baseColor = if (pureBlack) Color.Black else GlassChromeColor
+        val tintAccent = if (UiCustomTheme.dynamicDockColor) UiCustomTheme.detectedSongAccent else null
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.20f * bridgeAlpha),
+                0.28f to baseColor.copy(alpha = 0.72f * bridgeAlpha),
+                0.76f to baseColor.copy(alpha = 0.78f * bridgeAlpha),
+                1f to Color.White.copy(alpha = 0.12f * bridgeAlpha),
+                startY = cy - maxOf(hL, hR),
+                endY = cy + maxOf(hL, hR),
+            ),
+        )
+        if (tintAccent != null) {
+            drawPath(
+                path = fillPath,
+                color = tintAccent.copy(alpha = 0.16f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * bridgeAlpha),
+            )
+        }
+
+        // Crisp top & bottom Fresnel specular glints along the curved concave liquid meniscus
+        val strokePx = 1.05.dp.toPx()
+        topEdgePath.reset()
+        topEdgePath.moveTo(xL, cy - hL + strokePx * 0.5f)
+        topEdgePath.cubicTo(midX, cy - neckHalfH + strokePx * 0.5f, midX, cy - neckHalfH + strokePx * 0.5f, xR, cy - hR + strokePx * 0.5f)
+        drawPath(
+            path = topEdgePath,
+            color = Color.White.copy(alpha = 0.44f * bridgeAlpha),
+            style = Stroke(width = strokePx),
+        )
+
+        bottomEdgePath.reset()
+        bottomEdgePath.moveTo(xL, cy + hL - strokePx * 0.5f)
+        bottomEdgePath.cubicTo(midX, cy + neckHalfH - strokePx * 0.5f, midX, cy + neckHalfH - strokePx * 0.5f, xR, cy + hR - strokePx * 0.5f)
+        drawPath(
+            path = bottomEdgePath,
+            color = Color.White.copy(alpha = 0.22f * bridgeAlpha),
+            style = Stroke(width = strokePx),
+        )
+    }
 }

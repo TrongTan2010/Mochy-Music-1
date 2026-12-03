@@ -112,10 +112,10 @@ object MochyMotionTokens {
         stiffness = 380f,
     )
 
-    /** iOS 27 scroll/tap dock collapse spring between Full Dock (0f) and Mini Dock + inline Mini-Player (1f). */
+    /** Liquid droplet surface-tension spring between Full Dock (0f) and Mini Dock + inline Mini-Player (1f). */
     val DockCollapseSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.80f,
-        stiffness = 400f,
+        dampingRatio = 0.72f,
+        stiffness = 340f,
         visibilityThreshold = 0.0005f,
     )
 
