@@ -893,13 +893,11 @@ class MusicService :
     private val recentlyFailedSongs = mutableSetOf<String>()
     private var failedSongsClearJob: Job? = null
 
-    private val _castConnectionHandlerFlow = MutableStateFlow<CastConnectionHandler?>(null)
-    val castConnectionHandlerFlow: StateFlow<CastConnectionHandler?> = _castConnectionHandlerFlow.asStateFlow()
-    var castConnectionHandler: CastConnectionHandler? = null
-        private set(value) {
-            field = value
-            _castConnectionHandlerFlow.value = value
-        }
+    private val _castConnectionHandler = MutableStateFlow<CastConnectionHandler?>(null)
+    val castConnectionHandlerFlow: StateFlow<CastConnectionHandler?> = _castConnectionHandler.asStateFlow()
+
+    val castConnectionHandler: CastConnectionHandler?
+        get() = _castConnectionHandler.value
 
     private var selfControllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var unregisterMemoryTrim: (() -> Unit)? = null
@@ -1194,7 +1192,11 @@ class MusicService :
             dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f).let { if (it < MinRestoredVolume) 1f else it },
         )
 
-        initializeCast()
+        // Defer CastContext/MediaRouter init until after the launch intro lands so GMS Dynamite IPC never stalls cold start
+        scope.launch {
+            com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            if (isActive) initializeCast()
+        }
 
         // Audio FX's speed and pitch, on whichever player is playing. The equalizer and effects need
         // nothing here: the store hands them to the processors live, with no seek or reload.
@@ -1543,84 +1545,104 @@ class MusicService :
             }
 
         if (dataStore.get(PersistentQueueKey, true)) {
-            val queueFile = filesDir.resolve(PERSISTENT_QUEUE_FILE)
-            if (queueFile.exists()) {
-                runCatching {
-                    queueFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistQueue
-                        }
-                    }
-                }.onSuccess { queue ->
+            val restoreGen = queueGeneration
+            scope.launch(Dispatchers.IO) {
+                val queueFile = filesDir.resolve(PERSISTENT_QUEUE_FILE)
+                val restoredQueue = if (queueFile.exists()) {
                     runCatching {
+                        queueFile.inputStream().use { fis ->
+                            ObjectInputStream(fis).use { oos ->
+                                oos.readObject() as PersistQueue
+                            }
+                        }
+                    }.fold(
+                        onSuccess = { queue ->
+                            runCatching { queue.toQueue().withRestoredManualSongs() }
+                                .onFailure { error ->
+                                    Timber.tag(TAG).w(error, "Failed to restore persisted queue, clearing data")
+                                    clearPersistedQueueFiles()
+                                }
+                                .getOrNull()
+                        },
+                        onFailure = { error ->
+                            Timber.tag(TAG).w(error, "Failed to read persisted queue, clearing data")
+                            clearPersistedQueueFiles()
+                            null
+                        },
+                    )
+                } else null
 
-                        val restoredQueue = queue.toQueue().withRestoredManualSongs()
+                val automixFile = filesDir.resolve(PERSISTENT_AUTOMIX_FILE)
+                val restoredAutomix = if (automixFile.exists()) {
+                    runCatching {
+                        automixFile.inputStream().use { fis ->
+                            ObjectInputStream(fis).use { oos ->
+                                oos.readObject() as PersistQueue
+                            }
+                        }
+                    }.fold(
+                        onSuccess = { queue ->
+                            runCatching { queue.items.map { it.toMediaItem() } }
+                                .onFailure { error ->
+                                    Timber.tag(TAG).w(error, "Failed to restore automix queue, clearing data")
+                                    clearPersistedQueueFiles()
+                                }
+                                .getOrNull()
+                        },
+                        onFailure = { error ->
+                            Timber.tag(TAG).w(error, "Failed to read automix queue, clearing data")
+                            clearPersistedQueueFiles()
+                            null
+                        },
+                    )
+                } else null
 
-                        scope.launch {
-                            playerInitialized.first { it }
-                            if (isActive) {
-                                playQueue(
-                                    queue = restoredQueue,
-                                    playWhenReady = false,
-                                )
+                val playerStateFile = filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE)
+                val restoredPlayerState = if (playerStateFile.exists()) {
+                    runCatching {
+                        playerStateFile.inputStream().use { fis ->
+                            ObjectInputStream(fis).use { oos ->
+                                oos.readObject() as PersistPlayerState
                             }
                         }
                     }.onFailure { error ->
-                        Timber.tag(TAG).w(error, "Failed to restore persisted queue, clearing data")
+                        Timber.tag(TAG).w(error, "Failed to read player state, clearing data")
                         clearPersistedQueueFiles()
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read persisted queue, clearing data")
-                    clearPersistedQueueFiles()
-                }
-            }
+                    }.getOrNull()
+                } else null
 
-            val automixFile = filesDir.resolve(PERSISTENT_AUTOMIX_FILE)
-            if (automixFile.exists()) {
-                runCatching {
-                    automixFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistQueue
-                        }
+                scope.launch {
+                    playerInitialized.first { it }
+                    if (!isActive || queueGeneration != restoreGen || player.mediaItemCount > 0) {
+                        return@launch
                     }
-                }.onSuccess { queue ->
-                    runCatching {
-                        automixItems.value = queue.items.map { it.toMediaItem() }
-                    }.onFailure { error ->
-                        Timber.tag(TAG).w(error, "Failed to restore automix queue, clearing data")
-                        clearPersistedQueueFiles()
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read automix queue, clearing data")
-                    clearPersistedQueueFiles()
-                }
-            }
 
-            val playerStateFile = filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE)
-            if (playerStateFile.exists()) {
-                runCatching {
-                    playerStateFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistPlayerState
-                        }
+                    if (restoredAutomix != null) {
+                        automixItems.value = restoredAutomix
                     }
-                }.onSuccess { playerState ->
 
-                    scope.launch {
+                    if (restoredQueue != null) {
+                        playQueue(
+                            queue = restoredQueue,
+                            playWhenReady = false,
+                        )
+                    }
+
+                    val expectedGenAfterRestore = queueGeneration
+                    if (restoredPlayerState != null) {
                         delay(1000)
+                        if (!isActive || queueGeneration != expectedGenAfterRestore) return@launch
 
                         // older saves held the player's live volume (0 if it was muted or fading
                         // when saved): only a real one is taken, and the slider's own saved value
                         // (PlayerVolumeKey, read at start) stands otherwise
-                        if (playerState.volume >= MinRestoredVolume) playerVolume.value = playerState.volume
+                        if (restoredPlayerState.volume >= MinRestoredVolume) playerVolume.value = restoredPlayerState.volume
 
-                        if (playerState.currentMediaItemIndex < player.mediaItemCount) {
-                            player.seekTo(playerState.currentMediaItemIndex, playerState.currentPosition)
+                        val targetIdx = restoredPlayerState.currentMediaItemIndex
+                        if (targetIdx in 0 until player.mediaItemCount) {
+                            player.seekTo(targetIdx, restoredPlayerState.currentPosition.coerceAtLeast(0L))
                         }
                     }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read player state, clearing data")
-                    clearPersistedQueueFiles()
                 }
             }
         }
@@ -1712,9 +1734,10 @@ class MusicService :
         val instantSkip = dataStore.get(SkipSilenceInstantKey, false)
         silenceProcessor.instantModeEnabled = skipSilence && instantSkip
 
-        // 15-25 s instead of media3's 50 s, and time wins over the 6 mb cap so a 24/192 dac stream still keeps its full 15 s instead of stopping at ~8
+        // Tuned buffer for snappy startup (~850ms) and instant 10s backward seek without rebuffering
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 25_000, 1_500, 3_000)
+            .setBufferDurationsMs(15_000, 25_000, 850, 1_800)
+            .setBackBuffer(10_000, true)
             .setTargetBufferBytes(6 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -2329,6 +2352,7 @@ class MusicService :
                 }
             }
         }
+        if (mediaId.startsWith("SC_")) return
         if (!database.hasRelatedSongs(mediaId)) {
             val relatedEndpoint =
                 YouTube.next(WatchEndpoint(videoId = mediaId)).getOrNull()?.relatedEndpoint
@@ -4607,7 +4631,7 @@ class MusicService :
     private fun forceFallBack(mediaId: String, includeYouTube: Boolean = false, announce: Boolean = true): Boolean {
         val failed = resolvedSourceIds[mediaId] ?: return false
         if (failed == com.mochyy.mochymusic.modules.SourceModules.YouTubeId &&
-            (!includeYouTube || !dataStore.get(ForcePlaybackKey, false))
+            (!includeYouTube || !dataStore.get(ForcePlaybackKey, true))
         ) {
             return false
         }
@@ -5024,7 +5048,8 @@ class MusicService :
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioOutputs.release()
         audioPass.release()
-        castConnectionHandler?.release()
+        _castConnectionHandler.value?.release()
+        _castConnectionHandler.value = null
         if (dataStore.get(PersistentQueueKey, true)) {
             saveQueueToDisk()
         }
@@ -5273,8 +5298,9 @@ class MusicService :
     private fun initializeCast() {
         if (dataStore.get(com.mochyy.mochymusic.constants.EnableGoogleCastKey, true)) {
             try {
-                castConnectionHandler = CastConnectionHandler(this, scope, this)
-                castConnectionHandler?.initialize()
+                val handler = CastConnectionHandler(this, scope, this)
+                handler.initialize()
+                _castConnectionHandler.value = handler
                 timber.log.Timber.d("Google Cast initialized")
             } catch (e: Exception) {
                 timber.log.Timber.e(e, "Failed to initialize Google Cast")
@@ -5817,6 +5843,25 @@ class MusicService :
         // offline: no provider is asked; the song plays if it's cached, and is skipped if not.
         // An imported file is never looked for online, even one whose file has gone missing.
         if (com.mochyy.mochymusic.utils.OfflineMode.isOn || mediaId.startsWith("LOCAL_")) return null
+        if (mediaId.startsWith("SC_")) {
+            val scModule = sourceModules.module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
+                as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
+            if (scModule != null) {
+                val resolved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        scModule.resolveDirectTrackId(
+                            mediaId.removePrefix("SC_"),
+                            sourceModules.playbackPicks(scModule.info.id, scModule),
+                        )
+                    }.getOrNull()
+                }
+                if (resolved is com.mochyy.mochymusic.module.ResolveResult.Found) {
+                    val safe = com.mochyy.mochymusic.modules.security.ModuleUrlGuard.sanitizeStream(resolved.stream)
+                    if (safe != null) return moduleStream(mediaId, scModule, safe)
+                }
+            }
+            throw com.mochyy.mochymusic.playback.custom.NoProviderException("Không thể phát bài hát này từ SoundCloud")
+        }
         forcedRoutes[mediaId]?.let { forced ->
             if (forced.providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) return youTubeRoute(mediaId)
             forcedModuleStream(mediaId, forced)?.let { return it }
@@ -5951,7 +5996,7 @@ class MusicService :
 
         override suspend fun resolve(providerId: String, mediaId: String): ResolveOutcome = withContext(Dispatchers.IO) {
             if (providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) {
-                val res = YTPlayerUtils.playerResponseForPlayback(mediaId, null, audioQuality, connectivityManager).getOrNull()
+                YTPlayerUtils.playerResponseForPlayback(mediaId, null, audioQuality, connectivityManager).getOrNull()
                     ?: return@withContext ResolveOutcome.RetryableError
                 return@withContext ResolveOutcome.Found(ForcedRoute(providerId, null))
             }
