@@ -69,6 +69,7 @@ import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.extensions.toMediaItem
 import com.mochyy.mochymusic.models.MediaMetadata
+import com.mochyy.mochymusic.modules.soundcloud.SoundCloudArtistItem
 import com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackItem
 import com.mochyy.mochymusic.playback.queues.ListQueue
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
@@ -120,7 +121,9 @@ fun SoundCloudScreen(
 
     var shelves by remember { mutableStateOf<List<SoundCloudShelf>>(emptyList()) }
     var likedTracks by remember { mutableStateOf<List<SoundCloudTrackItem>>(emptyList()) }
+    var followedArtists by remember { mutableStateOf<List<SoundCloudArtistItem>>(emptyList()) }
     var searchTracks by remember { mutableStateOf<List<SoundCloudTrackItem>>(emptyList()) }
+    var searchArtists by remember { mutableStateOf<List<SoundCloudArtistItem>>(emptyList()) }
 
     var loadingShelves by remember { mutableStateOf(true) }
     var loadingSearch by remember { mutableStateOf(false) }
@@ -141,15 +144,22 @@ fun SoundCloudScreen(
         scViewModel.refresh()
     }
 
-    // Refresh liked shelf whenever signed-in state changes or user taps reload
+    // Refresh liked shelf & followed artists whenever signed-in state changes or user taps reload
     LaunchedEffect(scModule, isSignedIn, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
         if (isSignedIn) {
-            likedTracks = withContext(Dispatchers.IO) {
-                runCatching { mod.fetchLikedTracks(limit = 20) }.getOrDefault(emptyList())
+            val (likes, artists) = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val likesDef = async { runCatching { mod.fetchLikedTracks(limit = 20) }.getOrDefault(emptyList()) }
+                    val artistsDef = async { runCatching { mod.fetchFollowedArtists(limit = 20) }.getOrDefault(emptyList()) }
+                    likesDef.await() to artistsDef.await()
+                }
             }
+            likedTracks = likes
+            followedArtists = artists
         } else {
             likedTracks = emptyList()
+            followedArtists = emptyList()
         }
     }
 
@@ -190,25 +200,37 @@ fun SoundCloudScreen(
         loadingShelves = false
     }
 
-    // Debounced search (also re-runs on explicit reload)
+    // Debounced search for both tracks & artists in parallel (also re-runs on explicit reload)
     LaunchedEffect(scModule, query, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             searchTracks = emptyList()
+            searchArtists = emptyList()
             loadingSearch = false
             return@LaunchedEffect
         }
         loadingSearch = true
         delay(if (reloadNonce > 0) 80 else 360)
-        searchTracks = withContext(Dispatchers.IO) {
-            runCatching { mod.searchCatalog(trimmed, limit = 25) }.getOrDefault(emptyList())
+        val (tracksResult, artistsResult) = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val tracksDef = async { runCatching { mod.searchCatalog(trimmed, limit = 25) }.getOrDefault(emptyList()) }
+                val artistsDef = async { runCatching { mod.searchArtists(trimmed, limit = 12) }.getOrDefault(emptyList()) }
+                tracksDef.await() to artistsDef.await()
+            }
         }
+        searchTracks = tracksResult
+        searchArtists = artistsResult
         loadingSearch = false
     }
 
     fun openSoundCloudIntegration() {
         navController.navigate(SoundCloudIntegrationRoute)
+    }
+
+    fun openArtist(artistId: String?) {
+        val clean = artistId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        navController.navigate(soundCloudArtistRoute(clean))
     }
 
     fun playTrackList(tracks: List<SoundCloudTrackItem>, startIndex: Int, queueTitle: String) {
@@ -218,7 +240,12 @@ fun SoundCloudScreen(
             MediaMetadata(
                 id = "SC_${item.id}",
                 title = item.title,
-                artists = listOf(MediaMetadata.Artist(id = null, name = item.artist)),
+                artists = listOf(
+                    MediaMetadata.Artist(
+                        id = item.artistId?.let { "$SoundCloudArtistIdPrefix$it" },
+                        name = item.artist,
+                    )
+                ),
                 duration = (item.durationMs / 1000L).toInt().coerceAtLeast(0),
                 thumbnailUrl = item.artworkUrl,
             )
@@ -244,6 +271,30 @@ fun SoundCloudScreen(
                 add(SoundCloudShelf("liked", "Thư viện của bạn", "Đã thích", likedTracks))
             }
             addAll(shelves)
+        }
+    }
+    val featuredArtists = remember(followedArtists, allShelves) {
+        if (followedArtists.isNotEmpty()) {
+            followedArtists
+        } else {
+            val seen = HashSet<String>()
+            buildList {
+                for (shelf in allShelves) {
+                    for (t in shelf.tracks) {
+                        val aid = t.artistId?.takeIf { it.isNotBlank() } ?: continue
+                        if (seen.add(aid)) {
+                            add(
+                                SoundCloudArtistItem(
+                                    id = aid,
+                                    username = t.artist,
+                                    avatarUrl = t.artistAvatarUrl ?: t.artworkUrl,
+                                )
+                            )
+                            if (size >= 14) return@buildList
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -485,7 +536,7 @@ fun SoundCloudScreen(
                             Box(modifier = Modifier.weight(1f)) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        text = "Tìm bài hát, remix trên SoundCloud…",
+                                        text = "Tìm bài hát, nghệ sĩ, remix trên SoundCloud…",
                                         fontFamily = InterFontFamily,
                                         fontSize = 14.sp,
                                         color = Color.White.copy(alpha = 0.45f),
@@ -534,7 +585,7 @@ fun SoundCloudScreen(
                             CircularProgressIndicator(color = SoundCloudOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
                         }
                     }
-                } else if (searchTracks.isEmpty()) {
+                } else if (searchTracks.isEmpty() && searchArtists.isEmpty()) {
                     item(key = "search_empty") {
                         Text(
                             text = "Không tìm thấy kết quả trên SoundCloud",
@@ -545,17 +596,40 @@ fun SoundCloudScreen(
                         )
                     }
                 } else {
-                    itemsIndexed(
-                        items = searchTracks,
-                        key = { idx, item -> "search_${item.id}_$idx" },
-                    ) { idx, track ->
-                        val isActive = currentPlayingMeta?.id == "SC_${track.id}"
-                        SoundCloudSearchRow(
-                            track = track,
-                            isActive = isActive,
-                            onClick = { playTrackList(searchTracks, idx, "SoundCloud · ${query.trim()}") },
-                            modifier = Modifier.padding(horizontal = HorizontalInset),
-                        )
+                    if (searchArtists.isNotEmpty()) {
+                        item(key = "search_artists_shelf") {
+                            SoundCloudArtistShelf(
+                                subtitle = "Hồ sơ SoundCloud",
+                                title = "Nghệ sĩ & Nhạc sĩ",
+                                artists = searchArtists,
+                                onArtistClick = { openArtist(it.id) },
+                            )
+                        }
+                    }
+                    if (searchTracks.isNotEmpty()) {
+                        item(key = "search_tracks_header") {
+                            Text(
+                                text = "Bài hát",
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = HorizontalInset),
+                            )
+                        }
+                        itemsIndexed(
+                            items = searchTracks,
+                            key = { idx, item -> "search_${item.id}_$idx" },
+                        ) { idx, track ->
+                            val isActive = currentPlayingMeta?.id == "SC_${track.id}"
+                            SoundCloudSearchRow(
+                                track = track,
+                                isActive = isActive,
+                                onClick = { playTrackList(searchTracks, idx, "SoundCloud · ${query.trim()}") },
+                                onArtistClick = track.artistId?.let { aid -> { openArtist(aid) } },
+                                modifier = Modifier.padding(horizontal = HorizontalInset),
+                            )
+                        }
                     }
                 }
             } else if (loadingShelves && allShelves.isEmpty()) {
@@ -659,6 +733,18 @@ fun SoundCloudScreen(
                     }
                 }
             } else {
+                // Featured / Followed SoundCloud Artists shelf
+                if (featuredArtists.isNotEmpty()) {
+                    item(key = "sc_featured_artists", contentType = "sc_artists") {
+                        SoundCloudArtistShelf(
+                            subtitle = if (followedArtists.isNotEmpty()) "Tài khoản của bạn" else "Khám phá SoundCloud",
+                            title = if (followedArtists.isNotEmpty()) "Nghệ sĩ đang theo dõi" else "Nghệ sĩ & Nhạc sĩ nổi bật",
+                            artists = featuredArtists,
+                            onArtistClick = { openArtist(it.id) },
+                        )
+                    }
+                }
+
                 // Home-style horizontal rounded-cover shelves
                 allShelves.forEach { shelf ->
                     item(key = "shelf_${shelf.id}", contentType = "sc_shelf") {
@@ -715,6 +801,7 @@ fun SoundCloudScreen(
                                         track = track,
                                         isActive = isActive,
                                         onClick = { playTrackList(shelf.tracks, idx, "SoundCloud · ${shelf.title}") },
+                                        onArtistClick = track.artistId?.let { aid -> { openArtist(aid) } },
                                     )
                                 }
                             }
@@ -737,10 +824,125 @@ fun SoundCloudScreen(
 }
 
 @Composable
+private fun SoundCloudArtistShelf(
+    subtitle: String,
+    title: String,
+    artists: List<SoundCloudArtistItem>,
+    onArtistClick: (SoundCloudArtistItem) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = HorizontalInset)) {
+            Text(
+                text = subtitle,
+                fontFamily = InterFontFamily,
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.56f),
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                text = title,
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = HorizontalInset),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsIndexed(
+                items = artists,
+                key = { idx, item -> "sc_artist_${item.id}_$idx" },
+            ) { _, artist ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onArtistClick(artist) }
+                        .padding(vertical = 4.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(82.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF262629))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                        ) {
+                            if (!artist.avatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = artist.avatarUrl,
+                                    contentDescription = artist.username,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.person),
+                                    contentDescription = null,
+                                    tint = SoundCloudOrangeSoft,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                        }
+                        if (artist.verified) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0A84FF))
+                                    .border(1.5.dp, Color.Black, CircleShape),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.check),
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = artist.username,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (artist.followersCount > 0L) {
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = "${formatCompactCount(artist.followersCount)} theo dõi",
+                            fontFamily = InterFontFamily,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.50f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SoundCloudHomeCoverCard(
     track: SoundCloudTrackItem,
     isActive: Boolean,
     onClick: () -> Unit,
+    onArtistClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -818,9 +1020,10 @@ private fun SoundCloudHomeCoverCard(
             text = track.artist,
             fontFamily = InterFontFamily,
             fontSize = 12.5.sp,
-            color = Color.White.copy(alpha = 0.54f),
+            color = if (onArtistClick != null) Color.White.copy(alpha = 0.66f) else Color.White.copy(alpha = 0.54f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier,
         )
     }
 }
@@ -830,6 +1033,7 @@ private fun SoundCloudSearchRow(
     track: SoundCloudTrackItem,
     isActive: Boolean,
     onClick: () -> Unit,
+    onArtistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -883,9 +1087,10 @@ private fun SoundCloudSearchRow(
                 text = track.artist,
                 fontFamily = InterFontFamily,
                 fontSize = 12.5.sp,
-                color = Color.White.copy(alpha = 0.56f),
+                color = if (onArtistClick != null) SoundCloudOrangeSoft.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.56f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier,
             )
         }
         Spacer(Modifier.width(8.dp))

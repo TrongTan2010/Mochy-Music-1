@@ -2121,7 +2121,12 @@ private fun HomeSoundCloudShelf(
                                     com.mochyy.mochymusic.models.MediaMetadata(
                                         id = "SC_${t.id}",
                                         title = t.title,
-                                        artists = listOf(com.mochyy.mochymusic.models.MediaMetadata.Artist(id = null, name = t.artist)),
+                                        artists = listOf(
+                                            com.mochyy.mochymusic.models.MediaMetadata.Artist(
+                                                id = t.artistId?.let { "${com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistIdPrefix}$it" },
+                                                name = t.artist,
+                                            )
+                                        ),
                                         duration = (t.durationMs / 1000L).toInt().coerceAtLeast(0),
                                         thumbnailUrl = t.artworkUrl,
                                     )

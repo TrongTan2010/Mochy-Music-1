@@ -1323,11 +1323,11 @@ class MainActivity : ComponentActivity() {
                                                         val overshoot = (rawCollapse - 1f).coerceIn(-0.08f, 0.12f) * (1f - progress)
                                                         if (dropT > 0.0005f || kotlin.math.abs(overshoot) > 0.0005f) {
                                                             val dropPx = (MiniPlayerHeight + MiniPlayerBottomSpacing + 10.dp).toPx()
-                                                            translationY = dropPx * (dropT + overshoot * 0.24f)
-                                                            // Area-preserving liquid droplet squash & stretch as Mini-Player drops inline
+                                                            translationY = dropPx * (dropT + overshoot * 0.26f)
+                                                            // Area-preserving liquid droplet elongation mid-drop & cushion squash on landing
                                                             val dip = kotlin.math.sin(dropT * kotlin.math.PI).toFloat() * (1f - progress)
-                                                            scaleX = (1f - 0.024f * dip + 0.038f * overshoot).coerceIn(0.94f, 1.05f)
-                                                            scaleY = (1f + 0.032f * dip - 0.048f * overshoot).coerceIn(0.93f, 1.05f)
+                                                            scaleX = (1f - 0.040f * dip + 0.055f * overshoot).coerceIn(0.92f, 1.07f)
+                                                            scaleY = (1f + 0.050f * dip - 0.068f * overshoot).coerceIn(0.90f, 1.07f)
                                                         } else {
                                                             translationY = 0f
                                                             scaleX = 1f

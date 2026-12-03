@@ -81,17 +81,19 @@ internal fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
 }
 
 /**
- * Synchronized single-progress (`collapseProgress`: 0f Full Dock -> 1f Mini Dock) choreography:
- * - Inactive tabs & all labels fade/scale (alpha 1->0, scale 1->0.8) during the first half (0..0.45),
- *   and smoothly reappear during the second half of expanding (expand 0.55..1.0) so text is never cramped.
- * - Full Dock capsule shrinks smoothly toward the bottom-left Mini Dock orb (0.08..0.78).
- * - Mini-Player narrows horizontally (0.14..0.84) and drops inline beside the Mini Dock (0.30..1.0);
- *   on expand (1->0), Mini-Player lifts back to the upper tier first a beat ahead of the dock widening.
+ * Synchronized single-progress (`collapseProgress`: 0f Full Dock -> 1f Mini Dock) water-droplet choreography:
+ * - Inactive tabs & all labels fade/scale (alpha 1->0, scale 1->0.8) early (0..0.36) so the glass bar
+ *   looks pure liquid before the droplets split apart, and reappear cleanly in the final half of expand.
+ * - Full Dock capsule pulls smoothly leftward into the bottom-left Mini Dock droplet (0.04..0.76) while
+ *   the concave metaball liquid neck stretches and pinches off cleanly across the open center space.
+ * - Mini-Player narrows (0.24..0.86) and drops inline (0.42..1.0) right as the liquid filament snaps,
+ *   keeping the center completely unobstructed during pinch-off; on expand (1->0), Mini-Player lifts
+ *   up to the upper tier first so the two water droplets can visibly reach out and coalesce.
  */
-internal fun dockTabFadeCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.45f)
-internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0.08f, 0.78f)
-internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.14f, 0.84f)
-internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.30f, 1f)
+internal fun dockTabFadeCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.36f)
+internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0.04f, 0.76f)
+internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.24f, 0.86f)
+internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.42f, 1f)
 
 /**
  * 0f = full 4-tab dock + full-width Mini-Player stacked above it.

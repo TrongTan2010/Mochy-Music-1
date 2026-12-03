@@ -42,6 +42,26 @@ data class SoundCloudTrackItem(
     val durationMs: Long,
     val artworkUrl: String?,
     val playbackCount: Long = 0L,
+    val artistId: String? = null,
+    val artistAvatarUrl: String? = null,
+)
+
+data class SoundCloudArtistItem(
+    val id: String,
+    val username: String,
+    val fullName: String? = null,
+    val avatarUrl: String? = null,
+    val followersCount: Long = 0L,
+    val trackCount: Int = 0,
+    val verified: Boolean = false,
+    val city: String? = null,
+    val description: String? = null,
+)
+
+data class SoundCloudArtistProfile(
+    val artist: SoundCloudArtistItem,
+    val topTracks: List<SoundCloudTrackItem>,
+    val recentTracks: List<SoundCloudTrackItem>,
 )
 
 data class SoundCloudPlaylistItem(
@@ -320,6 +340,84 @@ class SoundCloudModule : SourceModule {
         val parsed = parseSearchTracks(resp.text)
         parsed.forEach { rememberDirectTrack(it) }
         return parsed.map { it.toPublicItem() }
+    }
+
+    /** Searches SoundCloud creators / artists (`/search/users`) by name or handle. */
+    suspend fun searchArtists(query: String, limit: Int = 15): List<SoundCloudArtistItem> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        var clientId = obtainClientId(forceRefresh = false) ?: return emptyList()
+        val url = "$ApiBase/search/users?q=${enc(q)}&client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1"
+        var resp = runCatching {
+            host.http(HttpRequest(withAuthQuery(url, includeAuth = true), headers = apiHeaders(includeAuth = true)))
+        }.getOrNull()
+
+        if (resp != null && (resp.code == 401 || resp.code == 403)) {
+            clientId = obtainClientId(forceRefresh = true) ?: return emptyList()
+            val retryUrl = "$ApiBase/search/users?q=${enc(q)}&client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1"
+            resp = runCatching {
+                host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false)))
+            }.getOrNull()
+        }
+        if (resp == null || !resp.ok) return emptyList()
+        return parseArtistCollection(resp.text)
+    }
+
+    /** Fetches artists followed by the signed-in SoundCloud account. */
+    suspend fun fetchFollowedArtists(limit: Int = 25): List<SoundCloudArtistItem> {
+        if (!isUserSignedIn()) return emptyList()
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val user = currentUser()?.takeIf { it.id.isNotBlank() } ?: fetchMeInternal(clientId) ?: return emptyList()
+        if (user.id.isBlank()) return emptyList()
+        val url = withAuthQuery("$ApiBase/users/${enc(user.id)}/followings?client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1", includeAuth = true)
+        val resp = runCatching {
+            host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
+        }.getOrNull() ?: return emptyList()
+        if (!resp.ok) return emptyList()
+        return parseArtistCollection(resp.text)
+    }
+
+    /** Fetches full SoundCloud artist profile details along with top tracks and recent uploads. */
+    suspend fun fetchArtistProfile(artistId: String, trackLimit: Int = 30): SoundCloudArtistProfile? {
+        val cleanId = artistId.trim()
+        if (cleanId.isEmpty()) return null
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return null
+
+        fun fetchWithRetry(buildUrl: (String) -> String): String? {
+            var resp = runCatching {
+                host.http(HttpRequest(withAuthQuery(buildUrl(clientId), includeAuth = true), headers = apiHeaders(includeAuth = true)))
+            }.getOrNull()
+            if (resp != null && (resp.code == 401 || resp.code == 403)) {
+                val refreshed = obtainClientId(forceRefresh = true) ?: return null
+                clientId = refreshed
+                resp = runCatching {
+                    host.http(HttpRequest(buildUrl(clientId), headers = apiHeaders(includeAuth = false)))
+                }.getOrNull()
+            }
+            return resp?.takeIf { it.ok }?.text
+        }
+
+        val userText = fetchWithRetry { cid -> "$ApiBase/users/${enc(cleanId)}?client_id=${enc(cid)}" }
+        val userObj = userText?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        val artist = userObj?.let { parseArtistObject(it) } ?: return null
+
+        val topText = fetchWithRetry { cid ->
+            "$ApiBase/users/${enc(cleanId)}/toptracks?client_id=${enc(cid)}&limit=15&linked_partitioning=1"
+        }
+        val recentText = fetchWithRetry { cid ->
+            "$ApiBase/users/${enc(cleanId)}/tracks?client_id=${enc(cid)}&limit=$trackLimit&linked_partitioning=1"
+        }
+
+        val topSc = topText?.let { parseSearchTracks(it) }.orEmpty()
+        val recentSc = recentText?.let { parseSearchTracks(it) }.orEmpty()
+        topSc.forEach { rememberDirectTrack(it) }
+        recentSc.forEach { rememberDirectTrack(it) }
+
+        return SoundCloudArtistProfile(
+            artist = artist,
+            topTracks = topSc.map { it.toPublicItem() },
+            recentTracks = recentSc.map { it.toPublicItem() },
+        )
     }
 
     suspend fun fetchTrendingTracks(limit: Int = 25): List<SoundCloudTrackItem> {
@@ -842,6 +940,8 @@ class SoundCloudModule : SourceModule {
         val artist = publisher?.string("artist")?.takeIf { it.isNotBlank() }
             ?: user?.string("username")?.takeIf { it.isNotBlank() }
             ?: "SoundCloud"
+        val artistId = (user?.get("id") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val artistAvatar = upgradeArtwork(user?.string("avatar_url"))
         val album = publisher?.string("album_title")?.takeIf { it.isNotBlank() }
         val trackAuth = obj.string("track_authorization")
         val artwork = upgradeArtwork(obj.string("artwork_url") ?: user?.string("avatar_url"))
@@ -859,6 +959,43 @@ class SoundCloudModule : SourceModule {
             trackAuthorization = trackAuth,
             artworkUrl = artwork,
             playbackCount = plays,
+            artistId = artistId,
+            artistAvatarUrl = artistAvatar,
+        )
+    }
+
+    private fun parseArtistCollection(text: String): List<SoundCloudArtistItem> {
+        val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyList()
+        val collection = root["collection"] as? JsonArray ?: return emptyList()
+        return collection.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            parseArtistObject(obj)
+        }
+    }
+
+    private fun parseArtistObject(obj: JsonObject): SoundCloudArtistItem? {
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val username = obj.string("username")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: obj.string("full_name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: obj.string("permalink")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val fullName = obj.string("full_name")?.trim()?.takeIf { it.isNotEmpty() && !it.equals(username, ignoreCase = true) }
+        val avatar = upgradeArtwork(obj.string("avatar_url"))
+        val followers = (obj["followers_count"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val tracks = ((obj["track_count"] as? JsonPrimitive)?.longOrNull ?: 0L).toInt().coerceAtLeast(0)
+        val verified = (obj["verified"] as? JsonPrimitive)?.booleanOrNull == true
+        val city = obj.string("city")?.trim()?.takeIf { it.isNotEmpty() }
+        val description = obj.string("description")?.trim()?.takeIf { it.isNotEmpty() }
+        return SoundCloudArtistItem(
+            id = id,
+            username = username,
+            fullName = fullName,
+            avatarUrl = avatar,
+            followersCount = followers,
+            trackCount = tracks,
+            verified = verified,
+            city = city,
+            description = description,
         )
     }
 
@@ -986,6 +1123,8 @@ class SoundCloudModule : SourceModule {
         val trackAuthorization: String?,
         val artworkUrl: String?,
         val playbackCount: Long,
+        val artistId: String? = null,
+        val artistAvatarUrl: String? = null,
     ) {
         fun toPublicItem() = SoundCloudTrackItem(
             id = catalog.id,
@@ -995,6 +1134,8 @@ class SoundCloudModule : SourceModule {
             durationMs = catalog.durationMs ?: 0L,
             artworkUrl = artworkUrl,
             playbackCount = playbackCount,
+            artistId = artistId,
+            artistAvatarUrl = artistAvatarUrl,
         )
     }
 
