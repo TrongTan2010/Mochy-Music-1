@@ -548,7 +548,8 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(autoUpdateCheck, autoUpdateDownload, autoUpdateWifiOnly, hideUpdateNotice) {
             if (autoUpdateCheck && getAutoUpdateCheckSetting(context)) {
-                delay(1800L)
+                LaunchGate.awaitIntro()
+                delay(3_500L)
                 val channel = com.mochyy.mochymusic.core.updater.updateChannel(context)
                 val release = com.mochyy.mochymusic.core.updater.getLatestRelease(channel).getOrNull()
                 val isAvailable = release != null &&

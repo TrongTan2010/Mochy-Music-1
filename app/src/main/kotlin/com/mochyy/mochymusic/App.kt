@@ -103,8 +103,9 @@ class App : Application(), SingletonImageLoader.Factory {
         com.mochyy.mochymusic.utils.NotRecommended.init(this)
 
         applicationScope.launch(Dispatchers.IO) {
-            // Wait until after the launch intro so this write transaction doesn't contend with Home's initial DB reads
+            // Wait until after the launch intro and initial Home render so this write transaction doesn't contend with Home's DB reads
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            kotlinx.coroutines.delay(2_500L)
             try {
                 musicDatabase.query { purgeTimestampArtists() }
             } catch (e: Exception) {
@@ -117,13 +118,13 @@ class App : Application(), SingletonImageLoader.Factory {
             observeSettingsChanges()
         }
 
-        // Pre-warm InnerTubeX & BotGuard PoToken off the main thread AFTER the launch intro settles
-        // so cold startup frames stay instant while the first played YouTube song loads quickly.
+        // Pre-warm InnerTubeX (off main thread) only after Home's first interactive frames have settled.
+        // PoToken WebView is intentionally NOT booted at startup: creating Chromium WebView runs on the
+        // main thread and freezes the UI, while VISIONOS plays YouTube without a PoToken (web fallback mints lazily).
         applicationScope.launch(Dispatchers.IO) {
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
-            kotlinx.coroutines.delay(1_200L)
-            launch { runCatching { com.mochyy.mochymusic.utils.YTPlayerUtils.preWarmInnerTubeX() } }
-            launch { runCatching { com.mochyy.mochymusic.utils.YTPlayerUtils.preWarmPoToken() } }
+            kotlinx.coroutines.delay(4_500L)
+            runCatching { com.mochyy.mochymusic.utils.YTPlayerUtils.preWarmInnerTubeX() }
         }
 
         applicationScope.launch(Dispatchers.IO) {
@@ -137,8 +138,9 @@ class App : Application(), SingletonImageLoader.Factory {
 
         applicationScope.launch(Dispatchers.IO) {
             // Local songs whose cover file was cleared away get it back from the song's own file.
-            // After the intro, so it doesn't share the disk with the first frames.
+            // Staggered after the intro so disk/DB scans never contend with Home's first frames.
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            kotlinx.coroutines.delay(3_500L)
             runCatching { com.mochyy.mochymusic.importer.LocalArtwork.repair(this@App, musicDatabase) }
                 .onFailure { Timber.w(it, "Repairing local covers failed") }
             // once: the cover every song of an album saved for itself becomes one shared file, and huge ones shrink

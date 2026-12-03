@@ -175,13 +175,11 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     val shown = pill.shown.value.coerceIn(0f, 1f)
     if (shown <= 0.005f) return@drawBehind
     val vel = abs(pill.dragVelocity.value).coerceIn(0f, 1.2f)
-    // Subtle crystal lens swell when held & dragged, capped cleanly inside the concentric inset
+    // Keep active / dragged pill at exact concentric inset bounds without zooming or expanding on press
     val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.0f)
-    val energy = (lift + stretch * 0.30f + vel * 0.22f).coerceIn(0f, 1.15f)
-    val growX = (lift * 2.2.dp.toPx() + stretch * 1.1.dp.toPx() + vel * 1.0.dp.toPx())
-    val growY = (lift * 1.4.dp.toPx() + stretch * 0.4.dp.toPx()).coerceIn(0f, 2.2.dp.toPx())
-    val topLeft = Offset(rect.left - growX, rect.top - growY)
-    val pillSize = Size(rect.width + growX * 2f, rect.height + growY * 2f)
+    val energy = (lift * 0.45f + stretch * 0.25f + vel * 0.18f).coerceIn(0f, 0.85f)
+    val topLeft = Offset(rect.left, rect.top)
+    val pillSize = Size(rect.width, rect.height)
     val cr = CornerRadius(pillSize.height / 2f)
 
     // 1. Neutral iOS 26 crystal frosted glass interior (clean translucent white, never muddy red)

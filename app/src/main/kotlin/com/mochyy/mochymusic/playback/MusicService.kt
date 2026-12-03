@@ -1192,9 +1192,10 @@ class MusicService :
             dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f).let { if (it < MinRestoredVolume) 1f else it },
         )
 
-        // Defer CastContext/MediaRouter init until after the launch intro lands so GMS Dynamite IPC never stalls cold start
+        // Defer CastContext/MediaRouter init until after Home has settled so GMS Dynamite IPC never janks cold start
         scope.launch {
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            delay(2_000L)
             if (isActive) initializeCast()
         }
 

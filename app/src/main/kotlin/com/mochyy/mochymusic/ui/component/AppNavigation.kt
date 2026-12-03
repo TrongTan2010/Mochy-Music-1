@@ -329,6 +329,13 @@ fun AppNavigationBar(
     val searchOrbInteractive by remember(collapseProgress, showCollapsedSearch) {
         androidx.compose.runtime.derivedStateOf { showCollapsedSearch && collapseProgress() >= 0.45f }
     }
+    // Skip composing/drawing hidden FrostedChromeGlass AGSL passes at rest so startup runs 1 glass shader instead of 3
+    val showExpandedCapsule by remember(collapseProgress) {
+        androidx.compose.runtime.derivedStateOf { collapseProgress() < 0.98f }
+    }
+    val showCollapsedOrbs by remember(collapseProgress) {
+        androidx.compose.runtime.derivedStateOf { collapseProgress() > 0.02f }
+    }
 
     val density = LocalDensity.current
     val customDockCorner = UiCustomTheme.dockCornerDp.dp
@@ -347,39 +354,19 @@ fun AppNavigationBar(
         label = "search_orb_lit",
     )
 
-    val stageHInset = 14.dp
-    val stageVInset = 11.dp
-
     Box(modifier = modifier.fillMaxWidth()) {
-        // Unclipped foreground optical lens stage around the 4-tab capsule:
-        // gives the lifted magnifying Liquid Glass droplet 11dp vertical & 14dp horizontal room
-        // to overflow above/below the dock and refract the actual tab icons, text, and borders.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                .padding(start = 22.dp - stageHInset, end = 22.dp - stageHInset)
-                .offset(y = 8.dp - stageVInset)
-                .height(NavBarHeight + stageVInset * 2)
-                .navPillLensOverlay(
-                    pill = pill,
-                    tabCount = tabCount,
-                    horizontalStageInset = stageHInset,
-                    verticalStageInset = stageVInset,
-                    rowPadding = NavRowPadding,
-                    enabled = { collapseProgress() < 0.25f },
-                )
-        ) {
         // Unified 4-Tab Crystal Liquid Glass Capsule: spans full width when expanded, shrinks smoothly
         // toward the left 58dp orb on scroll and hands off seamlessly to the true spherical Left Orb.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(horizontal = stageHInset)
-                .fillMaxWidth()
-                .height(NavBarHeight)
-                .press3D(maxTilt = 2.0f, pressedScale = 0.99f, enabled = tabsInteractive)
+        // No press magnification/zoom lens: keeps taps crisp and saves an extra RenderEffect pass.
+        if (showExpandedCapsule) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+                    .padding(start = 22.dp, end = 22.dp, top = 8.dp)
+                    .height(NavBarHeight)
+                    .press3D(maxTilt = 2.0f, pressedScale = 0.99f, enabled = tabsInteractive)
                 .graphicsLayer {
                     val raw = collapseProgress()
                     val c = raw.coerceIn(0f, 1f)
@@ -480,10 +467,12 @@ fun AppNavigationBar(
                     )
                 }
             }
-        }
+            }
         }
 
-        // Sibling overlay container for the 2 collapsed spherical Liquid Glass orbs at exact capsule coordinates
+        // Sibling overlay container for the 2 collapsed spherical Liquid Glass orbs at exact capsule coordinates.
+        // Only composed once the dock begins collapsing so startup doesn't run 2 extra invisible AGSL glass shaders.
+        if (showCollapsedOrbs) {
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -512,12 +501,7 @@ fun AppNavigationBar(
                     scaleY = s
                     translationX = (1f - vis) * 6.dp.toPx()
                 }
-                .liquidGlassPress(
-                    expandedScale = 1.06f,
-                    maxTilt = 3.5f,
-                    cornerRadiusFraction = 0.5f,
-                    enabled = orbClickable,
-                )
+                .pressBounce(orbInteractionSource, pressedScale = 0.94f)
                 .dockOrbExpandSwipe(
                     enabled = orbClickable,
                     inwardSign = 1f,
@@ -584,12 +568,7 @@ fun AppNavigationBar(
                         // Detaches smoothly outward from the right end of the 4-tab bar and glides back to fuse on expand
                         translationX = (1f - vis) * (-28.dp.toPx())
                     }
-                    .liquidGlassPress(
-                        expandedScale = 1.06f,
-                        maxTilt = 3.5f,
-                        cornerRadiusFraction = 0.5f,
-                        enabled = searchOrbInteractive,
-                    )
+                    .pressBounce(searchInteractionSource, pressedScale = 0.94f)
                     .dockOrbExpandSwipe(
                         enabled = searchOrbInteractive,
                         inwardSign = -1f,
@@ -674,6 +653,7 @@ fun AppNavigationBar(
                     )
                 }
             }
+        }
         }
         }
     }
@@ -770,12 +750,10 @@ internal fun RowScope.NavTab(
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
                     val t = lit.value.coerceIn(0f, 1.05f)
-                    val lens = if (pill != null && tabIndex >= 0) pill.focusOf(tabIndex) else 0f
-                    // Subtle lift so icons don't double-magnify under the foreground optical AGSL glass lens
-                    val s = (1f + 0.035f * t) * (1f + 0.03f * lens)
+                    val s = 1f + 0.03f * t
                     scaleX = s
                     scaleY = s
-                    translationY = -0.8.dp.toPx() * t - 0.8.dp.toPx() * lens
+                    translationY = -0.6.dp.toPx() * t
                 }
         ) {
             if (screen == Screens.Library) {

@@ -119,25 +119,22 @@ half4 main(float2 fragCoord) {
     if (pillShown > 0.01 && pill.z > pill.x + 2.0 && pill.w > pill.y + 2.0) {
         float2 pc = (pill.xy + pill.zw) * 0.5;
         float2 pb = max((pill.zw - pill.xy) * 0.5, float2(2.0));
-        float lift = clamp(pillLift, 0.0, 1.25);
-        pb = pb + float2(2.4 * max(density, 1.0) * lift, 1.5 * max(density, 1.0) * lift);
         float pr = min(pb.x, pb.y);
         float2 pLocal = fragCoord - pc;
         float pd = sdRoundedBox(pLocal, pb, pr);
         float pEdge = max(-pd, 0.0);
-        // Fade out the background resting pill as the foreground magnifying glass lens lifts over the tabs
-        float restWeight = clamp(1.0 - lift * 1.45, 0.0, 1.0);
-        pillMask = (1.0 - smoothstep(-1.0, 1.0, pd)) * clamp(pillShown, 0.0, 1.0) * restWeight;
+        // Keep active / dragged pill cleanly visible at exact bounds (no zoom or expansion on press)
+        pillMask = (1.0 - smoothstep(-1.0, 1.0, pd)) * clamp(pillShown, 0.0, 1.0);
 
         if (pillMask > 0.005) {
             float2 pn = sdfNormal(pLocal, pb, pr);
-            float pBevelW = clamp(12.0 * max(density, 1.0), 7.0, pr);
+            float pBevelW = clamp(10.0 * max(density, 1.0), 6.0, pr);
             float pBevelT = clamp(1.0 - pEdge / max(pBevelW, 1.0), 0.0, 1.0);
             float pDome = pow(pBevelT, 1.5);
-            // Real optical convex magnification inside the active tab droplet + curved edge refraction
-            float mag = (0.16 + 0.14 * lift) * refractAmt;
-            pillShift = (-pLocal * mag + pn * (pDome * 11.0 * max(density, 1.0) * refractAmt)) * pillMask;
-            pillRim = smoothstep(3.0 * max(density, 1.0), 0.0, pEdge) * pillMask;
+            // Subtle edge refraction inside the active tab pill without magnifying on press
+            float mag = 0.08 * refractAmt;
+            pillShift = (-pLocal * mag + pn * (pDome * 8.0 * max(density, 1.0) * refractAmt)) * pillMask;
+            pillRim = smoothstep(2.8 * max(density, 1.0), 0.0, pEdge) * pillMask;
             float pTop = clamp(dot(pn, normalize(float2(-0.30, -0.95))), 0.0, 1.0);
             float pBot = clamp(dot(pn, normalize(float2(0.25, 0.96))), 0.0, 1.0);
             pillTopSpec = pillRim * (0.40 + 0.56 * pTop + 0.28 * pBot);
@@ -344,12 +341,11 @@ internal object BuiltInLiquidGlass {
 
     private val staticFallback = SkinGlassFallback(sheen = 0.14f)
 
-    /** Pre-compiles or transpiles the Liquid Glass shaders on a background thread so cold start never stalls the first frame. */
+    /** Pre-compiles or transpiles the Liquid Glass shader on a background thread so cold start never stalls the first frame. */
     fun warmUp(scope: kotlinx.coroutines.CoroutineScope) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 compiledNativeShader
-                navPillLensShader
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 compiledFallbackShader
             }

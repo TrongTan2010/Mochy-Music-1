@@ -31,7 +31,7 @@ extensions.configure<ApplicationExtension> {
         val baseVersionCode = 83
         val ciRunNumber = System.getenv("CI_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 } ?: 0
         versionCode = baseVersionCode + ciRunNumber
-        versionName = "1.2.1"
+        versionName = "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
