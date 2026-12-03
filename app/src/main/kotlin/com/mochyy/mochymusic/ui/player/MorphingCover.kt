@@ -294,9 +294,9 @@ private fun coverTravel(p: Float, growLate: Boolean): Float {
     val c = p.coerceIn(0f, 1f)
     val inv = 1f - c
     return if (growLate) {
-        1f - kotlin.math.pow(inv.toDouble(), 2.1).toFloat()
+        1f - Math.pow(inv.toDouble(), 2.1).toFloat()
     } else {
-        1f - kotlin.math.pow(inv.toDouble(), 1.75).toFloat()
+        1f - Math.pow(inv.toDouble(), 1.75).toFloat()
     }
 }
 
