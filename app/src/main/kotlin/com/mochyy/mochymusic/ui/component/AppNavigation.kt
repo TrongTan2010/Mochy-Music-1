@@ -277,7 +277,7 @@ fun AppNavigationBar(
     collapseProgress: () -> Float = { 0f },
     /** Swiping down directly on the expanded 4-tab dock collapses it into the 2 Liquid Glass orbs */
     onCollapseDock: () -> Unit = {},
-    /** Tapping or swiping up/inward on the collapsed orbs expands the 4-tab dock back open */
+    /** Swiping up/inward on the collapsed orbs expands the 4-tab dock back open */
     onExpandDock: () -> Unit = {},
     /** When true, scrolling down shows [Home Orb] [Music Pill] [Search Orb]; when false, [Dock Orb] [Music Pill] */
     showCollapsedSearch: Boolean = true,
@@ -345,7 +345,6 @@ fun AppNavigationBar(
     val dockShapeToggle = remember { booleanArrayOf(false) }
 
     val searchInteractionSource = remember { MutableInteractionSource() }
-    val orbInteractionSource = remember { MutableInteractionSource() }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isOnSearch = selectedTabRoute == Screens.Search.route
     val searchLit = animateFloatAsState(
@@ -501,7 +500,6 @@ fun AppNavigationBar(
                     scaleY = s
                     translationX = (1f - vis) * 6.dp.toPx()
                 }
-                .pressBounce(orbInteractionSource, pressedScale = 0.94f)
                 .dockOrbExpandSwipe(
                     enabled = orbClickable,
                     inwardSign = 1f,
@@ -517,19 +515,7 @@ fun AppNavigationBar(
                     if (moduleGlass?.outline != false) {
                         drawChromeOutline(Offset.Zero, size, cornerRadius = size.height / 2f)
                     }
-                }
-                .then(
-                    if (orbClickable) {
-                        Modifier.clickable(
-                            interactionSource = orbInteractionSource,
-                            indication = null,
-                            onClick = {
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                onExpandDock()
-                            },
-                        )
-                    } else Modifier
-                ),
+                },
         ) {
             FrostedChromeGlass(
                 state = glassState,
