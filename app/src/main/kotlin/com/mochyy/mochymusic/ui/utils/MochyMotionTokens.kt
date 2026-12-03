@@ -112,10 +112,10 @@ object MochyMotionTokens {
         stiffness = 380f,
     )
 
-    /** Fluid scroll/swipe dock collapse morph spring between 4-tab capsule and 2 orbs + compact Mini-Player. */
+    /** iOS 27 scroll/tap dock collapse spring between Full Dock (0f) and Mini Dock + inline Mini-Player (1f). */
     val DockCollapseSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.80f,
-        stiffness = 250f,
+        stiffness = 400f,
         visibilityThreshold = 0.0005f,
     )
 

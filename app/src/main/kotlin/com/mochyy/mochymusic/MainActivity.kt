@@ -1094,9 +1094,11 @@ class MainActivity : ComponentActivity() {
                             )
                             var dockCollapsed by remember { mutableStateOf(false) }
                             val dockScrollAccum = remember { floatArrayOf(0f) }
+                            val lastDockToggleMs = remember { longArrayOf(0L) }
                             LaunchedEffect(currentRoute) {
                                 dockCollapsed = false
                                 dockScrollAccum[0] = 0f
+                                lastDockToggleMs[0] = 0L
                             }
                             val dockCollapseState = animateFloatAsState(
                                 targetValue = if (
@@ -1104,31 +1106,49 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.progress <= 0.01f &&
                                     wideBar == null
                                 ) 1f else 0f,
-                                // Elastic iOS 27 dock morph spring with 120ms crossfade fallback on reduced motion
+                                // iOS 27 synchronized dock morph spring (damping=0.80, stiffness=400)
                                 animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
                                     com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockCollapseSpring,
                                 ),
                                 label = "dockScrollCollapse",
                             )
                             val dockCollapseProvider = remember(dockCollapseState) { { dockCollapseState.value } }
-                            val dockCollapseScrollConnection = remember(density, dockScrollAccum) {
-                                val collapseThresholdPx = with(density) { 36.dp.toPx() }
-                                val expandThresholdPx = with(density) { 20.dp.toPx() }
+                            val dockCollapseScrollConnection = remember(density, dockScrollAccum, lastDockToggleMs) {
+                                val collapseThresholdPx = with(density) { 22.dp.toPx() }
+                                val expandThresholdPx = with(density) { 24.dp.toPx() }
+                                val toggleDebounceMs = 220L
                                 object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                                     override fun onPreScroll(
                                         available: androidx.compose.ui.geometry.Offset,
                                         source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
                                     ): androidx.compose.ui.geometry.Offset {
+                                        // Only react to active finger scrolling so fling/overscroll bounce never flickers the dock
+                                        if (source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                                            return androidx.compose.ui.geometry.Offset.Zero
+                                        }
                                         val dy = available.y
+                                        if (dy == 0f) return androidx.compose.ui.geometry.Offset.Zero
+                                        val now = android.os.SystemClock.uptimeMillis()
                                         if (dy < 0f) {
-                                            // Require deliberate user scroll to collapse so residual fling momentum never collapses on route switches
-                                            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
-                                                dockScrollAccum[0] = if (dockScrollAccum[0] > 0f) dy else dockScrollAccum[0] + dy
-                                                if (dockScrollAccum[0] < -collapseThresholdPx) dockCollapsed = true
+                                            dockScrollAccum[0] = if (dockScrollAccum[0] > 0f) dy else dockScrollAccum[0] + dy
+                                            if (!dockCollapsed &&
+                                                dockScrollAccum[0] < -collapseThresholdPx &&
+                                                now - lastDockToggleMs[0] >= toggleDebounceMs
+                                            ) {
+                                                dockCollapsed = true
+                                                dockScrollAccum[0] = 0f
+                                                lastDockToggleMs[0] = now
                                             }
-                                        } else if (dy > 0f) {
+                                        } else {
                                             dockScrollAccum[0] = if (dockScrollAccum[0] < 0f) dy else dockScrollAccum[0] + dy
-                                            if (dockScrollAccum[0] > expandThresholdPx) dockCollapsed = false
+                                            if (dockCollapsed &&
+                                                dockScrollAccum[0] > expandThresholdPx &&
+                                                now - lastDockToggleMs[0] >= toggleDebounceMs
+                                            ) {
+                                                dockCollapsed = false
+                                                dockScrollAccum[0] = 0f
+                                                lastDockToggleMs[0] = now
+                                            }
                                         }
                                         return androidx.compose.ui.geometry.Offset.Zero
                                     }

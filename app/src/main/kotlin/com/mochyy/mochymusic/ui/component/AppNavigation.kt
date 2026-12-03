@@ -69,6 +69,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp as floatLerp
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
@@ -382,8 +383,8 @@ fun AppNavigationBar(
                     val fullW = size.width
                     val fullH = size.height
                     val orbPx = DockOrbSize.toPx()
-                    val targetW = (fullW + (orbPx - fullW) * wT).coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
-                    val targetH = (fullH + (orbPx - fullH) * wT).coerceIn(orbPx, fullH.coerceAtLeast(orbPx))
+                    val targetW = floatLerp(fullW, orbPx, wT).coerceIn(orbPx, fullW.coerceAtLeast(orbPx))
+                    val targetH = floatLerp(fullH, orbPx, wT).coerceIn(orbPx, fullH.coerceAtLeast(orbPx))
                     val topPx = (fullH - targetH) / 2f
                     val cornerPx = minOf(targetH / 2f, customDockCorner.toPx())
 
@@ -396,8 +397,8 @@ fun AppNavigationBar(
                     shape = nextShape
                     clip = true
 
-                    // Crossfade capsule out smoothly as the spherical Left Orb takes over at CenterStart
-                    alpha = (1f - ((c - 0.50f) / 0.30f).coerceIn(0f, 1f))
+                    // Crossfade capsule out seamlessly once it has narrowed into the 58dp Mini Dock orb
+                    alpha = 1f - smoothDockPhase(c, 0.62f, 0.84f)
 
                     shadowElevation = if (moduleGlass?.shadow == false) 0f else 18.dp.toPx() * (1f - c)
                     ambientShadowColor = Color.Black.copy(alpha = 0.48f)
@@ -409,8 +410,8 @@ fun AppNavigationBar(
                         val c = collapseProgress().coerceIn(0f, 1f)
                         val wT = dockWidthCollapseT(c)
                         val orbPx = DockOrbSize.toPx()
-                        val w = (size.width + (orbPx - size.width) * wT).coerceIn(orbPx, size.width.coerceAtLeast(orbPx))
-                        val h = (size.height + (orbPx - size.height) * wT).coerceIn(orbPx, size.height.coerceAtLeast(orbPx))
+                        val w = floatLerp(size.width, orbPx, wT).coerceIn(orbPx, size.width.coerceAtLeast(orbPx))
+                        val h = floatLerp(size.height, orbPx, wT).coerceIn(orbPx, size.height.coerceAtLeast(orbPx))
                         val top = (size.height - h) / 2f
                         val outlineR = minOf(h / 2f, customDockCorner.toPx())
                         drawChromeOutline(Offset(0f, top), Size(w, h), cornerRadius = outlineR)
@@ -424,29 +425,22 @@ fun AppNavigationBar(
                 accentWash = accentWash,
                 modifier = Modifier.fillMaxSize(),
                 pill = { barSize ->
-                    if (collapseProgress() < 0.28f) {
-                        pill.forGlass(barSize, with(density) { NavRowPadding.toPx() }, tabCount, density)
+                    val c = collapseProgress().coerceIn(0f, 1f)
+                    val pillVis = 1f - dockTabFadeCollapseT(c)
+                    if (pillVis > 0.01f) {
+                        pill.forGlass(barSize, with(density) { NavRowPadding.toPx() }, tabCount, density)?.let { p ->
+                            ChromePill(p.rect, p.shown * pillVis, p.lift)
+                        }
                     } else null
                 },
             )
 
-            // Expanded 4-tab row: compresses gently toward the left orb as the dock splits
+            // Expanded 4-tab row: inactive tabs & labels fade/scale cleanly in 0..0.45 while the active icon glides into the Mini Dock orb
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val c = collapseProgress().coerceIn(0f, 1f)
-                        val t = (c / 0.38f).coerceIn(0f, 1f)
-                        val eased = t * t * (3f - 2f * t)
-                        alpha = 1f - eased
-                        val s = 1f - 0.14f * eased
-                        scaleX = s
-                        scaleY = s
-                        translationX = -10.dp.toPx() * eased
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.14f, 0.5f)
-                    }
                     .padding(horizontal = NavRowPadding)
-                    .navHighlight(pill, tabCount) { collapseProgress() < 0.28f && moduleGlass?.drawsPill != true }
+                    .navHighlight(pill, tabCount) { collapseProgress() < 0.42f && moduleGlass?.drawsPill != true }
                     .navPillDrag(
                         pill = pill,
                         tabCount = tabCount,
@@ -472,6 +466,8 @@ fun AppNavigationBar(
                         showLabel = !slimNav,
                         pill = pill,
                         tabIndex = index,
+                        collapseProgress = collapseProgress,
+                        isMiniOrbHero = screen == leftOrbScreen,
                     )
                 }
             }
@@ -500,18 +496,20 @@ fun AppNavigationBar(
                 .graphicsLayer {
                     val raw = collapseProgress()
                     val c = raw.coerceIn(0f, 1f)
-                    val t = ((c - 0.34f) / 0.46f).coerceIn(0f, 1f)
-                    val vis = t * t * (3f - 2f * t)
+                    val vis = smoothDockPhase(c, 0.52f, 0.82f)
                     val bounce = (raw - 1f).coerceIn(-0.08f, 0.12f)
                     alpha = vis
-                    val s = (0.82f + 0.18f * vis + 0.20f * bounce).coerceIn(0.78f, 1.06f)
+                    val s = (floatLerp(0.92f, 1f, vis) + 0.16f * bounce).coerceIn(0.88f, 1.06f)
                     scaleX = s
                     scaleY = s
-                    translationX = (1f - vis) * 6.dp.toPx()
                 }
                 .liquidOrbRubberStretch(
                     enabled = orbClickable,
                     absorbTap = true,
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onExpandDock()
+                    },
                 )
                 .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                 .clip(NavBarShape)
@@ -674,6 +672,8 @@ internal fun RowScope.NavTab(
     pill: NavPillState? = null,
     tabIndex: Int = -1,
     enabled: Boolean = true,
+    collapseProgress: () -> Float = { 0f },
+    isMiniOrbHero: Boolean = false,
 ) {
     val viewConfiguration = LocalViewConfiguration.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -713,6 +713,24 @@ internal fun RowScope.NavTab(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
+            .graphicsLayer {
+                val c = collapseProgress().coerceIn(0f, 1f)
+                if (c <= 0.001f) return@graphicsLayer
+                if (isMiniOrbHero && tabIndex >= 0) {
+                    // Glide the active hero icon smoothly from its tab slot directly to the 58dp Mini Dock orb center
+                    val wT = dockWidthCollapseT(c)
+                    val orbCenterInRow = DockOrbSize.toPx() * 0.5f - NavRowPadding.toPx()
+                    val slotCenterInRow = (tabIndex + 0.5f) * size.width
+                    translationX = (orbCenterInRow - slotCenterInRow) * wT
+                } else {
+                    // Inactive tabs fade out and shrink cleanly (1f -> 0.8f) during 0f..0.45f before capsule narrows
+                    val fadeT = dockTabFadeCollapseT(c)
+                    alpha = 1f - fadeT
+                    val s = floatLerp(1f, 0.80f, fadeT)
+                    scaleX = s
+                    scaleY = s
+                }
+            }
             .pressBounce(interactionSource, pressedScale = MochyMotionTokens.TactilePressedScale)
             .then(
                 if (enabled) {
@@ -736,10 +754,15 @@ internal fun RowScope.NavTab(
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
                     val t = lit.value.coerceIn(0f, 1.05f)
-                    val s = 1f + 0.03f * t
+                    val c = collapseProgress().coerceIn(0f, 1f)
+                    val fadeT = if (isMiniOrbHero) dockTabFadeCollapseT(c) else 0f
+                    // Active icon centers vertically as its label fades and scales subtly toward the 23dp orb icon
+                    val heroGrow = if (isMiniOrbHero) floatLerp(1f, 1.12f, dockWidthCollapseT(c)) else 1f
+                    val s = (1f + 0.03f * t) * heroGrow
                     scaleX = s
                     scaleY = s
-                    translationY = -0.6.dp.toPx() * t
+                    val centerShiftY = if (isMiniOrbHero && showLabel) 6.dp.toPx() * fadeT else 0f
+                    translationY = -0.6.dp.toPx() * t + centerShiftY
                 }
         ) {
             if (screen == Screens.Library) {
@@ -753,21 +776,34 @@ internal fun RowScope.NavTab(
                     text = labelText,
                     isSelected = isSelected,
                     lit = combinedLit,
+                    collapseProgress = collapseProgress,
                 )
             }
         }
     }
 }
 
-/** Draw-phase label crossfade so dock scrubbing never triggers composition on NavTab labels. */
+/** Draw-phase label crossfade & first-half collapse fade/scale (0f..0.45f) with zero recompositions. */
 @Composable
 private fun TabLabel(
     text: String,
     isSelected: Boolean,
     lit: () -> Float,
+    collapseProgress: () -> Float = { 0f },
 ) {
     val weight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-    Box(contentAlignment = Alignment.Center) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.graphicsLayer {
+            val c = collapseProgress().coerceIn(0f, 1f)
+            if (c <= 0.001f) return@graphicsLayer
+            val fadeT = dockTabFadeCollapseT(c)
+            alpha = 1f - fadeT
+            val s = floatLerp(1f, 0.80f, fadeT)
+            scaleX = s
+            scaleY = s
+        },
+    ) {
         Text(
             text = text,
             fontSize = 10.sp,
@@ -850,9 +886,11 @@ private fun TabIcons(
 private fun Modifier.liquidOrbRubberStretch(
     enabled: Boolean,
     absorbTap: Boolean,
+    onTap: (() -> Unit)? = null,
 ): Modifier {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val currentOnTap by androidx.compose.runtime.rememberUpdatedState(onTap)
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
     val press = remember { Animatable(0f) }
@@ -915,6 +953,7 @@ private fun Modifier.liquidOrbRubberStretch(
                     var totalDy = 0f
                     var dragged = false
                     var ticked = false
+                    var releasedCleanly = false
 
                     try {
                         while (true) {
@@ -922,6 +961,7 @@ private fun Modifier.liquidOrbRubberStretch(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
                                 if (absorbTap || dragged) change.consume()
+                                releasedCleanly = true
                                 break
                             }
                             if (!stretchOn) {
@@ -956,6 +996,9 @@ private fun Modifier.liquidOrbRubberStretch(
                         }
                     } finally {
                         releaseSpring()
+                    }
+                    if (releasedCleanly && !dragged) {
+                        currentOnTap?.invoke()
                     }
                 }
             } finally {

@@ -75,20 +75,23 @@ val DockOrbSize = 58.dp
 val DockOrbGap = 8.dp
 val DockOrbClearance = DockOrbSize + DockOrbGap
 
-private fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
+internal fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
     val t = ((c - start) / (end - start)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
 
 /**
- * Continuous overlapping liquid dock collapse choreography:
- * - Collapsing (0 -> 1): 4-tab dock smoothly splits into orbs (0..0.62) while Mini-Player narrows
- *   in lockstep (0.08..0.72) and glides smoothly down into the center slot (0.22..1.0) without a jerky pause.
- * - Expanding  (1 -> 0): Mini-Player lifts out while both orbs glide inward and fuse back into the 4-tab bar.
+ * Synchronized single-progress (`collapseProgress`: 0f Full Dock -> 1f Mini Dock) choreography:
+ * - Inactive tabs & all labels fade/scale (alpha 1->0, scale 1->0.8) during the first half (0..0.45),
+ *   and smoothly reappear during the second half of expanding (expand 0.55..1.0) so text is never cramped.
+ * - Full Dock capsule shrinks smoothly toward the bottom-left Mini Dock orb (0.08..0.78).
+ * - Mini-Player narrows horizontally (0.14..0.84) and drops inline beside the Mini Dock (0.30..1.0);
+ *   on expand (1->0), Mini-Player lifts back to the upper tier first a beat ahead of the dock widening.
  */
-internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.62f)
-internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.08f, 0.72f)
-internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.22f, 1f)
+internal fun dockTabFadeCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.45f)
+internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0.08f, 0.78f)
+internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.14f, 0.84f)
+internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.30f, 1f)
 
 /**
  * 0f = full 4-tab dock + full-width Mini-Player stacked above it.
