@@ -571,6 +571,15 @@ fun BottomSheet(
                             detectSheetDrag(
                                 // the sideways video mode reads to us turned a quarter: its scrolls look like swipes, so it gets them all
                                 enabled = { state.progress <= 0.5f || currentDragsWhenOpen() },
+                                // Ignore drags starting outside the visible mini-player pill (e.g. over the collapsed dock orbs)
+                                canStart = { pos ->
+                                    !state.isCollapsed || (
+                                        pos.x >= sheetClipShape.left &&
+                                        pos.x <= size.width - sheetClipShape.right &&
+                                        pos.y >= 0f &&
+                                        pos.y <= sheetClipShape.visibleHeight
+                                    )
+                                },
                                 // open, the lists and sliders inside get the first word: a slanted scroll is theirs
                                 slopScale = { if (state.progress > 0.5f) OpenSheetSlopScale else 1f },
                                 onDragStart = { start ->
@@ -879,6 +888,7 @@ private const val OpenSheetSlopScale = 2f
 // like detectDragGestures, but it gives way: a drag a list or slider inside already took stays theirs, and it waits longer so a slanted scroll starts the list
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectSheetDrag(
     enabled: () -> Boolean,
+    canStart: (Offset) -> Boolean = { true },
     slopScale: () -> Float,
     onDragStart: (Offset) -> Unit,
     onDrag: (androidx.compose.ui.input.pointer.PointerInputChange, Offset) -> Unit,
@@ -886,7 +896,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectSh
     onDragCancel: () -> Unit,
 ) = awaitEachGesture {
     val down = awaitFirstDown(requireUnconsumed = false)
-    if (!enabled()) return@awaitEachGesture
+    if (!enabled() || !canStart(down.position)) return@awaitEachGesture
     val slop = viewConfiguration.touchSlop * slopScale()
     var total = Offset.Zero
     var started: androidx.compose.ui.input.pointer.PointerInputChange? = null

@@ -10,10 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -500,13 +497,23 @@ fun AppNavigationBar(
                     scaleY = s
                     translationX = (1f - vis) * 6.dp.toPx()
                 }
-                .dockOrbExpandSwipe(
-                    enabled = orbClickable,
-                    inwardSign = 1f,
-                    onExpand = {
-                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                        onExpandDock()
-                    },
+                .then(
+                    // Absorb touches on the collapsed left orb so taps never pass through to the list or
+                    // BottomSheet behind it and accidentally expand the dock; do NOT attach when hidden.
+                    if (orbClickable) {
+                        Modifier.pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) break
+                                }
+                            }
+                        }
+                    } else Modifier
                 )
                 .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                 .clip(NavBarShape)
@@ -555,14 +562,6 @@ fun AppNavigationBar(
                         translationX = (1f - vis) * (-28.dp.toPx())
                     }
                     .pressBounce(searchInteractionSource, pressedScale = 0.94f)
-                    .dockOrbExpandSwipe(
-                        enabled = searchOrbInteractive,
-                        inwardSign = -1f,
-                        onExpand = {
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                            onExpandDock()
-                        },
-                    )
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                     .clip(NavBarShape)
                     .drawWithContent {
@@ -829,54 +828,5 @@ private fun TabIcons(
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
         )
-    }
-}
-
-/**
- * Lets the user swipe UP or INWARD on either collapsed Liquid Glass orb ([inwardSign] = +1f on left orb,
- * -1f on right orb) to smoothly expand the full 4-tab dock back open without blocking normal taps or
- * [liquidGlassPress] jelly stretch feedback.
- */
-@Composable
-private fun Modifier.dockOrbExpandSwipe(
-    enabled: Boolean,
-    inwardSign: Float,
-    onExpand: () -> Unit,
-): Modifier {
-    // Do NOT attach a PointerInputModifierNode when the collapsed orb is hidden, otherwise
-    // Compose sibling hit-testing intercepts touches over the left/right tabs of the expanded dock!
-    if (!enabled) return this
-    val expand by androidx.compose.runtime.rememberUpdatedState(onExpand)
-    return pointerInput(inwardSign) {
-        val upThresholdPx = 24.dp.toPx()
-        val inwardThresholdPx = 28.dp.toPx()
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var totalDx = 0f
-            var totalDy = 0f
-            var expanded = false
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) {
-                    if (expanded) change.consume()
-                    break
-                }
-                if (expanded) {
-                    change.consume()
-                    continue
-                }
-                val d = change.positionChange()
-                totalDx += d.x
-                totalDy += d.y
-                val swipedUp = totalDy < -upThresholdPx && (-totalDy) > abs(totalDx) * 1.1f
-                val swipedInward = (totalDx * inwardSign) > inwardThresholdPx && abs(totalDx) > abs(totalDy) * 1.1f
-                if (swipedUp || swipedInward) {
-                    expanded = true
-                    change.consume()
-                    expand()
-                }
-            }
-        }
     }
 }
