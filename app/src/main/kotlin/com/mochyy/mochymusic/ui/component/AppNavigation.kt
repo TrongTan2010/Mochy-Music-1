@@ -2,6 +2,7 @@
 
 package com.mochyy.mochymusic.ui.component
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -10,7 +11,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -497,23 +509,9 @@ fun AppNavigationBar(
                     scaleY = s
                     translationX = (1f - vis) * 6.dp.toPx()
                 }
-                .then(
-                    // Absorb touches on the collapsed left orb so taps never pass through to the list or
-                    // BottomSheet behind it and accidentally expand the dock; do NOT attach when hidden.
-                    if (orbClickable) {
-                        Modifier.pointerInput(Unit) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                down.consume()
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    change.consume()
-                                    if (!change.pressed) break
-                                }
-                            }
-                        }
-                    } else Modifier
+                .liquidOrbRubberStretch(
+                    enabled = orbClickable,
+                    absorbTap = true,
                 )
                 .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                 .clip(NavBarShape)
@@ -561,7 +559,10 @@ fun AppNavigationBar(
                         // Detaches smoothly outward from the right end of the 4-tab bar and glides back to fuse on expand
                         translationX = (1f - vis) * (-28.dp.toPx())
                     }
-                    .pressBounce(searchInteractionSource, pressedScale = 0.94f)
+                    .liquidOrbRubberStretch(
+                        enabled = searchOrbInteractive,
+                        absorbTap = false,
+                    )
                     .then(if (moduleGlass?.shadow == false) Modifier else Modifier.dropShadow(NavBarShape, ChromeShadow))
                     .clip(NavBarShape)
                     .drawWithContent {
@@ -829,4 +830,149 @@ private fun TabIcons(
                 }
         )
     }
+}
+
+/**
+ * iOS 26/27 Liquid Glass rubber-band stretch & elastic spring rebound for the collapsed
+ * Home and Search circular orbs.
+ *
+ * - Pure GPU [graphicsLayer] transforms (translation, area-preserving squash/stretch, subtle 3D tilt):
+ *   zero recompositions per drag frame and zero extra RenderEffect passes.
+ * - Plain tap applies a subtle 4% press-in (never zooms/enlarges on tap).
+ * - Swiping/pulling stretches the glass droplet with logarithmic rubber-band resistance, ticks
+ *   haptically past 55% pull, and springs elastically back to rest on release.
+ * - When [absorbTap] is true (collapsed Left Home orb), all touches are consumed so taps never leak
+ *   through to lists or BottomSheet behind the orb. When false (collapsed Right Search orb), clean
+ *   taps still pass to [clickable] while deliberate drags cancel the click and stretch the orb.
+ * - Attaches no [pointerInput] node when [enabled] is false so hidden orbs never intercept the 4-tab bar.
+ */
+@Composable
+private fun Modifier.liquidOrbRubberStretch(
+    enabled: Boolean,
+    absorbTap: Boolean,
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
+    val press = remember { Animatable(0f) }
+
+    val interactionModifier = if (enabled) {
+        Modifier.pointerInput(absorbTap) {
+            val maxPullXPx = 12.dp.toPx()
+            val maxPullYPx = 10.dp.toPx()
+            val resistPx = 42.dp.toPx()
+            val dragSlop = viewConfiguration.touchSlop * 0.65f
+            val pass = if (absorbTap) PointerEventPass.Main else PointerEventPass.Initial
+
+            fun rubber(delta: Float, maxPull: Float): Float {
+                val mag = abs(delta)
+                return sign(delta) * maxPull * (1f - 1f / (1f + mag / resistPx))
+            }
+
+            var animX: Job? = null
+            var animY: Job? = null
+            var animPress: Job? = null
+
+            fun cancelAnims() {
+                animX?.cancel()
+                animY?.cancel()
+                animPress?.cancel()
+            }
+
+            fun releaseSpring() {
+                cancelAnims()
+                val rebound = MochyMotionTokens.floatSpec(spring(dampingRatio = 0.56f, stiffness = 420f))
+                val pressOut = MochyMotionTokens.floatSpec(spring(dampingRatio = 0.76f, stiffness = 480f))
+                animX = scope.launch { offsetX.animateTo(0f, rebound) }
+                animY = scope.launch { offsetY.animateTo(0f, rebound) }
+                animPress = scope.launch { press.animateTo(0f, pressOut) }
+            }
+
+            try {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+                    if (absorbTap) down.consume()
+                    cancelAnims()
+                    animPress = scope.launch {
+                        press.animateTo(
+                            1f,
+                            MochyMotionTokens.floatSpec(spring(dampingRatio = 0.85f, stiffness = 520f)),
+                        )
+                    }
+
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var dragged = false
+                    var ticked = false
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(pass)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (absorbTap || dragged) change.consume()
+                                break
+                            }
+                            val d = change.positionChange()
+                            totalDx += d.x
+                            totalDy += d.y
+                            if (!dragged && hypot(totalDx.toDouble(), totalDy.toDouble()).toFloat() > dragSlop) {
+                                dragged = true
+                            }
+                            if (absorbTap || dragged) {
+                                change.consume()
+                            }
+                            if (dragged) {
+                                val rx = rubber(totalDx, maxPullXPx)
+                                val ry = rubber(totalDy, maxPullYPx)
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    offsetX.snapTo(rx)
+                                    offsetY.snapTo(ry)
+                                }
+                                val stretchFrac = maxOf(abs(rx) / maxPullXPx, abs(ry) / maxPullYPx)
+                                if (!ticked && stretchFrac >= 0.55f) {
+                                    ticked = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                }
+                            }
+                        }
+                    } finally {
+                        releaseSpring()
+                    }
+                }
+            } finally {
+                releaseSpring()
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    return this
+        .then(interactionModifier)
+        .graphicsLayer {
+            val ox = offsetX.value
+            val oy = offsetY.value
+            val p = press.value.coerceIn(0f, 1f)
+            if (abs(ox) < 0.05f && abs(oy) < 0.05f && p < 0.005f) return@graphicsLayer
+
+            val maxPullXPx = 12.dp.toPx().coerceAtLeast(1f)
+            val maxPullYPx = 10.dp.toPx().coerceAtLeast(1f)
+            val pullX = (abs(ox) / maxPullXPx).coerceIn(0f, 1.3f)
+            val pullY = (abs(oy) / maxPullYPx).coerceIn(0f, 1.3f)
+
+            // Plain tap: gentle 4% press-in (never zooms); drag: area-preserving liquid droplet squash & stretch
+            val pressCompress = 1f - 0.04f * p * (1f - maxOf(pullX, pullY).coerceIn(0f, 1f))
+            val sx = (pressCompress + 0.14f * pullX - 0.075f * pullY).coerceIn(0.86f, 1.18f)
+            val sy = (pressCompress + 0.14f * pullY - 0.075f * pullX).coerceIn(0.86f, 1.18f)
+
+            translationX = ox
+            translationY = oy
+            scaleX = sx
+            scaleY = sy
+            rotationY = (ox / maxPullXPx) * 7f
+            rotationX = -(oy / maxPullYPx) * 7f
+            cameraDistance = 12f * density
+        }
 }
