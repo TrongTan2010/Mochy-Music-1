@@ -1735,11 +1735,12 @@ class MusicService :
         val instantSkip = dataStore.get(SkipSilenceInstantKey, false)
         silenceProcessor.instantModeEnabled = skipSilence && instantSkip
 
-        // Tuned buffer for snappy startup (~850ms) and instant 10s backward seek without rebuffering
+        // High-throughput buffer: starts playback in 600ms, buffers up to 3 minutes ahead (16 MB cap)
+        // at full line speed so both YouTube & SoundCloud load rapidly and seeking stays instant.
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 25_000, 850, 1_800)
-            .setBackBuffer(10_000, true)
-            .setTargetBufferBytes(6 * 1024 * 1024)
+            .setBufferDurationsMs(60_000, 180_000, 600, 1_500)
+            .setBackBuffer(30_000, true)
+            .setTargetBufferBytes(16 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -4364,7 +4365,7 @@ class MusicService :
         val contentLength = runCatching {
             runBlocking(Dispatchers.IO) { database.format(mediaId).first()?.contentLength }
         }.getOrNull()?.takeIf { it > 0L }
-        return contentLength?.let { (it - dataSpec.position).coerceAtLeast(1L) } ?: CHUNK_LENGTH
+        return contentLength?.let { (it - dataSpec.position).coerceAtLeast(1L) } ?: FALLBACK_CACHED_CHECK_LENGTH
     }
 
     /**
@@ -6395,7 +6396,9 @@ class MusicService :
         const val ERROR_NOTIFICATION_ID = 889
         const val NOTIFICATION_ID = 888
         const val ERROR_CODE_NO_STREAM = 1000001
-        const val CHUNK_LENGTH = 512 * 1024L
+        // 4 MB range chunks let TCP/HTTP2 ramp to full Wi-Fi/4G speed instead of resetting every 512 KB
+        const val CHUNK_LENGTH = 4 * 1024 * 1024L
+        private const val FALLBACK_CACHED_CHECK_LENGTH = 512 * 1024L
 
         /**
          * Starts the cache key of a stream a source module resolved: "module|<module id>|<media id>".
