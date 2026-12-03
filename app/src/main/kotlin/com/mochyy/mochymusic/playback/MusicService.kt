@@ -893,7 +893,13 @@ class MusicService :
     private val recentlyFailedSongs = mutableSetOf<String>()
     private var failedSongsClearJob: Job? = null
 
+    private val _castConnectionHandlerFlow = MutableStateFlow<CastConnectionHandler?>(null)
+    val castConnectionHandlerFlow: StateFlow<CastConnectionHandler?> = _castConnectionHandlerFlow.asStateFlow()
     var castConnectionHandler: CastConnectionHandler? = null
+        set(value) {
+            field = value
+            _castConnectionHandlerFlow.value = value
+        }
         private set
 
     private var selfControllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
@@ -5931,14 +5937,28 @@ class MusicService :
 
         override fun resumePlayback() = player.play()
 
-        override suspend fun resolve(providerId: String, mediaId: String): ForcedRoute? = withContext(Dispatchers.IO) {
+        override fun providerName(providerId: String): String =
             if (providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) {
-                YTPlayerUtils.playerResponseForPlayback(mediaId, null, audioQuality, connectivityManager).getOrNull()
-                    ?: return@withContext null
-                return@withContext ForcedRoute(providerId, null)
+                "YouTube Music"
+            } else {
+                sourceModules.module(providerId)?.name ?: providerId
             }
-            val module = sourceModules.module(providerId) ?: return@withContext null
-            resolveWith(module, mediaId)?.let { ForcedRoute(providerId, it) }
+
+        override fun notifySwitchStatus(message: String) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this@MusicService, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        override suspend fun resolve(providerId: String, mediaId: String): ResolveOutcome = withContext(Dispatchers.IO) {
+            if (providerId == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) {
+                val res = YTPlayerUtils.playerResponseForPlayback(mediaId, null, audioQuality, connectivityManager).getOrNull()
+                    ?: return@withContext ResolveOutcome.RetryableError
+                return@withContext ResolveOutcome.Found(ForcedRoute(providerId, null))
+            }
+            val module = sourceModules.module(providerId) ?: return@withContext ResolveOutcome.NotFound
+            val stream = resolveWith(module, mediaId) ?: return@withContext ResolveOutcome.NotFound
+            ResolveOutcome.Found(ForcedRoute(providerId, stream))
         }
 
         override fun switchTo(mediaId: String, route: ForcedRoute, play: Boolean) {

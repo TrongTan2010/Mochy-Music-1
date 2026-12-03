@@ -1936,7 +1936,7 @@ internal fun rememberLegacyWaveModifier(
             shader.setAgslUniform("prevBaseY", 0f)
         }
 
-        renderEffect = cache.effectFor(shader, headX, amp, legacyGlow, headLine, size.width, size.height)
+        renderEffect = cache.effectFor(shader, headX, amp, 0f, headLine, size.width, size.height)
     }
 }
 
