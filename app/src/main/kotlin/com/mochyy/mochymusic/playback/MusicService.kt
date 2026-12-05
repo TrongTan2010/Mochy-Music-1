@@ -870,7 +870,14 @@ class MusicService :
     private var retryCount = 0
     private var silenceSkipJob: Job? = null
 
-    private val songUrlCache = HashMap<String, Pair<String, Long>>()
+    // the playback thread reads this while the prefetch coroutines write it, so it has to be a concurrent map
+    private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    // links that survived the last restart: a song played earlier today starts without a new lookup
+    private val playbackUrlStore by lazy { PlaybackUrlStore(this) }
+
+    // one lookup per song at a time, shared by playback and the prefetcher
+    private val streamPrefetchJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     /**
      * Headers that must accompany the stream request for each track, keyed by media id.
@@ -977,11 +984,9 @@ class MusicService :
                 keepIds.add(player.getMediaItemAt(next).mediaId)
             }
         }
-        synchronized(songUrlCache) {
-            songUrlCache.entries.removeIf { (id, entry) -> id !in keepIds && entry.second <= now }
-            if (songUrlCache.size > 64) {
-                songUrlCache.keys.retainAll(keepIds)
-            }
+        songUrlCache.entries.removeIf { (id, entry) -> id !in keepIds && entry.second <= now }
+        if (songUrlCache.size > 64) {
+            songUrlCache.keys.removeIf { it !in keepIds }
         }
         songStreamHeaders.keys.retainAll(keepIds)
         moduleStreamHeaders.keys.removeIf { key -> keepIds.none { key.endsWith("|$it") || key == it } }
@@ -1268,7 +1273,7 @@ class MusicService :
 
                     Timber.tag("MusicService").i("RELOADING STREAM: $mediaId at position ${currentPosition}ms")
 
-                    songUrlCache.remove(mediaId)
+                    forgetStreamUrl(mediaId)
                     bypassCacheForQualityChange.add(mediaId)
 
                     // stop first: the loader holds the cached spans it's reading, and dropping them
@@ -1301,7 +1306,7 @@ class MusicService :
                     val currentIndex = player.currentMediaItemIndex
                     val wasPlaying = player.isPlaying
 
-                    songUrlCache.remove(mediaId)
+                    forgetStreamUrl(mediaId)
 
                     player.stop()
                     player.seekTo(currentIndex, currentPosition)
@@ -3503,6 +3508,8 @@ class MusicService :
                 Timber.tag(TAG).d("Playback successful for $mediaId, reset retry count")
             }
             scheduleCrossfade()
+            // this song is playing: get the next one's link in hand before its turn
+            scheduleStreamPrefetch()
         }
 
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
@@ -3875,9 +3882,10 @@ class MusicService :
             return
         }
 
-        if (mediaId != null) {
-            performAggressiveCacheClear(mediaId)
-        }
+        // The clear used to run here for every error, before the branches below that each know
+        // whether the link is actually at fault. A network blip or an AudioTrack hiccup therefore
+        // threw away a perfectly good url and made the song do a full lookup again - which looks
+        // exactly like the song reloading itself from the start. Each handler clears what it needs.
 
         when {
             isAudioRendererError(error) -> {
@@ -3926,7 +3934,7 @@ class MusicService :
     private fun performAggressiveCacheClear(mediaId: String) {
         Timber.tag(TAG).d("Performing aggressive cache clear for $mediaId")
 
-        songUrlCache.remove(mediaId)
+        forgetStreamUrl(mediaId)
 
         try {
             playerCache.removeResource(mediaId)
@@ -4110,7 +4118,7 @@ class MusicService :
 
         incrementRetryCount(mediaId)
 
-        songUrlCache.remove(mediaId)
+        forgetStreamUrl(mediaId)
         Timber.tag(TAG).d("Cleared cached URL for $mediaId")
 
         try {
@@ -4367,6 +4375,86 @@ class MusicService :
     }
 
     /**
+     * A link for [mediaId] the player can use right now: what this session already resolved,
+     * or the one an earlier session left on disk. Null means it has to be looked up.
+     */
+    private fun cachedStreamFor(mediaId: String): Pair<String, Map<String, String>>? {
+        val now = System.currentTimeMillis()
+        songUrlCache[mediaId]?.takeIf { it.second > now }?.let { cached ->
+            return cached.first to songStreamHeaders[mediaId].orEmpty()
+        }
+        val stored = playbackUrlStore.get(mediaId, audioQuality.name) ?: return null
+        songUrlCache[mediaId] = stored.url to stored.expiresAt
+        songStreamHeaders[mediaId] = stored.headers
+        Timber.tag(TAG).d("Reusing the stored link for $mediaId")
+        return stored.url to stored.headers
+    }
+
+    // every resolved link goes to memory and to disk, so the next play of this song costs nothing
+    private fun rememberStreamUrl(mediaId: String, data: YTPlayerUtils.PlaybackData) {
+        val expiresAt = System.currentTimeMillis() + data.streamExpiresInSeconds * 1000L
+        songUrlCache[mediaId] = data.streamUrl to expiresAt
+        songStreamHeaders[mediaId] = data.streamHeaders
+        playbackUrlStore.put(mediaId, data.streamUrl, data.streamHeaders, expiresAt, audioQuality.name)
+    }
+
+    // a link that must not come back: it earned a 403, answered 416, or belongs to another quality
+    private fun forgetStreamUrl(mediaId: String) {
+        songUrlCache.remove(mediaId)
+        playbackUrlStore.remove(mediaId)
+    }
+
+    /**
+     * Finds the next song's link while the current one plays. The change-over used to pay a full
+     * lookup (2-12 s on YouTube) every time; with the url already in hand it costs nothing.
+     */
+    private fun scheduleStreamPrefetch() {
+        scope.launch(Dispatchers.IO) { prefetchNextStream() }
+    }
+
+    private fun prefetchNextStream() {
+        if (com.mochyy.mochymusic.utils.OfflineMode.isOn) return
+        if (castConnectionHandler?.isCasting?.value == true) return
+        val index = player.currentMediaItemIndex
+        if (index == C.INDEX_UNSET) return
+        val next = runCatching {
+            player.currentTimeline.getNextWindowIndex(
+                index,
+                // repeat-one would only ever hand back the song already playing
+                if (player.repeatMode == REPEAT_MODE_ONE) REPEAT_MODE_OFF else player.repeatMode,
+                player.shuffleModeEnabled,
+            )
+        }.getOrNull() ?: return
+        if (next == C.INDEX_UNSET || next !in 0 until player.mediaItemCount) return
+        val mediaId = player.getMediaItemAt(next).mediaId
+        if (!isLookupMediaId(mediaId)) return
+        if (mediaId in bypassCacheForQualityChange) return
+        if (songUrlCache[mediaId]?.second?.let { it > System.currentTimeMillis() } == true) return
+        if (streamPrefetchJobs[mediaId]?.isActive == true) return
+        if (streamPrefetchJobs.size > 4) streamPrefetchJobs.entries.removeIf { !it.value.isActive }
+        streamPrefetchJobs[mediaId] = scope.launch(Dispatchers.IO) {
+            runCatching {
+                Timber.tag(TAG).d("Prefetching the link for $mediaId")
+                val data = YTPlayerUtils.playerResponseForPlayback(
+                    mediaId,
+                    audioQuality = audioQuality,
+                    connectivityManager = connectivityManager,
+                    preferStudio = studioForVideos,
+                ).getOrNull() ?: return@runCatching
+                rememberStreamUrl(mediaId, data)
+            }.onFailure { Timber.tag(TAG).w(it, "Could not prefetch the link for $mediaId") }
+        }
+    }
+
+    // a bare 11 character youtube id: local files, source module streams and phone files are not looked up
+    private fun isLookupMediaId(mediaId: String): Boolean =
+        mediaId.length == 11 &&
+            mediaId.none { !it.isLetterOrDigit() && it != '-' && it != '_' } &&
+            !mediaId.startsWith("LOCAL_") &&
+            !mediaId.startsWith(com.mochyy.mochymusic.link.PhoneFiles.CacheKeyPrefix) &&
+            !mediaId.startsWith(ModuleCacheKeyPrefix)
+
+    /**
      * Post a visible, named playback error. The media notification channel is IMPORTANCE_LOW and
      * silent by design, so failures posted there go unnoticed - errors get their own channel.
      */
@@ -4461,13 +4549,13 @@ class MusicService :
                 // already in hand. onPlayerError moves on to the next song that is.
                 if (com.mochyy.mochymusic.utils.OfflineMode.isOn) throw com.music.innertube.OfflineModeException()
 
-                songUrlCache[mediaId]?.takeIf { it.second > System.currentTimeMillis() }?.let { cached ->
+                cachedStreamFor(mediaId)?.let { (url, headers) ->
                     scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
                     // keep each open capped to a chunk so seeks and background decoders never pull the whole file at once
                     return@Factory dataSpec
-                        .withUri(cached.first.toUri())
+                        .withUri(url.toUri())
                         .subrange(dataSpec.uriPositionOffset, CHUNK_LENGTH)
-                        .withRequestHeaders(dataSpec.httpRequestHeaders + songStreamHeaders[mediaId].orEmpty())
+                        .withRequestHeaders(dataSpec.httpRequestHeaders + headers)
                 }
             } else {
                 Timber.tag("MusicService").i("BYPASSING CACHE for $mediaId due to quality change")
@@ -4559,9 +4647,9 @@ class MusicService :
 
                 val streamUrl = nonNullPlayback.streamUrl
 
-                songUrlCache[mediaId] =
-                    streamUrl to System.currentTimeMillis() + (nonNullPlayback.streamExpiresInSeconds * 1000L)
-                songStreamHeaders[mediaId] = nonNullPlayback.streamHeaders
+                rememberStreamUrl(mediaId, nonNullPlayback)
+                // the song is about to play: find the next one's link now instead of at the gap
+                scheduleStreamPrefetch()
                 if (nonNullPlayback.fromStudio) {
                     Handler(Looper.getMainLooper()).post {
                         if (player.currentMediaItem?.mediaId == mediaId) showBanner(getString(R.string.playing_studio_version))
@@ -4643,7 +4731,7 @@ class MusicService :
         Timber.tag(TAG).i("Force playback: $mediaId failed from $failed, trying $next")
         android.util.Log.i("SourceModules", "Force playback: ${sourceModules.nameOf(failed)} failed on $mediaId, trying ${sourceModules.nameOf(next)}")
         resolvedStreamSources.remove(mediaId)
-        songUrlCache.remove(mediaId)
+        forgetStreamUrl(mediaId)
         dropModuleCache(mediaId)
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
