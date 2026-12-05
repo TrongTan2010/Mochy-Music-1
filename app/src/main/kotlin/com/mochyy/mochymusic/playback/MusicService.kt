@@ -885,6 +885,7 @@ class MusicService :
      * url replayed without them is rejected.
      */
     private val songStreamHeaders = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+    private val songContentLengths = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // songs youtube refused that play their music video's sound instead, said once each time one starts
     private val musicVideoAudioSongs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -989,6 +990,7 @@ class MusicService :
             songUrlCache.keys.removeIf { it !in keepIds }
         }
         songStreamHeaders.keys.retainAll(keepIds)
+        songContentLengths.keys.retainAll(keepIds)
         moduleStreamHeaders.keys.removeIf { key -> keepIds.none { key.endsWith("|$it") || key == it } }
         resolvedStreamSources.keys.retainAll(keepIds)
         resolvedSourceIds.keys.retainAll(keepIds)
@@ -1739,9 +1741,9 @@ class MusicService :
         val instantSkip = dataStore.get(SkipSilenceInstantKey, false)
         silenceProcessor.instantModeEnabled = skipSilence && instantSkip
 
-        // Tuned buffer for snappy startup (~850ms) and instant 10s backward seek without rebuffering
+        // Tuned buffer for snappy startup (~500ms) and instant 10s backward seek without rebuffering
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 25_000, 850, 1_800)
+            .setBufferDurationsMs(15_000, 25_000, 500, 1_500)
             .setBackBuffer(10_000, true)
             .setTargetBufferBytes(6 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -4329,12 +4331,15 @@ class MusicService :
      * rest: "connection failed" offline, or the wrong stream glued on.
      */
     private fun holdsWhole(cache: SimpleCache, mediaId: String, dataSpec: DataSpec): Boolean {
+        if (cache.getCachedSpans(mediaId).isEmpty()) return false
         val length = when {
             dataSpec.length >= 0 -> dataSpec.length
             else -> runCatching {
                 androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(mediaId))
-            }.getOrNull()?.takeIf { it > 0L }?.let { (it - dataSpec.position).coerceAtLeast(1L) }
-                ?: requiredCachedLength(mediaId, dataSpec)
+            }.getOrNull()?.takeIf { it > 0L }?.let {
+                songContentLengths[mediaId] = it
+                (it - dataSpec.position).coerceAtLeast(1L)
+            } ?: requiredCachedLength(mediaId, dataSpec)
         }
         return cache.isCached(mediaId, dataSpec.position, length)
     }
@@ -4366,12 +4371,35 @@ class MusicService :
             .onFailure { Timber.tag(TAG).w(it, "Couldn't drop stale cached bytes for $mediaId") }
     }
 
-    private fun requiredCachedLength(mediaId: String, dataSpec: DataSpec): Long {
-        if (dataSpec.length >= 0) return dataSpec.length
-        val contentLength = runCatching {
+    private fun knownContentLength(mediaId: String): Long? {
+        songContentLengths[mediaId]?.takeIf { it > 0L }?.let { return it }
+        val fromCache = runCatching {
+            androidx.media3.datasource.cache.ContentMetadata.getContentLength(playerCache.getContentMetadata(mediaId))
+        }.getOrNull()?.takeIf { it > 0L }
+        if (fromCache != null) {
+            songContentLengths[mediaId] = fromCache
+            return fromCache
+        }
+        val fromDb = runCatching {
             runBlocking(Dispatchers.IO) { database.format(mediaId).first()?.contentLength }
         }.getOrNull()?.takeIf { it > 0L }
-        return contentLength?.let { (it - dataSpec.position).coerceAtLeast(1L) } ?: CHUNK_LENGTH
+        if (fromDb != null) songContentLengths[mediaId] = fromDb
+        return fromDb
+    }
+
+    private fun chunkLengthFor(mediaId: String): Long {
+        val total = knownContentLength(mediaId)
+        return if (total != null && total > LONG_STREAM_THRESHOLD_BYTES) {
+            LONG_STREAM_CHUNK_LENGTH
+        } else {
+            CHUNK_LENGTH
+        }
+    }
+
+    private fun requiredCachedLength(mediaId: String, dataSpec: DataSpec): Long {
+        if (dataSpec.length >= 0) return dataSpec.length
+        val contentLength = knownContentLength(mediaId)
+        return contentLength?.let { (it - dataSpec.position).coerceAtLeast(1L) } ?: chunkLengthFor(mediaId)
     }
 
     /**
@@ -4393,6 +4421,7 @@ class MusicService :
     // every resolved link goes to memory and to disk, so the next play of this song costs nothing
     private fun rememberStreamUrl(mediaId: String, data: YTPlayerUtils.PlaybackData) {
         val expiresAt = System.currentTimeMillis() + data.streamExpiresInSeconds * 1000L
+        data.format.contentLength?.takeIf { it > 0L }?.let { songContentLengths[mediaId] = it }
         songUrlCache[mediaId] = data.streamUrl to expiresAt
         songStreamHeaders[mediaId] = data.streamHeaders
         playbackUrlStore.put(mediaId, data.streamUrl, data.streamHeaders, expiresAt, audioQuality.name)
@@ -4401,6 +4430,7 @@ class MusicService :
     // a link that must not come back: it earned a 403, answered 416, or belongs to another quality
     private fun forgetStreamUrl(mediaId: String) {
         songUrlCache.remove(mediaId)
+        songContentLengths.remove(mediaId)
         playbackUrlStore.remove(mediaId)
     }
 
@@ -4555,7 +4585,7 @@ class MusicService :
                     // keep each open capped to a chunk so seeks and background decoders never pull the whole file at once
                     return@Factory dataSpec
                         .withUri(url.toUri())
-                        .subrange(dataSpec.uriPositionOffset, CHUNK_LENGTH)
+                        .subrange(dataSpec.uriPositionOffset, chunkLengthFor(mediaId))
                         .withRequestHeaders(dataSpec.httpRequestHeaders + headers)
                 }
             } else {
@@ -4666,7 +4696,7 @@ class MusicService :
 
                 return@Factory dataSpec
                     .withUri(streamUrl.toUri())
-                    .subrange(dataSpec.uriPositionOffset, CHUNK_LENGTH)
+                    .subrange(dataSpec.uriPositionOffset, chunkLengthFor(mediaId))
                     .withRequestHeaders(dataSpec.httpRequestHeaders + nonNullPlayback.streamHeaders)
             }
         }
@@ -6437,7 +6467,9 @@ class MusicService :
         const val ERROR_NOTIFICATION_ID = 889
         const val NOTIFICATION_ID = 888
         const val ERROR_CODE_NO_STREAM = 1000001
-        const val CHUNK_LENGTH = 512 * 1024L
+        const val CHUNK_LENGTH = 1024 * 1024L
+        private const val LONG_STREAM_THRESHOLD_BYTES = 15 * 1024 * 1024L
+        private const val LONG_STREAM_CHUNK_LENGTH = 2 * 1024 * 1024L
 
         /**
          * Starts the cache key of a stream a source module resolved: "module|<module id>|<media id>".
