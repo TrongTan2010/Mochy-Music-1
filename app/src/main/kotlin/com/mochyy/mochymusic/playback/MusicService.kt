@@ -890,7 +890,7 @@ class MusicService :
     private val musicVideoAudioSongs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var lastMusicVideoNoticeId: String? = null
 
-    private val bypassCacheForQualityChange = mutableSetOf<String>()
+    private val bypassCacheForQualityChange = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private var currentMediaIdRetryCount = mutableMapOf<String, Int>()
     private val MAX_RETRY_PER_SONG = 3
@@ -4409,24 +4409,25 @@ class MusicService :
      * lookup (2-12 s on YouTube) every time; with the url already in hand it costs nothing.
      */
     private fun scheduleStreamPrefetch() {
-        scope.launch(Dispatchers.IO) { prefetchNextStream() }
+        scope.launch(Dispatchers.Main) { prefetchNextStream() }
     }
 
     private fun prefetchNextStream() {
+        if (!isPlayerReady.value) return
         if (com.mochyy.mochymusic.utils.OfflineMode.isOn) return
         if (castConnectionHandler?.isCasting?.value == true) return
-        val index = player.currentMediaItemIndex
-        if (index == C.INDEX_UNSET) return
-        val next = runCatching {
-            player.currentTimeline.getNextWindowIndex(
+        val mediaId = runCatching {
+            val index = player.currentMediaItemIndex
+            if (index == C.INDEX_UNSET) return@runCatching null
+            val next = player.currentTimeline.getNextWindowIndex(
                 index,
                 // repeat-one would only ever hand back the song already playing
                 if (player.repeatMode == REPEAT_MODE_ONE) REPEAT_MODE_OFF else player.repeatMode,
                 player.shuffleModeEnabled,
             )
+            if (next == C.INDEX_UNSET || next !in 0 until player.mediaItemCount) return@runCatching null
+            player.getMediaItemAt(next).mediaId
         }.getOrNull() ?: return
-        if (next == C.INDEX_UNSET || next !in 0 until player.mediaItemCount) return
-        val mediaId = player.getMediaItemAt(next).mediaId
         if (!isLookupMediaId(mediaId)) return
         if (mediaId in bypassCacheForQualityChange) return
         if (songUrlCache[mediaId]?.second?.let { it > System.currentTimeMillis() } == true) return
