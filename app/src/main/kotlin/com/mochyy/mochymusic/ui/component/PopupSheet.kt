@@ -103,6 +103,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -113,6 +114,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -579,6 +581,7 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
 ) {
     val scope = rememberCoroutineScope()
     val motion = remember(frame) { FrameMotion(frame, scope) }
+    val haptics = LocalHapticFeedback.current
 
     // The front frame is the topmost one that isn't leaving. Everything else is inert: no drag,
     // no back, no taps through to its content.
@@ -628,16 +631,26 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
     fun settle(velocityPx: Float) {
         pulling = false
         if (!currentInteractive) {
-            if (frame.offset > 0f) motion.animateTo(0f)
+            if (frame.offset != 0f) motion.animateTo(0f)
             return
         }
+        val travel = travelPx()
+        // Apple Fluid Interfaces momentum projection so gentle flicks carry naturally to open or closed
+        val projectedOffset = frame.offset +
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.projectMomentum(velocityPx) / travel
         val shouldClose = when {
+            frame.offset < 0f -> false
             velocityPx > FlingCloseThreshold -> true
             velocityPx < -FlingCloseThreshold -> false
-            else -> frame.offset > DragCloseThreshold
+            else -> projectedOffset > DragCloseThreshold
         }
-        val velocity = velocityPx / travelPx()
-        if (shouldClose) close(velocity) else motion.animateTo(0f, velocity)
+        val velocity = velocityPx / travel
+        if (shouldClose) {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+            close(velocity)
+        } else {
+            motion.animateTo(0f, velocity)
+        }
     }
 
     LaunchedEffect(frame) {
@@ -673,7 +686,15 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
 
     val dragHandle = Modifier.draggable(
         state = rememberDraggableState { delta ->
-            frame.offset = (frame.offset + delta / travelPx()).coerceIn(0f, 1f)
+            val travel = travelPx()
+            val step = delta / travel
+            frame.offset = if (delta < 0f && frame.offset <= 0f) {
+                // soft top-edge rubber-band resistance instead of a hard frozen stop
+                val over = (-frame.offset).coerceAtLeast(0f)
+                (frame.offset + step * (0.28f / (1f + over * 18f))).coerceAtLeast(-0.035f)
+            } else {
+                (frame.offset + step).coerceIn(0f, 1f)
+            }
             if (delta > 0f) pulling = true
         },
         orientation = Orientation.Vertical,
@@ -800,7 +821,11 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
             .then(
                 when {
                     sheetStroke != null -> Modifier.border(sheetStroke, sheetStrokeColor, shape)
-                    activeSheet == null && UiCustomTheme.liquidGlassSurfaces -> Modifier.border(1.dp, LiquidGlassSheetRimBrush, shape)
+                    activeSheet == null && UiCustomTheme.liquidGlassSurfaces -> Modifier.border(
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.LiquidGlassSpecularBorderWidth,
+                        LiquidGlassSheetRimBrush,
+                        shape,
+                    )
                     else -> Modifier
                 }
             )

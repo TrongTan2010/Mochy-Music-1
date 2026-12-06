@@ -401,28 +401,28 @@ internal object BuiltInLiquidGlass {
  * refractive Liquid Glass Dock and Mini-Player.
  */
 internal val LiquidGlassCardFillBrush = Brush.verticalGradient(
-    0f to Color(0xFF282936).copy(alpha = 0.64f),
-    0.35f to Color(0xFF181922).copy(alpha = 0.58f),
-    1f to Color(0xFF12131A).copy(alpha = 0.66f),
+    0f to Color(0xFF262936).copy(alpha = 0.66f),
+    0.34f to Color(0xFF171922).copy(alpha = 0.60f),
+    1f to Color(0xFF11131B).copy(alpha = 0.68f),
 )
 
 internal val LiquidGlassCardSheenBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.085f),
-    0.38f to Color.Transparent,
-    0.85f to Color.Transparent,
-    1f to Color.White.copy(alpha = 0.03f),
+    0f to Color.White.copy(alpha = 0.11f),
+    0.32f to Color.Transparent,
+    0.84f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.035f),
 )
 
 internal val LiquidGlassCardRimBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.28f),
-    0.45f to Color.White.copy(alpha = 0.08f),
-    1f to Color.White.copy(alpha = 0.16f),
+    0f to Color.White.copy(alpha = 0.34f),
+    0.42f to Color.White.copy(alpha = 0.07f),
+    1f to Color.White.copy(alpha = 0.15f),
 )
 
 internal val LiquidGlassSheetRimBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.32f),
-    0.35f to Color.White.copy(alpha = 0.10f),
-    1f to Color.White.copy(alpha = 0.06f),
+    0f to Color.White.copy(alpha = 0.38f),
+    0.32f to Color.White.copy(alpha = 0.10f),
+    1f to Color.White.copy(alpha = 0.05f),
 )
 
 /**
@@ -553,7 +553,7 @@ private fun Modifier.navPillLensFallbackOverlay(
 fun Modifier.liquidGlassCard(
     shape: Shape,
     fallbackBackground: Color,
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.LiquidGlassSpecularBorderWidth,
 ): Modifier = if (UiCustomTheme.liquidGlassSurfaces) {
     this
         .background(LiquidGlassCardFillBrush, shape)

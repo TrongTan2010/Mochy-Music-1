@@ -30,17 +30,17 @@ object MochyMotionTokens {
     /** Authentic iOS sheet & push-navigation curve. */
     val EaseSheet: CubicBezierEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
-    /** Weighted flagship page transition spring rooted in Mochy's calm motion: zero overshoot, silky 120Hz settle. */
+    /** Critically damped Apple + ColorOS 17 parallel page transition spring: zero overshoot, silky 120Hz settle. */
     val NavPushSpring: SpringSpec<IntOffset> = spring(
-        dampingRatio = 0.96f,
-        stiffness = 380f,
+        dampingRatio = 1.0f,
+        stiffness = 420f,
         visibilityThreshold = IntOffset(1, 1),
     )
 
-    /** Synchronized subtle depth & alpha spring for outgoing/returning pages. */
+    /** Synchronized critically damped depth & scale spring for outgoing/returning pages. */
     val NavDepthSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.98f,
-        stiffness = 360f,
+        dampingRatio = 1.0f,
+        stiffness = 400f,
         visibilityThreshold = 0.0005f,
     )
 
@@ -78,16 +78,18 @@ object MochyMotionTokens {
         stiffness = 280f,
     )
 
-    /** Tactile button press-down spring: crisp and controlled. */
+    /** Tactile button press-down spring: instant, interruptible, zero wobble. */
     val TactilePressSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 520f,
+        dampingRatio = 0.96f,
+        stiffness = 700f,
+        visibilityThreshold = 0.001f,
     )
 
-    /** Smooth tactile release rebound for bounceClick() buttons. */
+    /** Lively tactile release rebound for bounceClick() buttons. */
     val TactileBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 420f,
+        dampingRatio = 0.76f,
+        stiffness = 460f,
+        visibilityThreshold = 0.001f,
     )
 
     /** Standard floating dock glide spring. */
@@ -125,10 +127,10 @@ object MochyMotionTokens {
         stiffness = 240f,
     )
 
-    /** Original Mochy unhurried, zero-overshoot popup sheet spring tuned for silky 120Hz settle. */
+    /** Critically damped iOS / ColorOS 17 popup sheet spring: responsive, zero overshoot, silky 120Hz settle. */
     val PopupSheetSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.98f,
-        stiffness = 260f,
+        dampingRatio = 1.0f,
+        stiffness = 340f,
         visibilityThreshold = 0.0005f,
     )
 
@@ -191,6 +193,10 @@ object MochyMotionTokens {
 
     fun colorSpec(normal: AnimationSpec<Color>): AnimationSpec<Color> =
         if (AppMotion.isReducedMotion) ReducedMotionColorTween else normal
+
+    /** Apple Fluid Interfaces exponential momentum projection: maps release velocity (px/s) to projected travel (px). */
+    fun projectMomentum(velocityPxPerSec: Float, decelerationRate: Float = 0.992f): Float =
+        (velocityPxPerSec / 1000f) * decelerationRate / (1f - decelerationRate)
 
     /** Smoothstep helper for staggered player reveal layers inside graphicsLayer blocks. */
     fun smoothRange(value: Float, start: Float, end: Float): Float {

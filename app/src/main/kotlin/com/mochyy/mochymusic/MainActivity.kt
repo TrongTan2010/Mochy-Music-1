@@ -1503,11 +1503,9 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // Built on original Mochy's tab-ownership directional slide, upgraded to critically-damped
-                                        // flagship physics:
-                                        // - Peer tab switches glide subtly in tab order (±1/14 width) with a silky ease-out fade.
-                                        // - Hierarchical push/pop glides smoothly (1/5 width in, -1/14 parallax out) with zero
-                                        //   heavy scale pop or full-width swipe jank.
+                                        // Apple + ColorOS 17 parallel critically-damped navigation transitions:
+                                        // - Peer tab switches glide subtly in tab order (±1/14 width) with crisp ease-out fade.
+                                        // - Hierarchical push/pop uses symmetric paths + subtle 0.97 depth recede on background page.
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
@@ -1520,12 +1518,12 @@ class MainActivity : ComponentActivity() {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
                                                     ) { dir * (it / 14) } +
-                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                        fadeIn(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it / 5 } +
-                                                        fadeIn(tween(210, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { it / 4 } +
+                                                        fadeIn(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1546,8 +1544,12 @@ class MainActivity : ComponentActivity() {
                                                 } else {
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it / 14) } +
-                                                        fadeOut(tween(170, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { -(it / 10) } +
+                                                        scaleOut(
+                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
+                                                            targetScale = 0.97f,
+                                                        ) +
+                                                        fadeOut(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1564,11 +1566,15 @@ class MainActivity : ComponentActivity() {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
                                                     ) { dir * (it / 14) } +
-                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                        fadeIn(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it / 14) } +
+                                                    ) { -(it / 10) } +
+                                                        scaleIn(
+                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
+                                                            initialScale = 0.97f,
+                                                        ) +
                                                         fadeIn(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
@@ -1590,7 +1596,7 @@ class MainActivity : ComponentActivity() {
                                                 } else {
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it / 5 } +
+                                                    ) { it / 4 } +
                                                         fadeOut(tween(170, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
