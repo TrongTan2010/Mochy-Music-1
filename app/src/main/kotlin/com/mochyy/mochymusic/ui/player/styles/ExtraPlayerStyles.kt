@@ -51,10 +51,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -211,39 +213,6 @@ private fun LiquidGlassPanel(
             )
         }
         content()
-    }
-}
-
-@Composable
-private fun LiquidGlassLiveOrb(
-    iconRes: Int,
-    contentDescription: String,
-    glassState: GlassState?,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
-    tint: Color = Color.White.copy(alpha = 0.94f),
-) {
-    val interaction = remember { MutableInteractionSource() }
-    LiquidGlassPanel(
-        glassState = glassState,
-        shape = CircleShape,
-        shadowDp = 12.dp,
-        modifier = modifier
-            .size(size)
-            .liquidGlassPress(expandedScale = 1.07f, maxTilt = 3.5f, cornerRadiusFraction = 0.5f, enabled = enabled)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(iconSize),
-        )
     }
 }
 
@@ -505,8 +474,12 @@ internal fun LiquidGlassPlayerStyle(
     val coverCorner = UiCustomTheme.playerCoverCornerDp.dp
     val cardCorner = UiCustomTheme.dockCornerDp.coerceIn(22f, 32f).dp
     val accent = AppleMusicAccent
+    val showing = rememberStyleShowing()
     // Capture the live ambient artwork backdrop so every glass panel refracts real light via AGSL/GLES
     val playerGlass = remember(preview) { if (preview) null else GlassState() }
+    DisposableEffect(playerGlass) {
+        onDispose { playerGlass?.discard() }
+    }
 
     StyleFrame(
         preview = preview,
@@ -516,7 +489,11 @@ internal fun LiquidGlassPlayerStyle(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (playerGlass != null) Modifier.glassRoot(playerGlass) else Modifier),
+                    .then(
+                        if (playerGlass != null) {
+                            Modifier.glassRoot(playerGlass, isActive = showing)
+                        } else Modifier
+                    ),
             ) {
                 StyleBackdropWithWallpaper(
                     artworkUrl = track.artwork,
@@ -559,10 +536,11 @@ internal fun LiquidGlassPlayerStyle(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                LiquidGlassLiveOrb(
-                    iconRes = R.drawable.expand_more,
+                LiquidGlassCircleButton(
+                    icon = R.drawable.expand_more,
                     contentDescription = "Thu gọn",
-                    glassState = playerGlass,
+                    size = 40.dp,
+                    iconSize = 20.dp,
                     enabled = !preview,
                     onClick = { actions.onClose() },
                 )
@@ -576,12 +554,12 @@ internal fun LiquidGlassPlayerStyle(
                 )
                 val turn = actions.turn
                 if (turn != null) {
-                    LiquidGlassLiveOrb(
-                        iconRes = R.drawable.screen_rotation,
+                    LiquidGlassCircleButton(
+                        icon = R.drawable.screen_rotation,
                         contentDescription = "Xoay màn hình",
-                        glassState = playerGlass,
-                        enabled = !preview,
+                        size = 40.dp,
                         iconSize = 18.dp,
+                        enabled = !preview,
                         onClick = { turn.toggle() },
                     )
                 } else {
@@ -1314,28 +1292,30 @@ private fun SharedCapsuleSeekBar(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
 
+    val showing = rememberStyleShowing()
+    val isShowing by remember(showing) { derivedStateOf { showing() } }
     val durationMs by remember(progressState) {
         derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
     }
-    val rawLiveFraction by remember(progressState, durationMs) {
+    val rawLiveFraction by remember(progressState, durationMs, isShowing) {
         derivedStateOf {
-            if (durationMs > 0L) {
-                ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            } else 0f
+            if (!isShowing || durationMs <= 0L) 0f
+            else ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
         }
     }
-    val smoothFraction by animateFloatAsState(
-        targetValue = if (dragging) dragFraction else rawLiveFraction,
-        animationSpec = if (dragging) snap() else tween(durationMillis = 120, easing = LinearEasing),
+    // Keep animated values as State<Float> and read them in draw phase to avoid 60–120Hz recomposition
+    val smoothFractionState = animateFloatAsState(
+        targetValue = if (!isShowing) 0f else if (dragging) dragFraction else rawLiveFraction,
+        animationSpec = if (dragging || !isShowing) snap() else tween(durationMillis = 120, easing = LinearEasing),
         label = "sharedSeekProgress",
     )
     val engaged = dragging || pressed
-    val expandT by animateFloatAsState(
+    val expandState = animateFloatAsState(
         targetValue = if (engaged) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
         label = "sharedSeekExpand",
     )
-    val bestPart = rememberBestPart(durationMs = durationMs, active = enabled)
+    val bestPart = rememberBestPart(durationMs = durationMs, active = enabled && isShowing)
     val bestPartFraction by remember(bestPart, durationMs) {
         derivedStateOf {
             if (bestPart == null || durationMs <= 0L) null
@@ -1350,7 +1330,7 @@ private fun SharedCapsuleSeekBar(
                 .fillMaxWidth()
                 .height(22.dp)
                 .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .bestPartTrackMarker(bestPartFraction) { expandT }
+                .bestPartTrackMarker(bestPartFraction) { expandState.value }
                 .then(
                     if (enabled && durationMs > 0L) {
                         Modifier
@@ -1394,12 +1374,12 @@ private fun SharedCapsuleSeekBar(
             val useM3Wave = UiCustomTheme.miniWavyProgress
             if (useM3Wave) {
                 SharedWavySeekTrack(
-                    progressState = progressState,
-                    durationMs = durationMs,
+                    fractionProvider = { smoothFractionState.value },
+                    expandProvider = { expandState.value },
                     dragging = engaged,
-                    dragFraction = smoothFraction,
                     activeColor = activeColor,
                     enabled = enabled,
+                    clockRunning = enabled && isShowing,
                 )
             } else {
                 Box(
@@ -1407,6 +1387,8 @@ private fun SharedCapsuleSeekBar(
                         .fillMaxWidth()
                         .height(12.dp)
                         .drawBehind {
+                            val expandT = expandState.value
+                            val smoothFraction = smoothFractionState.value
                             val h = (5.5.dp + 4.5.dp * expandT).toPx().coerceAtMost(size.height)
                             val top = (size.height - h) / 2f
                             val cr = CornerRadius(h / 2f, h / 2f)
@@ -1443,24 +1425,23 @@ private fun SharedCapsuleSeekBar(
 
 @Composable
 private fun SharedWavySeekTrack(
-    progressState: androidx.compose.runtime.State<com.mochyy.mochymusic.ui.player.models.ProgressState>?,
-    durationMs: Long,
+    fractionProvider: () -> Float,
+    expandProvider: () -> Float,
     dragging: Boolean,
-    dragFraction: Float,
     activeColor: Color,
     enabled: Boolean,
+    clockRunning: Boolean,
 ) {
     val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
-    val livePosMs = (progressState?.value?.position ?: 0L).coerceAtLeast(0L)
-    val liveFraction = if (durationMs > 0L) (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val shownFraction = if (dragging) dragFraction else liveFraction
     com.mochyy.mochymusic.ui.component.SeekBarTrack(
         style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
-        fraction = shownFraction,
+        fractionProvider = fractionProvider,
         activeColor = activeColor,
         inactiveColor = Color.White.copy(alpha = 0.22f),
         animateWave = (playingNow || !enabled) && !dragging,
         active = dragging,
+        clockRunning = clockRunning,
+        expandProvider = expandProvider,
         modifier = Modifier.fillMaxWidth(),
     )
 }

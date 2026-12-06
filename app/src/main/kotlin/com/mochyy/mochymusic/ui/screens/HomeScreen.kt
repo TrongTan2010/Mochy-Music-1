@@ -315,6 +315,42 @@ private fun <T> HomeTrackGrid(
     }
 }
 
+@Composable
+private fun HomeAmbientGlow(
+    mediaMetadataState: androidx.compose.runtime.State<com.mochyy.mochymusic.models.MediaMetadata?>,
+    lastPlayedThumbnailUrl: String?,
+    startListeningSongs: List<Song>,
+    launchHold: Boolean,
+    heroScrollProgressProvider: () -> Float,
+) {
+    val currentThumb = mediaMetadataState.value?.thumbnailUrl
+    val ambientCovers = remember(
+        currentThumb,
+        lastPlayedThumbnailUrl,
+        startListeningSongs,
+        launchHold,
+    ) {
+        if (launchHold) {
+            emptyList()
+        } else {
+            listOfNotNull(
+                currentThumb,
+                lastPlayedThumbnailUrl,
+                startListeningSongs.firstOrNull()?.thumbnailUrl,
+                startListeningSongs.getOrNull(1)?.thumbnailUrl,
+            ).distinct().take(2)
+        }
+    }
+    if (ambientCovers.isNotEmpty()) {
+        HomeTopGlow(
+            coverUrls = ambientCovers,
+            depth = 360.dp,
+            visibility = { (0.56f - heroScrollProgressProvider() * 0.24f).coerceIn(0.24f, 0.56f) },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
 /** the listen now and hop in tops: room for the top bar, then the section over a glow of its own covers' colours */
 @Composable
 private fun HomeCompactTop(
@@ -1374,29 +1410,13 @@ fun HomeScreen(
                     )
             ) {
                 val backgroundColor = Color.Black
-                val ambientCovers = remember(
-                    mediaMetadataState.value?.thumbnailUrl,
-                    lastPlayedSong?.thumbnailUrl,
-                    startListeningSongs,
-                    launchHold,
-                ) {
-                    if (launchHold) {
-                        emptyList()
-                    } else {
-                        listOfNotNull(
-                            mediaMetadataState.value?.thumbnailUrl,
-                            lastPlayedSong?.thumbnailUrl,
-                            startListeningSongs.firstOrNull()?.thumbnailUrl,
-                            startListeningSongs.getOrNull(1)?.thumbnailUrl,
-                        ).distinct().take(2)
-                    }
-                }
-                if (ambientCovers.isNotEmpty()) {
-                    HomeTopGlow(
-                        coverUrls = ambientCovers,
-                        depth = 360.dp,
-                        visibility = { (0.56f - heroScrollProgress * 0.24f).coerceIn(0.24f, 0.56f) },
-                        modifier = Modifier.fillMaxSize(),
+                if (homeStyle == HomeStyle.MOCHYY) {
+                    HomeAmbientGlow(
+                        mediaMetadataState = mediaMetadataState,
+                        lastPlayedThumbnailUrl = lastPlayedSong?.thumbnailUrl,
+                        startListeningSongs = startListeningSongs,
+                        launchHold = launchHold,
+                        heroScrollProgressProvider = heroScrollProgressProvider,
                     )
                 }
                 CompositionLocalProvider(

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,19 +92,27 @@ import com.mochyy.mochymusic.utils.AppProxy
 import com.mochyy.mochymusic.utils.OfflineMode
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 
@@ -546,44 +556,102 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
     val (openRouterModel, setOpenRouterModel) = rememberPreference(OpenRouterModelKey, defaultValue = "")
     val (deeplKey, setDeeplKey) = rememberPreference(DeeplApiKey, defaultValue = "")
     val (translateMode, setTranslateMode) = rememberPreference(TranslateModeKey, defaultValue = "Translated")
+
+    // Buffer AI settings locally so typing an API key/URL/model doesn't fire live translation
+    // requests per keystroke or leak an existing key when switching providers.
+    var draftProvider by remember { mutableStateOf(aiProvider) }
+    var draftKey by remember { mutableStateOf(openRouterKey) }
+    var draftDeeplKey by remember { mutableStateOf(deeplKey) }
+    var draftBaseUrl by remember { mutableStateOf(openRouterBaseUrl) }
+    var draftModel by remember { mutableStateOf(openRouterModel) }
+    var draftMode by remember { mutableStateOf(translateMode) }
+    var savedBanner by remember { mutableStateOf(false) }
+
+    LaunchedEffect(aiProvider) { draftProvider = aiProvider }
+    LaunchedEffect(openRouterKey) { draftKey = openRouterKey }
+    LaunchedEffect(deeplKey) { draftDeeplKey = deeplKey }
+    LaunchedEffect(openRouterBaseUrl) { draftBaseUrl = openRouterBaseUrl }
+    LaunchedEffect(openRouterModel) { draftModel = openRouterModel }
+    LaunchedEffect(translateMode) { draftMode = translateMode }
+
+    val hasUnsavedAiChanges = draftProvider != aiProvider ||
+        draftKey.trim() != openRouterKey ||
+        draftDeeplKey.trim() != deeplKey ||
+        draftBaseUrl.trim() != openRouterBaseUrl ||
+        draftModel.trim() != openRouterModel ||
+        draftMode != translateMode
+
+    fun persistAiDraft() {
+        val cleanKey = draftKey.trim()
+        val cleanDeepl = draftDeeplKey.trim()
+        val cleanUrl = if (draftProvider == "Custom") {
+            draftBaseUrl.trim()
+        } else {
+            defaultBaseUrlForProvider(draftProvider).ifBlank { draftBaseUrl.trim() }
+        }
+        val cleanModel = draftModel.trim()
+        if (draftProvider != aiProvider) setAiProvider(draftProvider)
+        if (cleanKey != openRouterKey) setOpenRouterKey(cleanKey)
+        if (cleanDeepl != deeplKey) setDeeplKey(cleanDeepl)
+        if (cleanUrl != openRouterBaseUrl) setOpenRouterBaseUrl(cleanUrl)
+        if (cleanModel != openRouterModel) setOpenRouterModel(cleanModel)
+        if (draftMode != translateMode) setTranslateMode(draftMode)
+        draftKey = cleanKey
+        draftDeeplKey = cleanDeepl
+        draftBaseUrl = cleanUrl
+        draftModel = cleanModel
+        savedBanner = true
+    }
+
     val targets = rememberTranslationTargets()
     var picking by remember { mutableStateOf(false) }
     var pickingSource by remember { mutableStateOf(false) }
     var showAiConfig by remember { mutableStateOf(false) }
     var revealKey by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var onlineModels by remember(aiProvider) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var loadingModels by remember(aiProvider) { mutableStateOf(false) }
-    var modelsStatus by remember(aiProvider) { mutableStateOf<String?>(null) }
+    var fetchJob by remember { mutableStateOf<Job?>(null) }
+    var onlineModels by remember(draftProvider) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var loadingModels by remember(draftProvider) { mutableStateOf(false) }
+    var modelsStatus by remember(draftProvider) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(draftProvider) {
+        onDispose { fetchJob?.cancel() }
+    }
 
     fun loadOnlineModels() {
-        if (loadingModels || aiProvider == "Google" || aiProvider == "DeepL") return
+        if (loadingModels || draftProvider == "Google" || draftProvider == "DeepL") return
         if (OfflineMode.isOn) {
             modelsStatus = "Đang ở chế độ ngoại tuyến"
             return
         }
-        if (aiProvider != "OpenRouter" && openRouterKey.isBlank()) {
-            modelsStatus = "Nhập $aiProvider API key trước để tải danh sách model"
+        if (draftProvider != "OpenRouter" && draftKey.isBlank()) {
+            modelsStatus = "Nhập $draftProvider API key trước để tải danh sách model"
             return
         }
+        fetchJob?.cancel()
         loadingModels = true
         modelsStatus = null
-        scope.launch {
+        val requestedProvider = draftProvider
+        val requestedKey = draftKey.trim()
+        val requestedUrl = draftBaseUrl.trim()
+        fetchJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
-                fetchOnlineModelsForProvider(aiProvider, openRouterKey, openRouterBaseUrl)
+                fetchOnlineModelsForProvider(requestedProvider, requestedKey, requestedUrl)
             }
+            if (draftProvider != requestedProvider) return@launch
             loadingModels = false
             result.onSuccess { list ->
                 onlineModels = list
                 modelsStatus = if (list.isEmpty()) "Không tìm thấy model phù hợp" else "Đã tải ${list.size} model từ mạng"
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 modelsStatus = "Lỗi tải model: ${err.message ?: "không rõ"}"
             }
         }
     }
 
-    LaunchedEffect(showAiConfig, aiProvider) {
-        if (showAiConfig && aiProvider == "OpenRouter" && onlineModels.isEmpty() && !OfflineMode.isOn) {
+    LaunchedEffect(showAiConfig, draftProvider) {
+        if (showAiConfig && draftProvider == "OpenRouter" && onlineModels.isEmpty() && !OfflineMode.isOn) {
             loadOnlineModels()
         }
     }
@@ -600,6 +668,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(top = sheetHandleRoom())
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 16.dp, bottom = 24.dp)
         ) {
@@ -667,11 +736,12 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            val aiActive = hasAiKeyFor(aiProvider, openRouterKey, deeplKey)
+            val aiActive = hasAiKeyFor(draftProvider, draftKey, draftDeeplKey)
             val engineSummary = when {
-                aiProvider == "Google" -> "Google (Miễn phí)"
-                aiActive -> "$aiProvider · Đã có key"
-                else -> "$aiProvider · Chưa có key (dùng Google)"
+                draftProvider == "Google" -> "Google (Miễn phí)"
+                aiActive && hasUnsavedAiChanges -> "$draftProvider · Chưa lưu thay đổi"
+                aiActive -> "$draftProvider · Đã có key"
+                else -> "$draftProvider · Chưa có key (dùng Google)"
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -731,7 +801,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                             .horizontalScroll(rememberScrollState()),
                     ) {
                         providers.forEach { p ->
-                            val selected = aiProvider == p
+                            val selected = draftProvider == p
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -743,12 +813,19 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                         shape = RoundedCornerShape(50),
                                     )
                                     .clickable {
-                                        setAiProvider(p)
-                                        if (p in listOf("Gemini", "OpenRouter", "OpenAI")) {
-                                            setOpenRouterBaseUrl(defaultBaseUrlForProvider(p))
-                                            setOpenRouterModel(defaultModelForProvider(p))
-                                        } else if (p == "Mistral") {
-                                            setOpenRouterModel(defaultModelForProvider(p))
+                                        if (p == draftProvider) return@clickable
+                                        val prevProvider = draftProvider
+                                        draftProvider = p
+                                        savedBanner = false
+                                        // Guard against sending a saved provider's API key to a different provider
+                                        // (especially Custom endpoints) when switching tabs.
+                                        val sharedKeyProviders = setOf("Gemini", "OpenRouter", "OpenAI", "Mistral", "Custom")
+                                        if (p in sharedKeyProviders && prevProvider in sharedKeyProviders && draftKey.isNotBlank()) {
+                                            draftKey = if (p == aiProvider) openRouterKey else ""
+                                        }
+                                        if (p in listOf("Gemini", "OpenRouter", "OpenAI", "Mistral")) {
+                                            draftBaseUrl = defaultBaseUrlForProvider(p)
+                                            draftModel = defaultModelForProvider(p)
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -763,16 +840,18 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                         }
                     }
 
-                    if (aiProvider != "Google") {
+                    if (draftProvider != "Google") {
                         Spacer(modifier = Modifier.height(12.dp))
-                        val isDeepL = aiProvider == "DeepL"
-                        val currentKey = if (isDeepL) deeplKey else openRouterKey
-                        val updateKey = if (isDeepL) setDeeplKey else setOpenRouterKey
+                        val isDeepL = draftProvider == "DeepL"
+                        val currentKey = if (isDeepL) draftDeeplKey else draftKey
                         AiConfigField(
-                            label = if (isDeepL) "DeepL API Key" else "$aiProvider API Key",
+                            label = if (isDeepL) "DeepL API Key" else "$draftProvider API Key",
                             value = currentKey,
                             placeholder = "Dán API key vào đây...",
-                            onValueChange = { updateKey(it.trim()) },
+                            onValueChange = {
+                                savedBanner = false
+                                if (isDeepL) draftDeeplKey = it else draftKey = it
+                            },
                             visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
                             trailing = {
                                 Text(
@@ -792,9 +871,12 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                             Spacer(modifier = Modifier.height(10.dp))
                             AiConfigField(
                                 label = "Model",
-                                value = openRouterModel,
-                                placeholder = defaultModelForProvider(aiProvider).ifBlank { "ví dụ: gemini-2.5-flash" },
-                                onValueChange = { setOpenRouterModel(it.trim()) },
+                                value = draftModel,
+                                placeholder = defaultModelForProvider(draftProvider).ifBlank { "ví dụ: gemini-2.5-flash" },
+                                onValueChange = {
+                                    savedBanner = false
+                                    draftModel = it
+                                },
                                 trailing = {
                                     Text(
                                         text = if (loadingModels) "Đang tải..." else "Tải từ mạng",
@@ -819,8 +901,8 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            val allModels = if (onlineModels.isNotEmpty()) onlineModels else presetModelsForProvider(aiProvider)
-                            val query = openRouterModel.trim()
+                            val allModels = if (onlineModels.isNotEmpty()) onlineModels else presetModelsForProvider(draftProvider)
+                            val query = draftModel.trim()
                             val displayedModels = remember(allModels, query) {
                                 if (onlineModels.isEmpty() || query.isBlank()) {
                                     allModels.take(40)
@@ -840,8 +922,8 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                         .horizontalScroll(rememberScrollState()),
                                 ) {
                                     displayedModels.forEach { (modelId, modelLabel) ->
-                                        val isChosen = openRouterModel.equals(modelId, ignoreCase = true) ||
-                                            (openRouterModel.isBlank() && modelId == defaultModelForProvider(aiProvider))
+                                        val isChosen = draftModel.trim().equals(modelId, ignoreCase = true) ||
+                                            (draftModel.isBlank() && modelId == defaultModelForProvider(draftProvider))
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -852,7 +934,10 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                                     color = if (isChosen) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
                                                     shape = RoundedCornerShape(50),
                                                 )
-                                                .clickable { setOpenRouterModel(modelId) }
+                                                .clickable {
+                                                    savedBanner = false
+                                                    draftModel = modelId
+                                                }
                                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                                         ) {
                                             Text(
@@ -868,13 +953,16 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                             }
                         }
 
-                        if (aiProvider == "Custom") {
+                        if (draftProvider == "Custom") {
                             Spacer(modifier = Modifier.height(10.dp))
                             AiConfigField(
                                 label = "API URL (HTTPS)",
-                                value = openRouterBaseUrl,
+                                value = draftBaseUrl,
                                 placeholder = "https://.../v1/chat/completions",
-                                onValueChange = { setOpenRouterBaseUrl(it.trim()) },
+                                onValueChange = {
+                                    savedBanner = false
+                                    draftBaseUrl = it
+                                },
                             )
                         }
 
@@ -882,14 +970,17 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("Translated" to "Dịch nghĩa", "Transcribed" to "Phiên âm").forEach { (modeKey, modeLabel) ->
-                                    val modeSelected = (translateMode == modeKey) || (modeKey == "Translated" && translateMode != "Transcribed")
+                                    val modeSelected = (draftMode == modeKey) || (modeKey == "Translated" && draftMode != "Transcribed")
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(50))
                                             .background(if (modeSelected) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-                                            .clickable { setTranslateMode(modeKey) }
+                                            .clickable {
+                                                savedBanner = false
+                                                draftMode = modeKey
+                                            }
                                             .padding(vertical = 8.dp),
                                     ) {
                                         Text(
@@ -910,6 +1001,29 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
                         )
+                    }
+
+                    if (hasUnsavedAiChanges || savedBanner) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (hasUnsavedAiChanges) Color.White.copy(alpha = 0.22f)
+                                    else Color(0xFF9BE8A8).copy(alpha = 0.16f)
+                                )
+                                .clickable(enabled = hasUnsavedAiChanges) { persistAiDraft() }
+                                .padding(vertical = 9.dp),
+                        ) {
+                            Text(
+                                text = if (hasUnsavedAiChanges) "Lưu cấu hình AI" else "Đã lưu cấu hình AI",
+                                color = if (hasUnsavedAiChanges) Color.White else Color(0xFF9BE8A8),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
@@ -939,6 +1053,9 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                         interactionSource = remember { MutableInteractionSource() },
                         indication = RemoteFocus,
                     ) {
+                        if (hasUnsavedAiChanges) {
+                            persistAiDraft()
+                        }
                         if (translationOn) {
                             LyricsTranslationHelper.triggerClearTranslations()
                         } else {
@@ -1281,54 +1398,98 @@ private val aiModelsClient by lazy {
         .build()
 }
 
-private fun modelsEndpointForProvider(provider: String, customBaseUrl: String): String? = when (provider) {
-    "OpenRouter" -> "https://openrouter.ai/api/v1/models"
-    "Gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/models"
-    "OpenAI" -> "https://api.openai.com/v1/models"
-    "Mistral" -> "https://api.mistral.ai/v1/models"
+private fun modelsEndpointForProvider(provider: String, customBaseUrl: String): okhttp3.HttpUrl? = when (provider) {
+    "OpenRouter" -> "https://openrouter.ai/api/v1/models".toHttpUrlOrNull()
+    "Gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/models".toHttpUrlOrNull()
+    "OpenAI" -> "https://api.openai.com/v1/models".toHttpUrlOrNull()
+    "Mistral" -> "https://api.mistral.ai/v1/models".toHttpUrlOrNull()
     "Custom" -> {
-        val base = customBaseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
-        if (base.startsWith("https://")) "$base/models" else null
+        val parsed = customBaseUrl.trim().toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }.toMutableList()
+        if (segments.size >= 2 && segments[segments.size - 2] == "chat" && segments.last() == "completions") {
+            segments.removeAt(segments.lastIndex)
+            segments.removeAt(segments.lastIndex)
+        } else if (segments.lastOrNull() == "completions") {
+            segments.removeAt(segments.lastIndex)
+        }
+        if (segments.lastOrNull() != "models") {
+            segments.add("models")
+        }
+        parsed.newBuilder()
+            .encodedPath("/" + segments.joinToString("/"))
+            .build()
     }
     else -> null
 }
 
-private fun fetchOnlineModelsForProvider(
+private val NonChatModelTokens = listOf(
+    "image", "imagen", "tts", "realtime", "embed", "moderation", "ocr",
+    "whisper", "dall-e", "audio", "transcribe", "sora", "veo", "aqa",
+)
+
+private suspend fun fetchOnlineModelsForProvider(
     provider: String,
     apiKey: String,
     customBaseUrl: String,
 ): Result<List<Pair<String, String>>> = runCatching {
-    val urlStr = modelsEndpointForProvider(provider, customBaseUrl)
+    val httpUrl = modelsEndpointForProvider(provider, customBaseUrl)
         ?: throw IllegalArgumentException("URL không hợp lệ (cần HTTPS)")
-    val httpUrl = urlStr.toHttpUrlOrNull()
-        ?: throw IllegalArgumentException("URL không hợp lệ")
     if (!httpUrl.isHttps) throw IllegalArgumentException("Chỉ hỗ trợ HTTPS")
 
     val req = Request.Builder()
         .url(httpUrl)
         .apply {
-            if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer ${apiKey.trim()}")
+            // OpenRouter's /api/v1/models endpoint is public — avoid sending credentials unnecessarily.
+            if (provider != "OpenRouter" && apiKey.isNotBlank()) {
+                addHeader("Authorization", "Bearer ${apiKey.trim()}")
+            }
         }
         .get()
         .build()
 
-    val body = aiModelsClient.newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-        resp.body?.string().orEmpty()
+    val body = suspendCancellableCoroutine<String> { cont ->
+        val call = aiModelsClient.newCall(req)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { resp ->
+                    if (!resp.isSuccessful) {
+                        val msg = when (resp.code) {
+                            401 -> "API key không hợp lệ (HTTP 401)"
+                            403 -> "API key không có quyền truy cập (HTTP 403)"
+                            404 -> "Không tìm thấy đường dẫn /models (HTTP 404)"
+                            429 -> "Quá giới hạn yêu cầu, thử lại sau (HTTP 429)"
+                            else -> "HTTP ${resp.code}"
+                        }
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                        return
+                    }
+                    val text = resp.body?.string().orEmpty()
+                    if (cont.isActive) cont.resume(text)
+                }
+            }
+        })
     }
 
-    val root = aiModelsJson.parseToJsonElement(body).jsonObject
-    val items = root["data"]?.jsonArray ?: root["models"]?.jsonArray
+    val root = aiModelsJson.parseToJsonElement(body) as? JsonObject
+        ?: return@runCatching emptyList()
+    val items = (root["data"] as? JsonArray) ?: (root["models"] as? JsonArray)
         ?: return@runCatching emptyList()
 
     val parsed = items.mapNotNull { el ->
         val obj = el as? JsonObject ?: return@mapNotNull null
-        val rawId = obj["id"]?.jsonPrimitive?.contentOrNull
-            ?: obj["name"]?.jsonPrimitive?.contentOrNull
+        val rawId = (obj["id"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["name"] as? JsonPrimitive)?.contentOrNull
             ?: return@mapNotNull null
         val cleanId = rawId.removePrefix("models/").trim()
         if (cleanId.isBlank()) return@mapNotNull null
-        val displayName = obj["name"]?.jsonPrimitive?.contentOrNull
+        val lowerId = cleanId.lowercase()
+        if (NonChatModelTokens.any { token -> lowerId.contains(token) }) return@mapNotNull null
+        val displayName = (obj["name"] as? JsonPrimitive)?.contentOrNull
             ?.takeIf { it.isNotBlank() && !it.startsWith("models/") }
             ?: cleanId
         cleanId to displayName
@@ -1339,7 +1500,7 @@ private fun fetchOnlineModelsForProvider(
             id.startsWith("gpt-") || id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4")
         }.sortedBy { it.first }
         "Gemini" -> parsed.filter { (id, _) ->
-            id.contains("gemini", ignoreCase = true) && !id.contains("embedding", ignoreCase = true)
+            id.contains("gemini", ignoreCase = true)
         }.sortedByDescending { it.first }
         "OpenRouter" -> {
             val free = parsed.filter { it.first.endsWith(":free") }

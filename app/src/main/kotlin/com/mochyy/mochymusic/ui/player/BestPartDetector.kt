@@ -6,20 +6,26 @@ import com.mochyy.mochymusic.db.entities.LyricsEntity
 import com.mochyy.mochymusic.lyrics.LyricsUtils
 import com.mochyy.mochymusic.utils.AppProxy
 import com.mochyy.mochymusic.utils.OfflineMode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 enum class BestPartSource {
     YOUTUBE_HEATMAP,
@@ -58,11 +64,14 @@ object BestPartDetector {
     private val noHeatmapIds = Collections.synchronizedSet(
         object : LinkedHashSet<String>() {
             override fun add(element: String): Boolean {
+                if (contains(element)) return false
                 if (size >= MaxCacheEntries) iterator().takeIf { it.hasNext() }?.apply { next(); remove() }
                 return super.add(element)
             }
         }
     )
+
+    private val inFlightFetches = ConcurrentHashMap<String, CompletableDeferred<BestPart?>>()
 
     private val httpClient by lazy {
         AppProxy.sharedClient.newBuilder()
@@ -75,58 +84,110 @@ object BestPartDetector {
     fun cachedYouTubeBestPart(videoId: String?): BestPart? =
         if (videoId.isNullOrBlank()) null else heatmapCache[videoId]
 
-    /** Blocking network lookup (call from Dispatchers.IO). Caches both hits and misses. */
-    fun fetchYouTubeMostReplayed(videoId: String, durationMs: Long): BestPart? {
+    /** Cancellable, deduplicated network lookup. Caches hits and verified JSON misses only. */
+    suspend fun fetchYouTubeMostReplayed(videoId: String, durationMs: Long): BestPart? {
         if (!isYouTubeVideoId(videoId)) return null
         heatmapCache[videoId]?.let { return it }
         if (videoId in noHeatmapIds || OfflineMode.isOn) return null
 
-        val body = """{"videoId":"$videoId","context":{"client":{"clientName":"WEB","clientVersion":"2.20250401.00.00","hl":"en","gl":"US"}}}"""
-        val request = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
-            .post(body.toRequestBody(jsonMediaType))
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
-            .build()
-
-        val responseText = runCatching {
-            httpClient.newCall(request).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
-            }
-        }.getOrNull() ?: return null
-
-        val parsed = parseYouTubeHeatmap(responseText, durationMs)
-        if (parsed != null) {
-            heatmapCache[videoId] = parsed
-        } else {
-            noHeatmapIds.add(videoId)
+        val created = CompletableDeferred<BestPart?>()
+        val existing = inFlightFetches.putIfAbsent(videoId, created)
+        if (existing != null) {
+            return existing.await()
         }
-        return parsed
+
+        try {
+            val body = """{"videoId":"$videoId","context":{"client":{"clientName":"WEB","clientVersion":"2.20250401.00.00","hl":"en","gl":"US"}}}"""
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                .post(body.toRequestBody(jsonMediaType))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+                .build()
+
+            val responseText = executeCancellable(request)
+            if (responseText == null) {
+                created.complete(null)
+                return null
+            }
+
+            val root = runCatching { json.parseToJsonElement(responseText) as? JsonObject }.getOrNull()
+            if (root == null) {
+                // Transient consent/HTML or malformed response: don't poison noHeatmapIds
+                created.complete(null)
+                return null
+            }
+
+            val parsed = parseYouTubeHeatmapObject(root, durationMs)
+            if (parsed != null) {
+                heatmapCache[videoId] = parsed
+            } else {
+                noHeatmapIds.add(videoId)
+            }
+            created.complete(parsed)
+            return parsed
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            created.cancel(ce)
+            throw ce
+        } catch (_: Throwable) {
+            created.complete(null)
+            return null
+        } finally {
+            inFlightFetches.remove(videoId, created)
+        }
+    }
+
+    private suspend fun executeCancellable(request: Request): String? = suspendCancellableCoroutine { cont ->
+        val call = httpClient.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resume(null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val text = runCatching {
+                    response.use { resp -> if (resp.isSuccessful) resp.body?.string() else null }
+                }.getOrNull()
+                if (cont.isActive) cont.resume(text)
+            }
+        })
     }
 
     internal fun parseYouTubeHeatmap(responseJson: String, durationMs: Long): BestPart? {
-        val root = runCatching { json.parseToJsonElement(responseJson).jsonObject }.getOrNull() ?: return null
-        val mutations = root["frameworkUpdates"]
-            ?.jsonObject?.get("entityBatchUpdate")
-            ?.jsonObject?.get("mutations")
-            ?.jsonArray ?: return null
+        val root = runCatching { json.parseToJsonElement(responseJson) as? JsonObject }.getOrNull() ?: return null
+        return parseYouTubeHeatmapObject(root, durationMs)
+    }
+
+    private fun parseYouTubeHeatmapObject(root: JsonObject, durationMs: Long): BestPart? {
+        val mutations = ((root["frameworkUpdates"] as? JsonObject)
+            ?.get("entityBatchUpdate") as? JsonObject)
+            ?.get("mutations") as? JsonArray ?: return null
 
         val markers = findHeatmapMarkers(mutations) ?: return null
         if (markers.size < 3) return null
 
-        data class Bucket(val startMs: Long, val score: Double)
+        data class Bucket(val startMs: Long, val durationMs: Long, val score: Double)
 
         val buckets = markers.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val startMs = obj["startMillis"]?.jsonPrimitive?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() }
-                ?: return@mapNotNull null
-            val score = obj["intensityScoreNormalized"]?.jsonPrimitive?.doubleOrNull
-                ?: return@mapNotNull null
-            Bucket(startMs, score)
+            val startPrim = obj["startMillis"] as? JsonPrimitive ?: return@mapNotNull null
+            val startMs = startPrim.longOrNull ?: startPrim.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
+            val durPrim = obj["durationMillis"] as? JsonPrimitive
+            val bucketDurMs = durPrim?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() } ?: 0L
+            val score = (obj["intensityScoreNormalized"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+            Bucket(startMs, bucketDurMs.coerceAtLeast(0L), score)
         }.sortedBy { it.startMs }
 
         if (buckets.isEmpty()) return null
 
-        val inferredDuration = if (durationMs > 0L) durationMs else buckets.last().startMs
+        val lastBucket = buckets.last()
+        val heatmapSpanMs = lastBucket.startMs + lastBucket.durationMs
+        // Prefer the heatmap's own span when valid so a stale durationMs from a previous track can't poison bounds
+        val inferredDuration = when {
+            heatmapSpanMs >= 30_000L -> heatmapSpanMs
+            durationMs > 0L -> durationMs
+            else -> lastBucket.startMs
+        }
         val minStartMs = maxOf(10_000L, (inferredDuration * 0.08).toLong())
         val maxStartMs = if (inferredDuration > 25_000L) (inferredDuration * 0.92).toLong() else Long.MAX_VALUE
 
@@ -162,7 +223,7 @@ object BestPartDetector {
             val payload = (mutation as? JsonObject)?.get("payload") as? JsonObject ?: continue
             val markersList = (payload["macroMarkersListEntity"] as? JsonObject)
                 ?.get("markersList") as? JsonObject ?: continue
-            val type = markersList["markerType"]?.jsonPrimitive?.contentOrNull
+            val type = (markersList["markerType"] as? JsonPrimitive)?.contentOrNull
             val markers = markersList["markers"] as? JsonArray ?: continue
             if (type == "MARKER_TYPE_HEATMAP" || markers.firstOrNull()?.let { (it as? JsonObject)?.containsKey("intensityScoreNormalized") } == true) {
                 return markers

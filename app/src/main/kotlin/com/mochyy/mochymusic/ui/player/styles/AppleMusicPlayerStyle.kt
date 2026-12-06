@@ -503,20 +503,21 @@ private fun AppleMusicSeekBar(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
 
+    val showing = rememberStyleShowing()
+    val isShowing by remember(showing) { derivedStateOf { showing() } }
     val durationMs by remember(progressState) {
         derivedStateOf { (progressState?.value?.duration ?: 0L).coerceAtLeast(0L) }
     }
-    val rawLiveFraction by remember(progressState, durationMs) {
+    val rawLiveFraction by remember(progressState, durationMs, isShowing) {
         derivedStateOf {
-            if (durationMs > 0L) {
-                ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            } else 0f
+            if (!isShowing || durationMs <= 0L) 0f
+            else ((progressState?.value?.position ?: 0L).coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
         }
     }
-    // Smooth 60fps progress interpolation so the bar glides fluidly between player position updates
-    val smoothFraction by animateFloatAsState(
-        targetValue = if (dragging) dragFraction else rawLiveFraction,
-        animationSpec = if (dragging) {
+    // Keep animated values as State<Float> and read them in draw phase to avoid 60–120Hz recomposition
+    val smoothFractionState = animateFloatAsState(
+        targetValue = if (!isShowing) 0f else if (dragging) dragFraction else rawLiveFraction,
+        animationSpec = if (dragging || !isShowing) {
             androidx.compose.animation.core.snap()
         } else {
             tween(durationMillis = 120, easing = androidx.compose.animation.core.LinearEasing)
@@ -525,12 +526,12 @@ private fun AppleMusicSeekBar(
     )
     val engaged = dragging || pressed
     // Animate track expansion factor (0f -> 1f) purely in draw phase — zero layout relayout
-    val expandT by animateFloatAsState(
+    val expandState = animateFloatAsState(
         targetValue = if (engaged) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
         label = "appleSeekExpand",
     )
-    val bestPart = rememberBestPart(durationMs = durationMs, active = enabled)
+    val bestPart = rememberBestPart(durationMs = durationMs, active = enabled && isShowing)
     val bestPartFraction by remember(bestPart, durationMs) {
         derivedStateOf {
             if (bestPart == null || durationMs <= 0L) null
@@ -545,7 +546,7 @@ private fun AppleMusicSeekBar(
                 .fillMaxWidth()
                 .height(24.dp)
                 .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .bestPartTrackMarker(bestPartFraction) { expandT }
+                .bestPartTrackMarker(bestPartFraction) { expandState.value }
                 .then(
                     if (enabled && durationMs > 0L) {
                         Modifier
@@ -589,9 +590,11 @@ private fun AppleMusicSeekBar(
             val useM3Wave = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniWavyProgress
             if (useM3Wave) {
                 AppleMusicWavySeekTrack(
-                    shownFraction = smoothFraction,
+                    fractionProvider = { smoothFractionState.value },
+                    expandProvider = { expandState.value },
                     dragging = engaged,
                     enabled = enabled,
+                    clockRunning = enabled && isShowing,
                 )
             } else {
                 Box(
@@ -599,6 +602,8 @@ private fun AppleMusicSeekBar(
                         .fillMaxWidth()
                         .height(14.dp)
                         .drawBehind {
+                            val expandT = expandState.value
+                            val smoothFraction = smoothFractionState.value
                             val h = (6.dp + 5.dp * expandT).toPx().coerceAtMost(size.height)
                             val top = (size.height - h) / 2f
                             val cr = CornerRadius(h / 2f, h / 2f)
@@ -636,18 +641,22 @@ private fun AppleMusicSeekBar(
 
 @Composable
 private fun AppleMusicWavySeekTrack(
-    shownFraction: Float,
+    fractionProvider: () -> Float,
+    expandProvider: () -> Float,
     dragging: Boolean,
     enabled: Boolean,
+    clockRunning: Boolean,
 ) {
     val playingNow = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
     com.mochyy.mochymusic.ui.component.SeekBarTrack(
         style = com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE,
-        fraction = shownFraction,
+        fractionProvider = fractionProvider,
         activeColor = if (dragging) Color.White else Color.White.copy(alpha = 0.94f),
         inactiveColor = Color.White.copy(alpha = 0.24f),
         animateWave = (playingNow || !enabled) && !dragging,
         active = dragging,
+        clockRunning = clockRunning,
+        expandProvider = expandProvider,
         modifier = Modifier.fillMaxWidth(),
     )
 }

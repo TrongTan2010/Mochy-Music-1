@@ -84,7 +84,7 @@ fun LyricsReadings(
     // emission put the stored translation back.
     val (translateLanguage) = rememberPreference(TranslateLanguageKey, defaultValue = "en")
     val (translateSourceLanguage) = rememberPreference(TranslateSourceLanguageKey, defaultValue = "auto")
-    val (translateMode) = rememberPreference(TranslateModeKey, defaultValue = "line")
+    val (translateMode) = rememberPreference(TranslateModeKey, defaultValue = "Translated")
     val (translateSessionWide) = rememberPreference(TranslateLyricsKey, defaultValue = false)
     val translationOn by LyricsTranslationHelper.translationOn.collectAsState()
 
@@ -293,6 +293,7 @@ internal fun hasAiKeyFor(provider: String, openRouterKey: String, deeplKey: Stri
 internal fun defaultBaseUrlForProvider(provider: String): String = when (provider) {
     "Gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
     "OpenAI" -> "https://api.openai.com/v1/chat/completions"
+    "Mistral" -> "https://api.mistral.ai/v1/chat/completions"
     "OpenRouter" -> "https://openrouter.ai/api/v1/chat/completions"
     else -> "https://openrouter.ai/api/v1/chat/completions"
 }
@@ -306,9 +307,26 @@ internal fun defaultModelForProvider(provider: String): String = when (provider)
 }
 
 internal fun normalizeChatCompletionsUrl(provider: String, rawUrl: String): String {
-    val trimmed = rawUrl.trim().trimEnd('/')
+    if (provider != "Custom") return defaultBaseUrlForProvider(provider)
+    val trimmed = rawUrl.trim()
     if (trimmed.isBlank()) return defaultBaseUrlForProvider(provider)
-    return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+    val parsed = okhttp3.HttpUrl.run { trimmed.toHttpUrlOrNull() } ?: return trimmed
+    if (!parsed.isHttps) return trimmed
+    val cleanSegments = parsed.pathSegments.filter { it.isNotEmpty() }
+    val hasEndpoint = cleanSegments.size >= 2 &&
+        cleanSegments[cleanSegments.lastIndex - 1] == "chat" &&
+        cleanSegments.last() == "completions"
+    if (hasEndpoint) return parsed.toString()
+    val builder = parsed.newBuilder()
+    // Remove trailing empty segment if URL ended with '/'
+    if (parsed.pathSegments.isNotEmpty() && parsed.pathSegments.last().isEmpty()) {
+        builder.removePathSegment(parsed.pathSegments.lastIndex)
+    }
+    return builder
+        .addPathSegment("chat")
+        .addPathSegment("completions")
+        .build()
+        .toString()
 }
 
 // every language the readings can be switched off for; the style page's one switch sets them all

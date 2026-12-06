@@ -65,22 +65,29 @@ float sdRoundedBox(float2 p, float2 b, float r) {
 }
 
 float2 sdfNormal(float2 p, float2 b, float r) {
-    float e = max(1.0, 0.75 * density);
+    float e = max(0.5, 0.75 * max(density, 0.25));
     float dx = sdRoundedBox(p + float2(e, 0.0), b, r) - sdRoundedBox(p - float2(e, 0.0), b, r);
     float dy = sdRoundedBox(p + float2(0.0, e), b, r) - sdRoundedBox(p - float2(0.0, e), b, r);
     float len = max(length(float2(dx, dy)), 0.0001);
     return float2(dx, dy) / len;
 }
 
-float3 sampleClamped(float2 pos) {
+float3 sampleClamped(float2 pos, float2 fallbackPos) {
     float2 lo = float2(1.0, 1.0);
     float2 hi = max(size - float2(1.0, 1.0), float2(2.0, 2.0));
     float2 p = clamp(pos, lo, hi);
-    return float3(content.eval(p).rgb);
+    half4 s = content.eval(p);
+    if (s.a >= 0.985) {
+        return float3(s.rgb);
+    }
+    half4 fb = content.eval(clamp(fallbackPos, lo, hi));
+    float3 fbRgb = fb.a > 0.01 ? float3(fb.rgb) / max(float(fb.a), 0.01) : float3(0.0);
+    float3 sRgb = s.a > 0.01 ? float3(s.rgb) / max(float(s.a), 0.01) : fbRgb;
+    return mix(fbRgb, sRgb, clamp(float(s.a), 0.0, 1.0));
 }
 
 half4 main(float2 fragCoord) {
-    float dScale = max(density, 1.0);
+    float dScale = max(density, 0.25);
     float2 center = size * 0.5;
     float2 halfBar = max(center - float2(margin), float2(2.0));
     float maxR = min(halfBar.x, halfBar.y);
@@ -98,7 +105,7 @@ half4 main(float2 fragCoord) {
 
     // Apple iOS 26 convex squircle meniscus: optically flat core, steep refractive crystal bevel at the edge
     float bevelW = mix(
-        clamp(20.0 * dScale, 14.0, maxR * 0.92),
+        clamp(20.0 * dScale, 10.0, maxR * 0.92),
         maxR * 0.72,
         isOrb
     );
@@ -112,8 +119,9 @@ half4 main(float2 fragCoord) {
     float2 capsuleBow = float2(-local.x * 0.008, -local.y * 0.032) * refractAmt;
     float2 interiorShift = capsuleBow * (1.0 - isOrb) + orbMag * isOrb;
 
-    float edgeStrength = mix(19.5, 23.5, isOrb);
-    float2 refractShift = interiorShift + n * (meniscus * edgeStrength * dScale * refractAmt);
+    float maxSafeOut = max(margin - 2.0 * dScale, 4.0);
+    float edgeStrength = min(mix(19.5, 23.5, isOrb) * dScale * refractAmt, maxSafeOut * 0.85);
+    float2 refractShift = interiorShift + n * (meniscus * edgeStrength);
 
     // Embedded active tab Liquid Glass pill (rests smoothly inside the dock; lifts into foreground lens on drag)
     float pillMask = 0.0;
@@ -131,12 +139,12 @@ half4 main(float2 fragCoord) {
 
         if (pillMask > 0.005) {
             float2 pn = sdfNormal(pLocal, pb, pr);
-            float pBevelW = clamp(10.5 * dScale, 6.0, pr);
+            float pBevelW = clamp(10.5 * dScale, 5.0, pr);
             float pBevelT = clamp(1.0 - pEdge / max(pBevelW, 1.0), 0.0, 1.0);
             float pT2 = pBevelT * pBevelT;
             float pMeniscus = (1.0 - sqrt(max(1.0 - pT2 * pT2, 0.0))) * 0.72 + (pT2 * pBevelT) * 0.28;
             pillShift = (-pLocal * (0.06 * refractAmt) + pn * (pMeniscus * 8.5 * dScale * refractAmt)) * pillMask;
-            pillRim = smoothstep(2.6 * dScale, 0.0, pEdge) * pillMask;
+            pillRim = (1.0 - smoothstep(0.0, 2.6 * dScale, pEdge)) * pillMask;
             float pKey = clamp(dot(pn, normalize(float2(-0.58, -0.81))), 0.0, 1.0);
             float pCounter = clamp(dot(pn, normalize(float2(0.58, 0.81))), 0.0, 1.0);
             pillSpec = pillRim * (0.18 + 0.62 * pow(max(pKey, 0.0001), 1.5) + 0.40 * pow(max(pCounter, 0.0001), 1.7));
@@ -148,14 +156,14 @@ half4 main(float2 fragCoord) {
     // Quadratic prismatic RGB dispersion strictly along the steep glass bevel (flat center stays razor-sharp)
     float3 bg;
     if (quality > 0.5 && refractAmt > 0.15) {
-        float disp = (meniscus * meniscus * mix(3.4, 4.4, isOrb) + pillRim * 1.5) * dScale * refractAmt;
+        float disp = min((meniscus * meniscus * mix(3.4, 4.4, isOrb) + pillRim * 1.5) * dScale * refractAmt, maxSafeOut * 0.15);
         float2 dispVec = n * disp;
-        float rCh = sampleClamped(samplePos + dispVec).r;
-        float gCh = sampleClamped(samplePos).g;
-        float bCh = sampleClamped(samplePos - dispVec).b;
+        float rCh = sampleClamped(samplePos + dispVec, fragCoord).r;
+        float gCh = sampleClamped(samplePos, fragCoord).g;
+        float bCh = sampleClamped(samplePos - dispVec, fragCoord).b;
         bg = float3(rCh, gCh, bCh);
     } else {
-        bg = sampleClamped(samplePos);
+        bg = sampleClamped(samplePos, fragCoord);
     }
 
     // Luminous optical saturation lift: light concentrated through crystal glass stays jewel-vivid
@@ -193,8 +201,8 @@ half4 main(float2 fragCoord) {
 
     // Apple iOS 26 signature dual-diagonal opposing specular rim (top-left key + bottom-right counter arc)
     // paired with subtle backdrop-colored caustic bounce along the inner bevel.
-    float rimGlowBand = smoothstep(4.0 * dScale, 0.0, edgeDist);
-    float crispEdge = smoothstep(1.35 * dScale, 0.0, edgeDist);
+    float rimGlowBand = 1.0 - smoothstep(0.0, 4.0 * dScale, edgeDist);
+    float crispEdge = 1.0 - smoothstep(0.0, 1.35 * dScale, edgeDist);
 
     float keySpec = clamp(dot(n, normalize(float2(-0.58, -0.81))), 0.0, 1.0);
     float counterSpec = clamp(dot(n, normalize(float2(0.58, 0.81))), 0.0, 1.0);
@@ -242,7 +250,7 @@ float sdRoundedBox(float2 p, float2 b, float r) {
 }
 
 float2 sdfNormal(float2 p, float2 b, float r) {
-    float e = max(1.0, 0.75 * density);
+    float e = max(0.5, 0.75 * max(density, 0.25));
     float dx = sdRoundedBox(p + float2(e, 0.0), b, r) - sdRoundedBox(p - float2(e, 0.0), b, r);
     float dy = sdRoundedBox(p + float2(0.0, e), b, r) - sdRoundedBox(p - float2(0.0, e), b, r);
     return float2(dx, dy) / max(length(float2(dx, dy)), 0.0001);
@@ -260,7 +268,7 @@ half4 main(float2 fragCoord) {
         return base;
     }
 
-    float dScale = max(density, 1.0);
+    float dScale = max(density, 0.25);
     float2 pc = (pill.xy + pill.zw) * 0.5;
     float2 baseHalf = max((pill.zw - pill.xy) * 0.5, float2(2.0));
     float speed = clamp(abs(velX), 0.0, 1.0);
@@ -294,7 +302,7 @@ half4 main(float2 fragCoord) {
     float bevelT = clamp(1.0 - edgeDist / max(bevelW, 1.0), 0.0, 1.0);
     float t2 = bevelT * bevelT;
     float rimCurve = (1.0 - sqrt(max(1.0 - t2 * t2, 0.0))) * 0.72 + (t2 * bevelT) * 0.28;
-    float refScale = clamp(refract, 0.55, 1.6);
+    float refScale = clamp(refract, 0.30, 1.60);
     float lClamped = clamp(l, 0.0, 1.0);
 
     float2 magShift = -pLocal * (0.145 * lClamped * refScale * (1.0 - rimCurve * 0.45));
@@ -321,8 +329,8 @@ half4 main(float2 fragCoord) {
     bodyRgb = bodyRgb * (1.0 - tirBand * 0.15 * lClamped);
 
     // Apple iOS 26 dual-diagonal opposing specular rim (top-left + bottom-right) + soft top dome crescent
-    float rimBand = smoothstep(3.2 * dScale, 0.0, edgeDist);
-    float crispRim = smoothstep(1.3 * dScale, 0.0, edgeDist);
+    float rimBand = 1.0 - smoothstep(0.0, 3.2 * dScale, edgeDist);
+    float crispRim = 1.0 - smoothstep(0.0, 1.3 * dScale, edgeDist);
     float keySpec = clamp(dot(n, normalize(float2(-0.58, -0.81))), 0.0, 1.0);
     float counterSpec = clamp(dot(n, normalize(float2(0.58, 0.81))), 0.0, 1.0);
     float endFresnel = pow(max(1.0 - abs(n.y), 0.0001), 2.2) * 0.28;
@@ -365,11 +373,12 @@ internal object BuiltInLiquidGlass {
 
     private val staticFallback = SkinGlassFallback(sheen = 0.14f)
 
-    /** Pre-compiles or transpiles the Liquid Glass shader on a background thread so cold start never stalls the first frame. */
+    /** Pre-compiles or transpiles the Liquid Glass shaders on a background thread so cold start & first dock drag never stall the main thread. */
     fun warmUp(scope: kotlinx.coroutines.CoroutineScope) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 compiledNativeShader
+                navPillLensShader
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 compiledFallbackShader
             }
@@ -450,12 +459,27 @@ internal val LiquidGlassSheetRimBrush = Brush.linearGradient(
     1f to Color.White.copy(alpha = 0.20f),
 )
 
+private class NavPillLensEffectCache {
+    var width = -1f
+    var height = -1f
+    var leftQ = Int.MIN_VALUE
+    var topQ = Int.MIN_VALUE
+    var rightQ = Int.MIN_VALUE
+    var bottomQ = Int.MIN_VALUE
+    var liftQ = Int.MIN_VALUE
+    var velQ = Int.MIN_VALUE
+    var refractQ = Int.MIN_VALUE
+    var density = -1f
+    var effect: androidx.compose.ui.graphics.RenderEffect? = null
+}
+
 /**
  * Applies the foreground optical magnifying Liquid Glass lens directly over the dock stage
  * (Android 13+ AGSL RenderEffect refracting the actual tab icons, labels, and dock borders;
  * unclipped translucent crystal glass overlay fallback on older Android).
  * At rest (pill.lift == 0f), renderEffect is null so there is zero extra GPU overhead.
  */
+@Composable
 internal fun Modifier.navPillLensOverlay(
     pill: NavPillState,
     tabCount: Int,
@@ -464,6 +488,7 @@ internal fun Modifier.navPillLensOverlay(
     rowPadding: Dp,
     enabled: () -> Boolean,
 ): Modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val cache = remember { NavPillLensEffectCache() }
     navPillLensRenderEffect(
         pill = pill,
         tabCount = tabCount,
@@ -471,6 +496,7 @@ internal fun Modifier.navPillLensOverlay(
         verticalStageInset = verticalStageInset,
         rowPadding = rowPadding,
         enabled = enabled,
+        cache = cache,
     )
 } else {
     navPillLensFallbackOverlay(
@@ -491,6 +517,7 @@ private fun Modifier.navPillLensRenderEffect(
     verticalStageInset: Dp,
     rowPadding: Dp,
     enabled: () -> Boolean,
+    cache: NavPillLensEffectCache,
 ): Modifier = graphicsLayer {
     val shader = BuiltInLiquidGlass.navPillLensShader
     val lift = pill.lift.value
@@ -510,13 +537,47 @@ private fun Modifier.navPillLensRenderEffect(
         renderEffect = null
         return@graphicsLayer
     }
-    shader.setAgslUniform("size", size.width, size.height)
-    shader.setAgslUniform("pill", rect.left, rect.top, rect.right, rect.bottom)
-    shader.setAgslUniform("lift", lift)
-    shader.setAgslUniform("density", density)
-    shader.setAgslUniform("velX", pill.dragVelocity.value.coerceIn(-1f, 1f))
-    shader.setAgslUniform("refract", UiCustomTheme.liquidGlassRefraction.coerceIn(0.65f, 1.55f))
-    renderEffect = agslRenderEffect(shader, "content").asComposeRenderEffect()
+    val velX = pill.dragVelocity.value.coerceIn(-1f, 1f)
+    val refract = UiCustomTheme.liquidGlassRefraction.coerceIn(0.30f, 1.60f)
+    val leftQ = (rect.left * 2f).roundToInt()
+    val topQ = (rect.top * 2f).roundToInt()
+    val rightQ = (rect.right * 2f).roundToInt()
+    val bottomQ = (rect.bottom * 2f).roundToInt()
+    val liftQ = (lift * 100f).roundToInt()
+    val velQ = (velX * 50f).roundToInt()
+    val refractQ = (refract * 100f).roundToInt()
+    if (
+        cache.effect == null ||
+        cache.width != size.width ||
+        cache.height != size.height ||
+        cache.density != density ||
+        cache.leftQ != leftQ ||
+        cache.topQ != topQ ||
+        cache.rightQ != rightQ ||
+        cache.bottomQ != bottomQ ||
+        cache.liftQ != liftQ ||
+        cache.velQ != velQ ||
+        cache.refractQ != refractQ
+    ) {
+        shader.setAgslUniform("size", size.width, size.height)
+        shader.setAgslUniform("pill", rect.left, rect.top, rect.right, rect.bottom)
+        shader.setAgslUniform("lift", lift)
+        shader.setAgslUniform("density", density)
+        shader.setAgslUniform("velX", velX)
+        shader.setAgslUniform("refract", refract)
+        cache.effect = agslRenderEffect(shader, "content").asComposeRenderEffect()
+        cache.width = size.width
+        cache.height = size.height
+        cache.density = density
+        cache.leftQ = leftQ
+        cache.topQ = topQ
+        cache.rightQ = rightQ
+        cache.bottomQ = bottomQ
+        cache.liftQ = liftQ
+        cache.velQ = velQ
+        cache.refractQ = refractQ
+    }
+    renderEffect = cache.effect
 }
 
 private fun Modifier.navPillLensFallbackOverlay(

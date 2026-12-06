@@ -412,7 +412,11 @@ fun AppNavigationBar(
                         horizontalStageInset = stageHInset,
                         verticalStageInset = stageVInset,
                         rowPadding = NavRowPadding,
-                        enabled = { collapseProgress() < 0.25f },
+                        enabled = {
+                            moduleGlass != null &&
+                                UiCustomTheme.chromeGlassStyle == com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS &&
+                                collapseProgress() < 0.25f
+                        },
                     )
             ) {
             Box(

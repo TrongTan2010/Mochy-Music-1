@@ -589,7 +589,9 @@ private val BestPartRimIdle = Brush.verticalGradient(
 internal fun rememberBestPart(durationMs: Long, active: Boolean): BestPart? {
     val playerConnection = LocalPlayerConnection.current
     val mediaId = playerConnection?.mediaMetadata?.collectAsState()?.value?.id
-    val lyricsRaw = playerConnection?.currentLyrics?.collectAsState(initial = null)?.value?.lyrics
+    val lyricsEntity = playerConnection?.currentLyrics?.collectAsState(initial = null)?.value
+    val lyricsRaw = lyricsEntity?.takeIf { it.id == mediaId }?.lyrics
+    val dataSaverActive = com.mochyy.mochymusic.utils.rememberDataSaverActive()
     val durationKnown = durationMs >= 30_000L
 
     val bestPart by produceState<BestPart?>(
@@ -598,14 +600,15 @@ internal fun rememberBestPart(durationMs: Long, active: Boolean): BestPart? {
         lyricsRaw,
         durationKnown,
         active,
+        dataSaverActive,
     ) {
         if (mediaId.isNullOrBlank() || !durationKnown) {
             value = null
             return@produceState
         }
         val cached = BestPartDetector.cachedYouTubeBestPart(mediaId)
+        value = cached
         if (cached != null) {
-            value = cached
             return@produceState
         }
         val fromLyrics = withContext(Dispatchers.Default) {
@@ -614,7 +617,7 @@ internal fun rememberBestPart(durationMs: Long, active: Boolean): BestPart? {
         if (fromLyrics != null) {
             value = fromLyrics
         }
-        if (active && BestPartDetector.isYouTubeVideoId(mediaId)) {
+        if (active && !dataSaverActive && BestPartDetector.isYouTubeVideoId(mediaId)) {
             val fromYouTube = withContext(Dispatchers.IO) {
                 BestPartDetector.fetchYouTubeMostReplayed(mediaId, durationMs)
             }
@@ -657,6 +660,7 @@ internal fun BestPartJumpChip(
     compact: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
+    val latestPositionMs by androidx.compose.runtime.rememberUpdatedState(currentPositionMs)
     AnimatedVisibility(
         visible = visible && bestPart != null,
         enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 460f), initialScale = 0.85f),
@@ -666,7 +670,7 @@ internal fun BestPartJumpChip(
         bestPart?.let { bp ->
             val inBestPart by remember(bp) {
                 derivedStateOf {
-                    val pos = currentPositionMs()
+                    val pos = latestPositionMs()
                     pos in (bp.positionMs - 1_500L)..(bp.positionMs + 25_000L)
                 }
             }
@@ -678,7 +682,7 @@ internal fun BestPartJumpChip(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .bounceClick(pressedScale = 0.88f)
+                    .bounceClick(pressedScale = 0.88f, haptic = false)
                     .clip(BestPartPillShape)
                     .background(
                         BestPartGold.copy(alpha = if (inBestPart) 0.24f else 0.14f),

@@ -25,7 +25,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.R
@@ -70,6 +75,7 @@ import com.mochyy.mochymusic.ui.component.DefaultPlayerSeekBarSlider
 import com.mochyy.mochymusic.ui.component.SettingsItem
 import com.mochyy.mochymusic.ui.component.SubSettingsScaffold
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
+import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +98,13 @@ private val AccentSwatches = listOf(
     AccentSwatch("Amber", 0xFFFFB300.toInt()),
     AccentSwatch("Rose", 0xFFFF375F.toInt()),
 )
+
+@Composable
+private fun rememberSliderDraft(savedValue: Float): MutableFloatState {
+    val draft = remember { mutableFloatStateOf(savedValue) }
+    LaunchedEffect(savedValue) { draft.floatValue = savedValue }
+    return draft
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -128,6 +141,18 @@ fun UiCustomizerScreen(navController: NavController) {
     var dynamicSongAccent by rememberPreference(DynamicSongAccentKey, true)
     var dynamicDockColor by rememberPreference(DynamicDockColorKey, true)
     var dockColorIntensity by rememberPreference(DynamicDockIntensityKey, UiCustomTheme.DefaultDockColorIntensity)
+
+    // Local slider drafts: live-update UiCustomTheme at 120Hz while dragging, persist to DataStore once on release.
+    val bgBlurDraft = rememberSliderDraft(bgBlur)
+    val bgDimDraft = rememberSliderDraft(bgDim)
+    val dockColorIntensityDraft = rememberSliderDraft(dockColorIntensity)
+    val liquidGlassRefractionDraft = rememberSliderDraft(liquidGlassRefraction)
+    val dockOrbStretchStrengthDraft = rememberSliderDraft(dockOrbStretchStrength)
+    val dockOrbBounceDraft = rememberSliderDraft(dockOrbBounce)
+    val dockCornerDraft = rememberSliderDraft(dockCorner)
+    val glassOpacityDraft = rememberSliderDraft(glassOpacity)
+    val lyricsGlowDraft = rememberSliderDraft(lyricsGlow)
+    val coverCornerDraft = rememberSliderDraft(coverCorner)
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -220,14 +245,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     subOptionOf = hasWallpaper,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ mờ ảnh nền", "${bgBlur.roundToInt()} dp") },
+                    title = { ValueTitle("Độ mờ ảnh nền", "${bgBlurDraft.floatValue.roundToInt()} dp") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = bgBlur.coerceIn(0f, 24f),
+                            value = bgBlurDraft.floatValue.coerceIn(0f, 24f),
                             onValueChange = {
-                                bgBlur = it
+                                bgBlurDraft.floatValue = it
                                 UiCustomTheme.bgBlurDp = it
                             },
+                            onValueChangeFinished = { bgBlur = bgBlurDraft.floatValue },
                             valueRange = 0f..24f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -238,14 +264,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     isSubOption = true,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ tối lớp phủ", "${(bgDim * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ tối lớp phủ", "${(bgDimDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = bgDim.coerceIn(0.15f, 0.85f),
+                            value = bgDimDraft.floatValue.coerceIn(0.15f, 0.85f),
                             onValueChange = {
-                                bgDim = it
+                                bgDimDraft.floatValue = it
                                 UiCustomTheme.bgDimAlpha = it
                             },
+                            onValueChangeFinished = { bgDim = bgDimDraft.floatValue },
                             valueRange = 0.15f..0.85f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -300,14 +327,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     },
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ đậm màu thanh Dock", "${(dockColorIntensity * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ đậm màu thanh Dock", "${(dockColorIntensityDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = dockColorIntensity.coerceIn(0.20f, 0.85f),
+                            value = dockColorIntensityDraft.floatValue.coerceIn(0.20f, 0.85f),
                             onValueChange = {
-                                dockColorIntensity = it
+                                dockColorIntensityDraft.floatValue = it
                                 UiCustomTheme.dockColorIntensity = it
                             },
+                            onValueChangeFinished = { dockColorIntensity = dockColorIntensityDraft.floatValue },
                             valueRange = 0.20f..0.85f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -410,14 +438,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     },
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ khúc xạ kính lỏng", "${(liquidGlassRefraction * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ khúc xạ kính lỏng", "${(liquidGlassRefractionDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = liquidGlassRefraction.coerceIn(0.30f, 1.60f),
+                            value = liquidGlassRefractionDraft.floatValue.coerceIn(0.30f, 1.60f),
                             onValueChange = {
-                                liquidGlassRefraction = it
+                                liquidGlassRefractionDraft.floatValue = it
                                 UiCustomTheme.liquidGlassRefraction = it
                             },
+                            onValueChangeFinished = { liquidGlassRefraction = liquidGlassRefractionDraft.floatValue },
                             valueRange = 0.30f..1.60f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -450,14 +479,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     },
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ kéo giãn nút tròn", "${(dockOrbStretchStrength * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ kéo giãn nút tròn", "${(dockOrbStretchStrengthDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = dockOrbStretchStrength.coerceIn(0.40f, 1.80f),
+                            value = dockOrbStretchStrengthDraft.floatValue.coerceIn(0.40f, 1.80f),
                             onValueChange = {
-                                dockOrbStretchStrength = it
+                                dockOrbStretchStrengthDraft.floatValue = it
                                 UiCustomTheme.dockOrbStretchStrength = it
                             },
+                            onValueChangeFinished = { dockOrbStretchStrength = dockOrbStretchStrengthDraft.floatValue },
                             valueRange = 0.40f..1.80f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -468,14 +498,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     isSubOption = true,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ nảy lò xo nút tròn", "${(dockOrbBounce * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ nảy lò xo nút tròn", "${(dockOrbBounceDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = dockOrbBounce.coerceIn(0.0f, 1.60f),
+                            value = dockOrbBounceDraft.floatValue.coerceIn(0.0f, 1.60f),
                             onValueChange = {
-                                dockOrbBounce = it
+                                dockOrbBounceDraft.floatValue = it
                                 UiCustomTheme.dockOrbBounce = it
                             },
+                            onValueChangeFinished = { dockOrbBounce = dockOrbBounceDraft.floatValue },
                             valueRange = 0.0f..1.60f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -486,14 +517,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     isSubOption = true,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Bo tròn Dock & Mini-Player", "${dockCorner.roundToInt()} dp") },
+                    title = { ValueTitle("Bo tròn Dock & Mini-Player", "${dockCornerDraft.floatValue.roundToInt()} dp") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = dockCorner.coerceIn(10f, 32f),
+                            value = dockCornerDraft.floatValue.coerceIn(10f, 32f),
                             onValueChange = {
-                                dockCorner = it
+                                dockCornerDraft.floatValue = it
                                 UiCustomTheme.dockCornerDp = it
                             },
+                            onValueChangeFinished = { dockCorner = dockCornerDraft.floatValue },
                             valueRange = 10f..32f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -502,14 +534,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     iconShape = CircleShape,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ đậm kính", "${(glassOpacity * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ đậm kính", "${(glassOpacityDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = glassOpacity.coerceIn(0.35f, 0.88f),
+                            value = glassOpacityDraft.floatValue.coerceIn(0.35f, 0.88f),
                             onValueChange = {
-                                glassOpacity = it
+                                glassOpacityDraft.floatValue = it
                                 UiCustomTheme.glassOpacity = it
                             },
+                            onValueChangeFinished = { glassOpacity = glassOpacityDraft.floatValue },
                             valueRange = 0.35f..0.88f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -518,14 +551,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     iconShape = CircleShape,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Độ sáng lời bài hát", "${(lyricsGlow * 100).roundToInt()}%") },
+                    title = { ValueTitle("Độ sáng lời bài hát", "${(lyricsGlowDraft.floatValue * 100).roundToInt()}%") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = lyricsGlow.coerceIn(0f, 1.6f),
+                            value = lyricsGlowDraft.floatValue.coerceIn(0f, 1.6f),
                             onValueChange = {
-                                lyricsGlow = it
+                                lyricsGlowDraft.floatValue = it
                                 UiCustomTheme.lyricsGlowStrength = it
                             },
+                            onValueChangeFinished = { lyricsGlow = lyricsGlowDraft.floatValue },
                             valueRange = 0f..1.6f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -534,14 +568,15 @@ fun UiCustomizerScreen(navController: NavController) {
                     iconShape = CircleShape,
                 ),
                 SettingsItem(
-                    title = { ValueTitle("Bo tròn ảnh bìa trình phát", "${coverCorner.roundToInt()} dp") },
+                    title = { ValueTitle("Bo tròn ảnh bìa trình phát", "${coverCornerDraft.floatValue.roundToInt()} dp") },
                     description = {
                         DefaultPlayerSeekBarSlider(
-                            value = coverCorner.coerceIn(8f, 44f),
+                            value = coverCornerDraft.floatValue.coerceIn(8f, 44f),
                             onValueChange = {
-                                coverCorner = it
+                                coverCornerDraft.floatValue = it
                                 UiCustomTheme.playerCoverCornerDp = it
                             },
+                            onValueChangeFinished = { coverCorner = coverCornerDraft.floatValue },
                             valueRange = 8f..44f,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -636,35 +671,18 @@ fun UiCustomizerScreen(navController: NavController) {
                     icon = painterResource(R.drawable.restore),
                     iconShape = CircleShape,
                     onClick = {
-                        accentArgb = UiCustomTheme.DefaultAccentArgb
-                        dockCorner = UiCustomTheme.DefaultDockCornerDp
-                        glassOpacity = UiCustomTheme.DefaultGlassOpacity
-                        lyricsGlow = UiCustomTheme.DefaultLyricsGlow
-                        coverCorner = UiCustomTheme.DefaultPlayerCoverCornerDp
-                        chromeGlassStyle = ChromeGlassStyle.LIQUID_GLASS
-                        liquidGlassRefraction = UiCustomTheme.DefaultLiquidGlassRefraction
-                        liquidGlassSurfaces = true
-                        dockOrbStretchEnabled = true
-                        dockOrbStretchStrength = UiCustomTheme.DefaultDockOrbStretchStrength
-                        dockOrbBounce = UiCustomTheme.DefaultDockOrbBounce
-                        bgBlur = UiCustomTheme.DefaultBgBlurDp
-                        bgDim = UiCustomTheme.DefaultBgDimAlpha
-                        applyBgApp = true
-                        applyBgPlayer = true
-                        miniShowLike = true
-                        miniShowLyrics = true
-                        miniSpinCover = true
-                        miniShowVisualizer = true
-                        miniShowProgress = true
-                        miniWavyProgress = true
-                        dynamicSongAccent = true
-                        dynamicDockColor = true
-                        dockColorIntensity = UiCustomTheme.DefaultDockColorIntensity
-                        if (bgPath.isNotBlank()) {
-                            val old = File(bgPath)
-                            bgPath = ""
-                            scope.launch(Dispatchers.IO) { runCatching { old.delete() } }
-                        }
+                        val oldBgPath = bgPath
+                        bgBlurDraft.floatValue = UiCustomTheme.DefaultBgBlurDp
+                        bgDimDraft.floatValue = UiCustomTheme.DefaultBgDimAlpha
+                        dockColorIntensityDraft.floatValue = UiCustomTheme.DefaultDockColorIntensity
+                        liquidGlassRefractionDraft.floatValue = UiCustomTheme.DefaultLiquidGlassRefraction
+                        dockOrbStretchStrengthDraft.floatValue = UiCustomTheme.DefaultDockOrbStretchStrength
+                        dockOrbBounceDraft.floatValue = UiCustomTheme.DefaultDockOrbBounce
+                        dockCornerDraft.floatValue = UiCustomTheme.DefaultDockCornerDp
+                        glassOpacityDraft.floatValue = UiCustomTheme.DefaultGlassOpacity
+                        lyricsGlowDraft.floatValue = UiCustomTheme.DefaultLyricsGlow
+                        coverCornerDraft.floatValue = UiCustomTheme.DefaultPlayerCoverCornerDp
+
                         UiCustomTheme.accentColor = Color(UiCustomTheme.DefaultAccentArgb)
                         UiCustomTheme.dockCornerDp = UiCustomTheme.DefaultDockCornerDp
                         UiCustomTheme.glassOpacity = UiCustomTheme.DefaultGlassOpacity
@@ -690,6 +708,39 @@ fun UiCustomizerScreen(navController: NavController) {
                         UiCustomTheme.dynamicSongAccent = true
                         UiCustomTheme.dynamicDockColor = true
                         UiCustomTheme.dockColorIntensity = UiCustomTheme.DefaultDockColorIntensity
+
+                        scope.launch {
+                            context.dataStore.edit { prefs ->
+                                prefs[CustomAccentColorKey] = UiCustomTheme.DefaultAccentArgb
+                                prefs[CustomDockCornerKey] = UiCustomTheme.DefaultDockCornerDp
+                                prefs[CustomGlassOpacityKey] = UiCustomTheme.DefaultGlassOpacity
+                                prefs[CustomLyricsGlowKey] = UiCustomTheme.DefaultLyricsGlow
+                                prefs[CustomPlayerCoverCornerKey] = UiCustomTheme.DefaultPlayerCoverCornerDp
+                                prefs[ChromeGlassStyleKey] = ChromeGlassStyle.LIQUID_GLASS.name
+                                prefs[LiquidGlassRefractionKey] = UiCustomTheme.DefaultLiquidGlassRefraction
+                                prefs[LiquidGlassSurfacesKey] = true
+                                prefs[DockOrbStretchEnabledKey] = true
+                                prefs[DockOrbStretchStrengthKey] = UiCustomTheme.DefaultDockOrbStretchStrength
+                                prefs[DockOrbBounceKey] = UiCustomTheme.DefaultDockOrbBounce
+                                prefs[CustomBgPathKey] = ""
+                                prefs[CustomBgBlurKey] = UiCustomTheme.DefaultBgBlurDp
+                                prefs[CustomBgDimKey] = UiCustomTheme.DefaultBgDimAlpha
+                                prefs[CustomBgApplyAppKey] = true
+                                prefs[CustomBgApplyPlayerKey] = true
+                                prefs[MiniShowLikeKey] = true
+                                prefs[MiniShowLyricsKey] = true
+                                prefs[MiniSpinCoverKey] = true
+                                prefs[MiniShowVisualizerKey] = true
+                                prefs[MiniShowProgressKey] = true
+                                prefs[MiniWavyProgressKey] = true
+                                prefs[DynamicSongAccentKey] = true
+                                prefs[DynamicDockColorKey] = true
+                                prefs[DynamicDockIntensityKey] = UiCustomTheme.DefaultDockColorIntensity
+                            }
+                            if (oldBgPath.isNotBlank()) {
+                                withContext(Dispatchers.IO) { runCatching { File(oldBgPath).delete() } }
+                            }
+                        }
                         Toast.makeText(context, "Đã khôi phục giao diện mặc định", Toast.LENGTH_SHORT).show()
                     },
                 ),
