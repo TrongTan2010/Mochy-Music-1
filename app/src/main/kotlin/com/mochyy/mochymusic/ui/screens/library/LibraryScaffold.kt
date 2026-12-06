@@ -199,9 +199,8 @@ internal fun searchLibrary(
     albums: List<Album>,
     playlists: List<Playlist>,
 ): List<YTItem> {
-    val q = query.lowercase()
-    val results = ArrayList<YTItem>()
-    songs.filter { it.song.title.lowercase().contains(q) }.take(8).forEach {
+    val results = ArrayList<YTItem>(26)
+    songs.asSequence().filter { it.song.title.contains(query, ignoreCase = true) }.take(8).forEach {
         results += SongItem(
             id = it.id,
             title = it.title,
@@ -210,7 +209,7 @@ internal fun searchLibrary(
             explicit = it.song.explicit,
         )
     }
-    artists.filter { it.artist.name.lowercase().contains(q) }.take(6).forEach {
+    artists.asSequence().filter { it.artist.name.contains(query, ignoreCase = true) }.take(6).forEach {
         results += ArtistItem(
             id = it.id,
             title = it.title,
@@ -219,7 +218,7 @@ internal fun searchLibrary(
             radioEndpoint = null,
         )
     }
-    albums.filter { it.album.title.lowercase().contains(q) }.take(6).forEach {
+    albums.asSequence().filter { it.album.title.contains(query, ignoreCase = true) }.take(6).forEach {
         results += AlbumItem(
             browseId = it.id,
             playlistId = it.album.playlistId ?: "",
@@ -229,7 +228,7 @@ internal fun searchLibrary(
             explicit = it.album.explicit,
         )
     }
-    playlists.filter { it.playlist.name.lowercase().contains(q) }.take(6).forEach {
+    playlists.asSequence().filter { it.playlist.name.contains(query, ignoreCase = true) }.take(6).forEach {
         results += PlaylistItem(
             id = it.id,
             title = it.title,
@@ -255,9 +254,9 @@ internal fun searchShelf(
     albums: List<ShelfAlbum>,
     playlists: List<Playlist>,
 ): List<YTItem> {
-    val q = query.lowercase()
     val albumHits = albums
-        .filter { it.albumId != null && it.title.lowercase().contains(q) }
+        .asSequence()
+        .filter { it.albumId != null && it.title.contains(query, ignoreCase = true) }
         .take(6)
         .map {
             AlbumItem(
@@ -268,6 +267,7 @@ internal fun searchShelf(
                 thumbnail = it.thumbnailUrl ?: "",
             )
         }
+        .toList()
     // the same order as the Library's search: songs, artists, albums, playlists
     return searchLibrary(query, songs, artists, emptyList(), emptyList()) +
         albumHits +

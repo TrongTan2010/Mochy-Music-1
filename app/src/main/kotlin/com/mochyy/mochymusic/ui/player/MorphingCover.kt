@@ -581,14 +581,14 @@ fun MorphingCover(
                     var lastNs = 0L
                     while (currentProgressProvider() < 0.08f) {
                         androidx.compose.runtime.withFrameNanos { now ->
-                            // 30fps is silky-smooth for the tiny 44dp spinning record while cutting redraw overhead on 120Hz screens
-                            if (lastNs != 0L && now - lastNs < 32_000_000L) return@withFrameNanos
                             if (lastNs != 0L) {
                                 val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
                                 miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
                             }
                             lastNs = now
                         }
+                        // Sleep ~30ms between ticks so 120Hz displays aren't woken 4x per spin step
+                        kotlinx.coroutines.delay(30L)
                     }
                 }
         }

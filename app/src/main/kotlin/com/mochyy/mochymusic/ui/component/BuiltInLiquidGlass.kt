@@ -99,6 +99,10 @@ half4 main(float2 fragCoord) {
 
     float2 local = fragCoord - center;
     float d = sdRoundedBox(local, halfBar, r);
+    // Skip pixels completely outside the clipped glass shape (~53% of capsules, ~79% of orbs)
+    if (d > 2.0) {
+        return half4(0.0);
+    }
     float edgeDist = max(-d, 0.0);
     float2 n = sdfNormal(local, halfBar, r);
     float refractAmt = clamp(uRefract, 0.0, 1.8);

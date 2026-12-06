@@ -558,9 +558,13 @@ class MainActivity : ComponentActivity() {
                 saveUpdateAvailableState(context, isAvailable)
 
                 if (!isAvailable) {
-                    com.mochyy.mochymusic.core.updater.cleanupObsoleteUpdateApks(context)
+                    withContext(Dispatchers.IO) {
+                        com.mochyy.mochymusic.core.updater.cleanupObsoleteUpdateApks(context)
+                    }
                 } else if (release != null) {
-                    val alreadyDownloaded = com.mochyy.mochymusic.core.updater.isDownloaded(context, release)
+                    val alreadyDownloaded = withContext(Dispatchers.IO) {
+                        com.mochyy.mochymusic.core.updater.isDownloaded(context, release)
+                    }
                     val canNotify = !hideUpdateNotice && getUpdateNotificationsSetting(context)
                     if (autoUpdateDownload && !alreadyDownloaded) {
                         com.mochyy.mochymusic.core.updater.startBackgroundDownload(
@@ -1101,10 +1105,13 @@ class MainActivity : ComponentActivity() {
                                 dockScrollAccum[0] = 0f
                                 lastDockToggleMs[0] = 0L
                             }
+                            val sheetAtRest by remember(playerBottomSheetState) {
+                                derivedStateOf { playerBottomSheetState.progress <= 0.01f }
+                            }
                             val dockCollapseState = animateFloatAsState(
                                 targetValue = if (
                                     dockCollapsed &&
-                                    playerBottomSheetState.progress <= 0.01f &&
+                                    sheetAtRest &&
                                     wideBar == null
                                 ) 1f else 0f,
                                 // iOS 27 synchronized dock morph spring (damping=0.80, stiffness=400)
@@ -1246,6 +1253,7 @@ class MainActivity : ComponentActivity() {
                                     Box {
 
                                         if (!hideAppChrome.value) {
+                                        val navScrimCache = remember { arrayOfNulls<Any>(2) }
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.BottomCenter)
@@ -1255,7 +1263,10 @@ class MainActivity : ComponentActivity() {
                                                 // the tint fades over 500 ms, read it while drawing so the bar doesn't recompose
                                                 .drawBehind {
                                                     val tint = navScrimTint
-                                                    drawRect(
+                                                    val tintKey = tint.value
+                                                    val brush = if (navScrimCache[0] == tintKey && navScrimCache[1] != null) {
+                                                        navScrimCache[1] as androidx.compose.ui.graphics.Brush
+                                                    } else {
                                                         androidx.compose.ui.graphics.Brush.verticalGradient(
                                                             colors = listOf(
                                                                 Color.Transparent,
@@ -1263,8 +1274,12 @@ class MainActivity : ComponentActivity() {
                                                                 tint.copy(alpha = 0.9f),
                                                                 tint
                                                             )
-                                                        )
-                                                    )
+                                                        ).also {
+                                                            navScrimCache[0] = tintKey
+                                                            navScrimCache[1] = it
+                                                        }
+                                                    }
+                                                    drawRect(brush)
                                                 }
                                                 .graphicsLayer {
                                                     val progress = playerBottomSheetState.progress.coerceIn(0f, 1f)
@@ -1459,12 +1474,17 @@ class MainActivity : ComponentActivity() {
                                     val settingsPane = isWideLayout() &&
                                         com.mochyy.mochymusic.ui.screens.settings.showsSettingsPane(backStack, currentRoute)
                                     val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
+                                    val rootGlassActive = remember(disableBlur, launchIntro, hideAppChrome, appContentObscured) {
+                                        derivedStateOf {
+                                            !disableBlur && launchIntro.done && !hideAppChrome.value && !appContentObscured.value
+                                        }
+                                    }
                                     // one glass capture for both panes so the bar frosts what's under it (including any app-wide module background)
                                     Box(
                                         Modifier
                                             .fillMaxSize()
                                             .windowInsetsPadding(WindowInsets.stableSystemBars.only(WindowInsetsSides.Horizontal))
-                                            .glassRoot(glassState, isActive = { !disableBlur && launchIntro.done && playerBottomSheetState.progress < 0.999f })
+                                            .glassRoot(glassState, isActive = { rootGlassActive.value })
                                     ) {
                                     com.mochyy.mochymusic.ui.screens.settings.modules.ModuleAppBackground(
                                         currentRoute = currentRoute,
@@ -2127,9 +2147,19 @@ private fun DynamicAccentColorDriver() {
         ),
         label = "dynamicSongAccent",
     )
+    // Throttle global accent state writes to ~16fps while crossfading (always committing exact settled color)
+    // so track changes don't recompose Home, Dock, and Player controls 78 times/sec at 120Hz.
+    val lastWriteMs = remember { longArrayOf(0L) }
     androidx.compose.runtime.SideEffect {
-        if (com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor.toArgb() != smoothActiveAccent.toArgb()) {
-            com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor = smoothActiveAccent
+        val currentArgb = com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor.toArgb()
+        val nextArgb = smoothActiveAccent.toArgb()
+        if (currentArgb != nextArgb) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val isSettled = nextArgb == targetActiveAccent.toArgb()
+            if (isSettled || now - lastWriteMs[0] >= 60L) {
+                lastWriteMs[0] = now
+                com.mochyy.mochymusic.ui.component.UiCustomTheme.animatedAccentColor = smoothActiveAccent
+            }
         }
     }
 }

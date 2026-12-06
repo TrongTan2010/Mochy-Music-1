@@ -77,6 +77,7 @@ import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCl
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.ui.utils.directionalContentTransition
 import com.mochyy.mochymusic.ui.utils.pageContentEntrance
+import com.mochyy.mochymusic.ui.utils.stableStatusBars
 import com.mochyy.mochymusic.viewmodels.SoundCloudIntegrationViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -133,7 +134,7 @@ fun SoundCloudScreen(
     var reloadNonce by remember { mutableIntStateOf(0) }
     val pullToRefreshState = rememberPullToRefreshState()
 
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.stableStatusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val hasCustomAppBg = UiCustomTheme.applyBgToApp && !UiCustomTheme.customBgPath.isNullOrBlank()
 

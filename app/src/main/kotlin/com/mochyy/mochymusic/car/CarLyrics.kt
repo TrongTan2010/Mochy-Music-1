@@ -130,6 +130,6 @@ class CarLyrics(
 
     private companion object {
         const val PlayingTickMs = 90L
-        const val PausedTickMs = 500L
+        const val PausedTickMs = 2_000L
     }
 }

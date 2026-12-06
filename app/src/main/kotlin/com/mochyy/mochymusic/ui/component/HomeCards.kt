@@ -365,8 +365,16 @@ fun HomeVideoCard(
             .background(BoneColor)
             .border(0.75.dp, LiquidGlassCardRimBrush, shape),
     ) {
+        val videoContext = androidx.compose.ui.platform.LocalContext.current
+        val videoModel = remember(videoContext, useFallback, fallbackThumbnailUrl, videoId) {
+            coil3.request.ImageRequest.Builder(videoContext)
+                .data(if (useFallback) fallbackThumbnailUrl else "https://i.ytimg.com/vi/$videoId/hq720.jpg")
+                .size(640, 360)
+                .precision(coil3.size.Precision.INEXACT)
+                .build()
+        }
         AsyncImage(
-            model = if (useFallback) fallbackThumbnailUrl else "https://i.ytimg.com/vi/$videoId/hq720.jpg",
+            model = videoModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             onError = { if (!useFallback) useFallback = true },
@@ -490,6 +498,7 @@ fun HomeTrackRow(
                 isActive = isActive,
                 isPlaying = isPlaying,
                 shape = coverShape,
+                imageSizePx = 192,
                 modifier = Modifier.fillMaxSize(),
             )
         }

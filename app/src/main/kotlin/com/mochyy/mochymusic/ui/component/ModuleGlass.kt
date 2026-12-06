@@ -175,10 +175,12 @@ private fun glassEffect(
     val lens = agslRenderEffect(shader, "content")
     // the blur goes first, then the shader works on the blurred picture
     val effect = if (blur > 0.5f) {
-        android.graphics.RenderEffect.createChainEffect(
-            lens,
-            android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL),
-        )
+        val blurEffect = BlurEffectCache.getNative(blur, android.graphics.Shader.TileMode.DECAL)
+        if (blurEffect != null) {
+            android.graphics.RenderEffect.createChainEffect(lens, blurEffect)
+        } else {
+            lens
+        }
     } else lens
     return effect.asComposeRenderEffect()
 }

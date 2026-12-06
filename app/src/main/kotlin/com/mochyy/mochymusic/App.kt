@@ -381,12 +381,12 @@ class App : Application(), SingletonImageLoader.Factory {
             if (cacheSize == 0) {
                 diskCachePolicy(CachePolicy.DISABLED)
             } else {
-                diskCache(
+                diskCache {
                     DiskCache.Builder()
                         .directory(cacheDir.resolve("coil"))
                         .maxSizeBytes(cacheSize * 1024 * 1024L)
                         .build()
-                )
+                }
             }
         }.build()
     }

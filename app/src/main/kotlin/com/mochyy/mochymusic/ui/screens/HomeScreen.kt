@@ -814,6 +814,7 @@ fun HomeScreen(
         profileImageUrl?.let { imageUrl ->
             ImageRequest.Builder(context)
                 .data(imageUrl)
+                .size(144, 144)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .diskCacheKey(imageUrl)
                 .build()
@@ -1795,7 +1796,7 @@ fun HomeScreen(
                                                     RoundedCornerShape(ThumbnailCornerRadius)
                                                 }
                                                 AsyncImage(
-                                                    model = thumbnailUrl,
+                                                    model = thumbnailUrl.resize(96, 96),
                                                     contentDescription = null,
                                                     modifier = Modifier
                                                         .size(30.dp)

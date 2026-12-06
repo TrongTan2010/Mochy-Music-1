@@ -89,8 +89,6 @@ private fun rememberWaveClock(active: Boolean, running: Boolean): WaveClockState
                         break
                     }
                     withFrameMillis { now ->
-                        // Cap ambient Mini-Player waves/equalizer to ~30fps: silky smooth to the eye while cutting GPU redraws by 50-75%
-                        if (lastMs != 0L && now - lastMs < 32L) return@withFrameMillis
                         val dt = if (lastMs == 0L) 0.033f else ((now - lastMs) / 1000f).coerceIn(0.001f, 0.06f)
                         val curTarget = if (runningState) 1f else 0f
                         val cur = state.scale
@@ -104,6 +102,8 @@ private fun rememberWaveClock(active: Boolean, running: Boolean): WaveClockState
                         }
                         lastMs = now
                     }
+                    // Sleep ~30ms between ticks so 120Hz screens aren't woken on every vsync
+                    kotlinx.coroutines.delay(30L)
                 }
             }
         }

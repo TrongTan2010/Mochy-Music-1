@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.ui.component.BlurEffectCache
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
-import kotlinx.coroutines.launch
 
 object MochyMotionTokens {
     /** Strong UI ease-out (ColorOS 17 / fluid UI): explosive departure, silky deceleration. */
@@ -69,7 +68,7 @@ object MochyMotionTokens {
     val NavDepthSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.85f,
         stiffness = 440f,
-        visibilityThreshold = 0.0005f,
+        visibilityThreshold = 0.002f,
     )
 
     /** Calm overlay open spring (Lyrics, Queue, full-screen style overlays): soft landing without wobble. */
@@ -322,16 +321,21 @@ object MochyMotionTokens {
         }
 }
 
+// Pre-allocated quantized corner shapes (0dp..38dp in 1dp steps) so 120Hz page transitions allocate zero shapes/frame.
+private val ColorOSPageCornerShapes = Array(39) { dp ->
+    if (dp == 0) RectangleShape else RoundedCornerShape(dp.dp)
+}
+
 /**
  * ColorOS 17 Luminous Rendering Engine page shell driven directly by NavHost's [AnimatedContentScope.transition].
  *
  * While a page is actively entering or exiting:
- * - Morphs its outer frame cleanly between a 38dp floating glass card and flat edge-to-edge 0dp.
- * - Applies hardware-cached single-pass Gaussian depth blur (`0dp -> 12dp` via [BlurEffectCache.element])
- *   on exiting/receding layers on Android 12+ so outgoing screens melt smoothly into blurred depth.
- * - Paints a soft elevation shadow, a transient opaque card backing (so transparent sub-pages never bleed
- *   text onto the receding page while keeping custom wallpapers untouched at rest), and a Luminous specular rim.
- * - At rest (`flight <= 0.004f`), clipping, blur, shadow, scrim, and backing all turn completely off (0ms GPU cost).
+ * - Morphs its outer frame using pre-allocated rounded card shapes (`38dp -> 0dp`, zero per-frame allocations).
+ * - Applies a lightweight, coarsely quantized single-pass Gaussian depth blur (3 fixed steps, capped at `5.dp`)
+ *   on exiting/receding layers on Android 12+ via [BlurEffectCache.element] so HWUI stays within the 120Hz budget.
+ * - Casts soft elevation shadow only on the entering top card (never on the receding layer), paints a transient
+ *   backing so transparent sub-pages never bleed through, and draws a cached Luminous specular edge rim.
+ * - At rest (`flight <= 0.01f`), clipping, blur, shadow, scrim, and backing all turn completely off (0ms GPU cost).
  */
 @Composable
 fun ColorOSPageTransitionShell(
@@ -360,6 +364,8 @@ fun ColorOSPageTransitionShell(
 
     val surfaceBg = MaterialTheme.colorScheme.background
     val hasCustomWallpaper = UiCustomTheme.applyBgToApp && !UiCustomTheme.customBgPath.isNullOrBlank()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val rimStroke = remember(density) { Stroke(width = with(density) { 1.2.dp.toPx() }) }
 
     Box(
         modifier = Modifier
@@ -367,24 +373,32 @@ fun ColorOSPageTransitionShell(
             .graphicsLayer {
                 val f = flightState.value.coerceIn(0f, 1f)
                 val dim = exitDepthState.value.coerceIn(0f, 1f)
-                if (f > 0.004f) {
-                    shape = RoundedCornerShape((38f * f).dp)
+                val cornerIdx = (38f * f).toInt().coerceIn(0, 38)
+                if (cornerIdx > 0) {
+                    shape = ColorOSPageCornerShapes[cornerIdx]
                     clip = true
-                    shadowElevation = (28.dp * f).toPx()
+                    // Only the foreground entering card needs a shadow; receding pages sit underneath.
+                    shadowElevation = if (dim < 0.05f) (24.dp * f).toPx() else 0f
                 } else {
                     shape = RectangleShape
                     clip = false
                     shadowElevation = 0f
                 }
-                renderEffect = if (dim > 0.015f) {
-                    BlurEffectCache.element((12.dp * dim).toPx(), Shader.TileMode.CLAMP)
+                // Coarse 3-step single-pass blur (max 5dp) keeps Luminous depth feel while staying inside 120Hz frame budget.
+                renderEffect = if (dim > 0.12f) {
+                    val stepDp = when {
+                        dim > 0.72f -> 5f
+                        dim > 0.42f -> 3.5f
+                        else -> 2f
+                    }
+                    BlurEffectCache.element(stepDp.dp.toPx(), Shader.TileMode.CLAMP)
                 } else {
                     null
                 }
             }
             .drawBehind {
                 val f = flightState.value.coerceIn(0f, 1f)
-                if (f > 0.004f) {
+                if (f > 0.01f) {
                     val maxAlpha = if (hasCustomWallpaper) 0.78f else 1f
                     val backingAlpha = (f * 2.6f).coerceIn(0f, 1f) * maxAlpha
                     drawRect(surfaceBg.copy(alpha = backingAlpha))
@@ -393,16 +407,16 @@ fun ColorOSPageTransitionShell(
             .drawWithContent {
                 drawContent()
                 val dim = exitDepthState.value.coerceIn(0f, 1f)
-                if (dim > 0.004f) {
-                    drawRect(Color.Black.copy(alpha = 0.16f * dim))
+                if (dim > 0.01f) {
+                    drawRect(Color.Black.copy(alpha = 0.18f * dim))
                 }
                 val f = flightState.value.coerceIn(0f, 1f)
-                if (f > 0.008f) {
+                if (f > 0.015f) {
                     val cornerPx = (38f * f).dp.toPx()
                     drawRoundRect(
                         color = Color.White.copy(alpha = 0.18f * f),
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        style = Stroke(width = 1.2.dp.toPx()),
+                        style = rimStroke,
                     )
                 }
             },
@@ -482,12 +496,10 @@ fun Modifier.directionalContentTransition(
         }
         slideDir.value = if (direction >= 0) 1 else -1
         progress.snapTo(0f)
-        launch {
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.TabContentSpring),
-            )
-        }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.TabContentSpring),
+        )
     }
 
     val reduced = AppMotion.isReducedMotion

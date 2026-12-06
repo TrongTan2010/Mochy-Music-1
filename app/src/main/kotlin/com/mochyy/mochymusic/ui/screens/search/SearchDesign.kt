@@ -248,7 +248,7 @@ fun SearchGlassTopBar(
             ) {
                 ProgressiveGlassBackground(
                     state = glassState,
-                    maxBlurRadius = { 42f * progressProvider().coerceIn(0f, 1f) },
+                    maxBlurRadius = { 42f },
                     foundationColor = pageColor,
                     direction = BlurDirection.BottomToTop,
 
@@ -263,23 +263,21 @@ fun SearchGlassTopBar(
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .graphicsLayer { alpha = progressProvider().coerceIn(0f, 1f) }
                     .drawWithCache {
+                        val boost = if (blurActive) 1f else 1.12f
+                        val scrimBrush = if (flatBar) null else Brush.verticalGradient(
+                            0f to pageColor.copy(alpha = (0.95f * boost).coerceAtMost(1f)),
+                            0.45f to pageColor.copy(alpha = (0.72f * boost).coerceAtMost(1f)),
+                            0.78f to pageColor.copy(alpha = (0.34f * boost).coerceAtMost(1f)),
+                            1f to Color.Transparent,
+                        )
                         onDrawBehind {
-                            val p = progressProvider().coerceIn(0f, 1f)
-                            if (flatBar) {
-                                drawRect(pageColor.copy(alpha = p * FlatBarScrimAlpha))
-                                return@onDrawBehind
+                            if (scrimBrush == null) {
+                                drawRect(pageColor.copy(alpha = FlatBarScrimAlpha))
+                            } else {
+                                drawRect(brush = scrimBrush)
                             }
-
-                            val boost = if (blurActive) 1f else 1.12f
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to pageColor.copy(alpha = (p * 0.95f * boost).coerceAtMost(1f)),
-                                    0.45f to pageColor.copy(alpha = (p * 0.72f * boost).coerceAtMost(1f)),
-                                    0.78f to pageColor.copy(alpha = (p * 0.34f * boost).coerceAtMost(1f)),
-                                    1f to Color.Transparent,
-                                )
-                            )
                         }
                     }
             )
@@ -700,7 +698,7 @@ private fun BoxScope.LayeredCover(
                 translationY = with(density) { offsetY.toPx() }
                 this.alpha = alpha
 
-                shape = RoundedCornerShape(8.dp)
+                shape = LayeredCoverShape
                 clip = true
             }
             .background(SearchColors.TileHigh),
@@ -716,6 +714,8 @@ private fun BoxScope.LayeredCover(
         }
     }
 }
+
+private val LayeredCoverShape = RoundedCornerShape(8.dp)
 
 private fun moodTint(stripeColor: Long): Color {
     val argb = stripeColor.toInt()
@@ -739,7 +739,11 @@ fun SearchCategoryRow(
         contentPadding = PaddingValues(horizontal = SearchHorizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        itemsIndexed(categories) { index, label ->
+        itemsIndexed(
+            items = categories,
+            key = { index, label -> "$index:$label" },
+            contentType = { _, _ -> "categoryChip" },
+        ) { index, label ->
             val selected = index == selectedIndex
             Box(
                 modifier = Modifier

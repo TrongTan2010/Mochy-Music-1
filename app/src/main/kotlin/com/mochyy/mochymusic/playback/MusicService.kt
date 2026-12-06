@@ -3496,7 +3496,7 @@ class MusicService :
         }
 
         if (dataStore.get(PersistentQueueKey, true) && !isSilenceSkipping) {
-            saveQueueToDisk()
+            saveQueueToDisk(onlyChanges = true)
         }
 
         if (playbackState == Player.STATE_READY) {
@@ -3607,7 +3607,7 @@ class MusicService :
             // a pause is often the last thing before the app is closed, and the timed saves only
             // run every 30 seconds while paused: save the exact place now so it comes back there
             if (!player.isPlaying && player.playbackState == Player.STATE_READY && dataStore.get(PersistentQueueKey, true)) {
-                saveQueueToDisk()
+                saveQueueToDisk(onlyChanges = true)
             }
         }
 

@@ -86,7 +86,10 @@ private fun glassNodeDiscard(node: Any) {
 
 @RequiresApi(Build.VERSION_CODES.Q)
 internal fun glassNodeFor(existing: Any?, width: Int, height: Int): Any =
-    (existing as? RenderNode ?: RenderNode("GlassRoot")).apply { setPosition(0, 0, width, height) }
+    (existing as? RenderNode ?: RenderNode("GlassRoot")).apply {
+        setPosition(0, 0, width, height)
+        setClipToBounds(true)
+    }
 
 @RequiresApi(Build.VERSION_CODES.Q)
 internal fun glassNodeHasContent(node: Any): Boolean = (node as RenderNode).hasDisplayList()
