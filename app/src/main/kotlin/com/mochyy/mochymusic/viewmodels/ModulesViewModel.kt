@@ -93,7 +93,8 @@ class ModulesViewModel @Inject constructor(
 
     private var testJob: Job? = null
     private val signedIn = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val triedSoundCloudTokens = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val soundCloudTokenAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val inFlightSoundCloudTokens = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // the module being updated right now, for its button's spinner
     private val _updating = MutableStateFlow<String?>(null)
@@ -315,14 +316,21 @@ class ModulesViewModel @Inject constructor(
         if (signedIn.get()) return
         if (module is com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule) {
             val (token, scheme) = module.extractCandidateToken(name, value) ?: return
-            if (!triedSoundCloudTokens.add(token)) return
+            val attempts = soundCloudTokenAttempts[token] ?: 0
+            if (attempts >= 3) return
+            if (!inFlightSoundCloudTokens.add(token)) return
+            soundCloudTokenAttempts[token] = attempts + 1
             viewModelScope.launch(Dispatchers.IO) {
-                val user = runCatching { module.verifyAndSaveCandidateToken(token, scheme) }.getOrNull() ?: return@launch
-                if (!signedIn.compareAndSet(false, true)) return@launch
-                modules.setEnabled(id, true)
-                modules.refresh()
-                withContext(Dispatchers.Main) {
-                    onDone(AccountState.SignedIn("@${user.username}"))
+                try {
+                    val user = runCatching { module.verifyAndSaveCandidateToken(token, scheme) }.getOrNull() ?: return@launch
+                    if (!signedIn.compareAndSet(false, true)) return@launch
+                    modules.setEnabled(id, true)
+                    modules.refresh()
+                    withContext(Dispatchers.Main) {
+                        onDone(AccountState.SignedIn("@${user.username}"))
+                    }
+                } finally {
+                    inFlightSoundCloudTokens.remove(token)
                 }
             }
             return
@@ -339,7 +347,8 @@ class ModulesViewModel @Inject constructor(
 
     fun resetSignIn() {
         signedIn.set(false)
-        triedSoundCloudTokens.clear()
+        soundCloudTokenAttempts.clear()
+        inFlightSoundCloudTokens.clear()
     }
 
     /** what the import's musickit probe read off music.apple.com: the same two tokens the web player sends as headers */

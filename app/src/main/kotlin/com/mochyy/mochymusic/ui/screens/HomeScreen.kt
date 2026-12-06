@@ -2089,10 +2089,13 @@ private val HomeOrbRimBrush = Brush.verticalGradient(
 )
 
 private object HomeSoundCloudCache {
+    const val TtlMs = 15L * 60L * 1000L
+
     data class Snapshot(
         val signedIn: Boolean,
         val tracks: List<com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackItem>,
         val subtitle: String?,
+        val fetchedAtMs: Long,
     )
 
     @Volatile var snapshot: Snapshot? = null
@@ -2117,6 +2120,7 @@ private fun HomeSoundCloudShelf(
 
     LaunchedEffect(modulesViewModel, reloadNonce, externalReloadNonce) {
         val forceReload = reloadNonce > 0 || externalReloadNonce > 0
+        val refreshSeed = reloadNonce + externalReloadNonce
         val mod = withContext(Dispatchers.IO) {
             modulesViewModel.moduleInstance(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
                 as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
@@ -2126,7 +2130,11 @@ private fun HomeSoundCloudShelf(
         }
         val signedIn = withContext(Dispatchers.IO) { runCatching { mod.isUserSignedIn() }.getOrDefault(false) }
         val cached = HomeSoundCloudCache.snapshot
-        if (!forceReload && cached != null && cached.signedIn == signedIn && cached.tracks.isNotEmpty()) {
+        val cacheFresh = cached != null &&
+            cached.signedIn == signedIn &&
+            cached.tracks.isNotEmpty() &&
+            (System.currentTimeMillis() - cached.fetchedAtMs < HomeSoundCloudCache.TtlMs)
+        if (!forceReload && cacheFresh) {
             tracks = cached.tracks
             shelfSubtitle = cached.subtitle
             loading = false
@@ -2140,17 +2148,20 @@ private fun HomeSoundCloudShelf(
         }
         loading = true
         val (loadedTracks, loadedLabel) = withContext(Dispatchers.IO) {
-            val liked = if (signedIn) {
-                runCatching { mod.fetchLikedTracks(limit = 12) }.getOrDefault(emptyList())
-            } else {
-                emptyList()
+            if (signedIn) {
+                val stream = runCatching { mod.fetchStreamFeed(limit = 14) }.getOrDefault(emptyList())
+                if (stream.isNotEmpty()) {
+                    return@withContext stream.distinctBy { it.id } to "Mới từ nghệ sĩ theo dõi"
+                }
+                val liked = runCatching { mod.fetchLikedTracks(limit = 14) }.getOrDefault(emptyList())
+                if (liked.isNotEmpty()) {
+                    return@withContext liked.distinctBy { it.id } to "Đã thích"
+                }
             }
-            if (liked.isNotEmpty()) {
-                liked.distinctBy { it.id } to "Đã thích"
-            } else {
-                val trending = runCatching { mod.fetchTrendingTracks(limit = 12) }.getOrDefault(emptyList())
-                trending.distinctBy { it.id } to "Thịnh hành"
-            }
+            val trending = runCatching {
+                mod.fetchTrendingTracks(limit = 14, refreshSeed = refreshSeed)
+            }.getOrDefault(emptyList())
+            trending.distinctBy { it.id } to "Mới & Thịnh hành"
         }
         // keep existing tracks on screen if a forced refresh fails instead of blanking the shelf
         if (loadedTracks.isNotEmpty() || tracks.isEmpty() || cached?.signedIn != signedIn) {
@@ -2159,6 +2170,7 @@ private fun HomeSoundCloudShelf(
                 signedIn = signedIn,
                 tracks = loadedTracks,
                 subtitle = nextSubtitle,
+                fetchedAtMs = System.currentTimeMillis(),
             )
             tracks = loadedTracks
             shelfSubtitle = nextSubtitle

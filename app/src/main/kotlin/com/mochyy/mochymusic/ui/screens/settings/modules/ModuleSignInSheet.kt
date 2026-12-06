@@ -3,6 +3,10 @@
 package com.mochyy.mochymusic.ui.screens.settings.modules
 
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.R
@@ -14,8 +18,11 @@ import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
 import com.mochyy.mochymusic.modules.security.ModuleUrlGuard
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.screens.settings.importsync.CaptureWebContent
+import com.mochyy.mochymusic.ui.screens.settings.importsync.isDesktopSite
 import com.mochyy.mochymusic.ui.screens.settings.importsync.onSignInTick
 import com.mochyy.mochymusic.ui.screens.settings.importsync.showBrowserSignInSheet
+import com.mochyy.mochymusic.ui.screens.settings.importsync.useDesktopSite
+import com.mochyy.mochymusic.ui.screens.settings.importsync.useMobileSite
 import com.mochyy.mochymusic.ui.screens.setup.onboarding.ProviderSquircle
 import com.mochyy.mochymusic.viewmodels.ModulesViewModel
 
@@ -25,6 +32,20 @@ private val ProtectedSignInHosts = setOf(
     "spotify.com", "dropbox.com", "onedrive.live.com", "live.com", "microsoftonline.com",
     "last.fm", "libre.fm", "listenbrainz.org", "musicbrainz.org", "mochy-module-feed.mochyy.workers.dev",
 )
+
+private const val SoundCloudDesktopLibraryUrl = "https://soundcloud.com/you/library"
+
+private fun isSoundCloudPostSignInPath(path: String): Boolean =
+    path.contains("post-signin") || path.contains("post_signin") || path.contains("post-login")
+
+private fun isSoundCloudLoginFormPath(path: String): Boolean {
+    if (isSoundCloudPostSignInPath(path)) return false
+    return path == "/signin" ||
+        path == "/signin/" ||
+        path == "/login" ||
+        path == "/login/" ||
+        path.startsWith("/authorize")
+}
 
 private const val SoundCloudTokenProbeJs = """
 (function() {
@@ -70,6 +91,7 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
     val id = module.info.id
     // apple music is the import's apple music: same page, same scripts pressing sign in and reading musickit's tokens
     val importService = if (id == AppleMusicModule.Id) AccountService.APPLE_MUSIC else null
+    val apiHosts = if (id == SoundCloudModule.Id) setOf("soundcloud.com") else importService?.apiHosts.orEmpty()
     showBrowserSignInSheet(
         title = { stringResource(R.string.module_sign_in_to, module.info.name) },
         icon = {
@@ -81,6 +103,8 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
             close()
             onDone(state)
         }
+        var postSignInFirstSeenAtMs by remember { mutableLongStateOf(0L) }
+        var lastDesktopRedirectAtMs by remember { mutableLongStateOf(0L) }
         DisposableEffect(Unit) {
             viewModel.resetSignIn()
             onDispose { }
@@ -88,7 +112,7 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
         CaptureWebContent(
             startUrl = spec.startUrl,
             playerOrigins = spec.sessionOrigins,
-            apiHosts = importService?.apiHosts.orEmpty(),
+            apiHosts = apiHosts,
             desktopSite = spec.desktopSite,
             onHeader = { name, value, at -> viewModel.onSignInHeader(id, name, value, at, finish) },
             onTick = { view ->
@@ -103,21 +127,25 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
                     val currentUrl = view.url
                     val originsToCheck = listOfNotNull(
                         "https://soundcloud.com",
+                        "https://www.soundcloud.com",
                         "https://m.soundcloud.com",
                         "https://secure.soundcloud.com",
                         "https://api-v2.soundcloud.com",
+                        "https://api-auth.soundcloud.com",
                         currentUrl?.takeIf { it.contains("soundcloud.com", ignoreCase = true) },
                     ).distinct()
+                    var foundOAuthCookie = false
                     for (origin in originsToCheck) {
                         val cookies = runCatching { cm.getCookie(origin) }.getOrNull()
                         if (!cookies.isNullOrBlank() && cookies.contains("oauth_token=", ignoreCase = true)) {
+                            foundOAuthCookie = true
                             viewModel.onSignInHeader(id, "cookie", cookies, origin, finish)
                         }
                     }
                     val parsedUrl = currentUrl?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
                     val host = parsedUrl?.host?.lowercase().orEmpty()
                     val path = parsedUrl?.path?.lowercase().orEmpty()
-                    if (host.endsWith("soundcloud.com") && !path.startsWith("/signin") && !path.startsWith("/authorize")) {
+                    if (host.endsWith("soundcloud.com") && !isSoundCloudLoginFormPath(path)) {
                         view.evaluateJavascript(SoundCloudTokenProbeJs) { raw ->
                             val token = raw
                                 ?.takeIf { it.isNotBlank() && it != "null" }
@@ -127,6 +155,35 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
                                 viewModel.onSignInHeader(id, "oauth_token", token, currentUrl.orEmpty(), finish)
                             }
                         }
+                    }
+
+                    // SoundCloud's mobile web redirects finished logins to
+                    // `m.soundcloud.com/signin/post-signin-redirect` (or app-upsell pages) which try
+                    // to bounce to the Play Store and spin forever inside a WebView. Switch to Desktop
+                    // UA and open `soundcloud.com/you/library` so the desktop SPA completes auth and
+                    // sends `Authorization: OAuth ...` to api-v2.soundcloud.com.
+                    val now = System.currentTimeMillis()
+                    val onPostSignInDeadEnd = isSoundCloudPostSignInPath(path)
+                    val onMobilePostLogin = host == "m.soundcloud.com" && (
+                        onPostSignInDeadEnd ||
+                            (foundOAuthCookie && !isSoundCloudLoginFormPath(path))
+                        )
+                    if (onMobilePostLogin || (host.endsWith("soundcloud.com") && onPostSignInDeadEnd)) {
+                        if (postSignInFirstSeenAtMs == 0L) postSignInFirstSeenAtMs = now
+                        val waitedEnough = foundOAuthCookie || (now - postSignInFirstSeenAtMs >= 1800L)
+                        if (waitedEnough && now - lastDesktopRedirectAtMs >= 4500L) {
+                            lastDesktopRedirectAtMs = now
+                            cm.flush()
+                            if (!view.isDesktopSite()) view.useDesktopSite()
+                            view.loadUrl(SoundCloudDesktopLibraryUrl)
+                        }
+                    } else if (view.isDesktopSite() && host.endsWith("soundcloud.com") && isSoundCloudLoginFormPath(path)) {
+                        // Bounced back to the login form on desktop UA -> switch back to mobile UA so the form fits.
+                        postSignInFirstSeenAtMs = 0L
+                        view.useMobileSite()
+                        view.reload()
+                    } else if (!onPostSignInDeadEnd) {
+                        postSignInFirstSeenAtMs = 0L
                     }
                 }
             },

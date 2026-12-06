@@ -119,6 +119,7 @@ fun SoundCloudScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
 
+    var streamTracks by remember { mutableStateOf<List<SoundCloudTrackItem>>(emptyList()) }
     var shelves by remember { mutableStateOf<List<SoundCloudShelf>>(emptyList()) }
     var likedTracks by remember { mutableStateOf<List<SoundCloudTrackItem>>(emptyList()) }
     var followedArtists by remember { mutableStateOf<List<SoundCloudArtistItem>>(emptyList()) }
@@ -144,54 +145,82 @@ fun SoundCloudScreen(
         scViewModel.refresh()
     }
 
-    // Refresh liked shelf & followed artists whenever signed-in state changes or user taps reload
+    // Refresh personal stream feed, liked shelf & followed artists whenever signed-in state changes or user refreshes
     LaunchedEffect(scModule, isSignedIn, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
         if (isSignedIn) {
-            val (likes, artists) = withContext(Dispatchers.IO) {
+            val (stream, likes, artists) = withContext(Dispatchers.IO) {
                 coroutineScope {
+                    val streamDef = async { runCatching { mod.fetchStreamFeed(limit = 20) }.getOrDefault(emptyList()) }
                     val likesDef = async { runCatching { mod.fetchLikedTracks(limit = 20) }.getOrDefault(emptyList()) }
                     val artistsDef = async { runCatching { mod.fetchFollowedArtists(limit = 20) }.getOrDefault(emptyList()) }
-                    likesDef.await() to artistsDef.await()
+                    Triple(streamDef.await(), likesDef.await(), artistsDef.await())
                 }
             }
+            streamTracks = stream
             likedTracks = likes
             followedArtists = artists
         } else {
+            streamTracks = emptyList()
             likedTracks = emptyList()
             followedArtists = emptyList()
         }
     }
 
-    // Load a few focused Home-style SoundCloud shelves in parallel (re-runs when reloadNonce increments)
-    LaunchedEffect(scModule, reloadNonce) {
+    // Load live SoundCloud Discover shelves + fresh trending/recent releases in parallel
+    LaunchedEffect(scModule, isSignedIn, reloadNonce) {
         val mod = scModule ?: return@LaunchedEffect
-        if (reloadNonce == 0 && shelves.isNotEmpty()) {
-            loadingShelves = false
-            return@LaunchedEffect
-        }
         loadingShelves = true
+        val seed = reloadNonce
         val loaded = withContext(Dispatchers.IO) {
             coroutineScope {
-                val trendingDef = async { runCatching { mod.fetchTrendingTracks(limit = 14) }.getOrDefault(emptyList()) }
-                val remixDef = async { runCatching { mod.fetchGenreTracks(null, "nhac tre remix viet", limit = 14) }.getOrDefault(emptyList()) }
-                val hiphopDef = async { runCatching { mod.fetchGenreTracks("hiphoprap", "hip hop rap", limit = 14) }.getOrDefault(emptyList()) }
-                val edmDef = async { runCatching { mod.fetchGenreTracks("danceedm", "electronic dance edm", limit = 14) }.getOrDefault(emptyList()) }
+                val selectionsDef = async {
+                    runCatching { mod.fetchMixedSelections(limitPerShelf = 14, maxShelves = 3) }.getOrDefault(emptyList())
+                }
+                val trendingDef = async {
+                    runCatching { mod.fetchTrendingTracks(limit = 16, refreshSeed = seed) }.getOrDefault(emptyList())
+                }
+                val remixDef = async {
+                    runCatching {
+                        mod.fetchRecentTracks(
+                            query = "nhac tre remix viet",
+                            createdAt = "last_month",
+                            limit = 16,
+                            offset = (seed % 4) * 10,
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val hiphopDef = async {
+                    runCatching { mod.fetchGenreTracks("hiphoprap", "hip hop rap", limit = 14, refreshSeed = seed) }.getOrDefault(emptyList())
+                }
+                val edmDef = async {
+                    runCatching { mod.fetchGenreTracks("danceedm", "electronic dance edm", limit = 14, refreshSeed = seed) }.getOrDefault(emptyList())
+                }
 
-                listOfNotNull(
+                val discoverShelves = selectionsDef.await().map { sel ->
+                    SoundCloudShelf(
+                        id = "sel_${sel.id}",
+                        subtitle = sel.subtitle,
+                        title = sel.title,
+                        tracks = sel.tracks,
+                    )
+                }
+
+                buildList {
                     trendingDef.await().takeIf { it.isNotEmpty() }?.let {
-                        SoundCloudShelf("trending", "Bảng xếp hạng", "Thịnh hành", it)
-                    },
+                        add(SoundCloudShelf("trending", "Cập nhật liên tục", "Mới & Thịnh hành", it))
+                    }
+                    addAll(discoverShelves)
                     remixDef.await().takeIf { it.isNotEmpty() }?.let {
-                        SoundCloudShelf("remix_vn", "Thử điều gì đó mới", "Remix & V-Pop", it)
-                    },
+                        add(SoundCloudShelf("remix_vn", "Mới đăng gần đây", "Remix & V-Pop mới", it))
+                    }
                     hiphopDef.await().takeIf { it.isNotEmpty() }?.let {
-                        SoundCloudShelf("hiphop", "Thử điều gì đó mới", "Hip-hop", it)
-                    },
+                        add(SoundCloudShelf("hiphop", "Mới & Nổi bật", "Hip-hop", it))
+                    }
                     edmDef.await().takeIf { it.isNotEmpty() }?.let {
-                        SoundCloudShelf("edm", "Thử điều gì đó mới", "Dance & Electronic", it)
-                    },
-                )
+                        add(SoundCloudShelf("edm", "Mới & Nổi bật", "Dance & Electronic", it))
+                    }
+                }
             }
         }
         if (loaded.isNotEmpty() || reloadNonce > 0) {
@@ -265,8 +294,11 @@ fun SoundCloudScreen(
     }
 
     val isSearching = showSearch && query.trim().isNotEmpty()
-    val allShelves = remember(shelves, likedTracks, isSignedIn) {
+    val allShelves = remember(shelves, streamTracks, likedTracks, isSignedIn) {
         buildList {
+            if (isSignedIn && streamTracks.isNotEmpty()) {
+                add(SoundCloudShelf("stream", "Bảng tin tài khoản", "Mới từ nghệ sĩ theo dõi", streamTracks))
+            }
             if (isSignedIn && likedTracks.isNotEmpty()) {
                 add(SoundCloudShelf("liked", "Thư viện của bạn", "Đã thích", likedTracks))
             }

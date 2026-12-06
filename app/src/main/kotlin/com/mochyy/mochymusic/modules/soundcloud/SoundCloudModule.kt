@@ -78,6 +78,13 @@ data class SoundCloudPlaylistItem(
     val tracks: List<SoundCloudTrackItem>,
 )
 
+data class SoundCloudSelectionShelf(
+    val id: String,
+    val subtitle: String,
+    val title: String,
+    val tracks: List<SoundCloudTrackItem>,
+)
+
 /**
  * SoundCloud built-in playback source with optional OAuth sign-in.
  * Works without login via dynamically extracted public client_id, and when signed in
@@ -191,28 +198,21 @@ class SoundCloudModule : SourceModule {
      */
     fun verifyAndSaveCandidateToken(rawToken: String, preferredScheme: String? = null): SoundCloudUser? {
         val token = sanitizeCandidateToken(rawToken) ?: return null
-        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return null
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true)
 
         val firstScheme = if (preferredScheme.equals("Bearer", ignoreCase = true)) "Bearer" else "OAuth"
         val secondScheme = if (firstScheme == "OAuth") "Bearer" else "OAuth"
 
-        val attempts: List<Triple<String, Map<String, String>, String>> = listOf(
-            Triple(
-                "$ApiBase/me?client_id=${enc(clientId)}",
-                baseApiHeaders + ("Authorization" to "$firstScheme $token"),
-                firstScheme,
-            ),
-            Triple(
-                "$ApiBase/me?client_id=${enc(clientId)}",
-                baseApiHeaders + ("Authorization" to "$secondScheme $token"),
-                secondScheme,
-            ),
-            Triple(
-                "$ApiBase/me?client_id=${enc(clientId)}&oauth_token=${enc(token)}",
-                baseApiHeaders,
-                "Query",
-            ),
-        )
+        val attempts = buildList<Triple<String, Map<String, String>, String>> {
+            if (!clientId.isNullOrBlank()) {
+                add(Triple("$ApiBase/me?client_id=${enc(clientId)}", baseApiHeaders + ("Authorization" to "$firstScheme $token"), firstScheme))
+                add(Triple("$ApiBase/me?client_id=${enc(clientId)}", baseApiHeaders + ("Authorization" to "$secondScheme $token"), secondScheme))
+                add(Triple("$ApiBase/me?client_id=${enc(clientId)}&oauth_token=${enc(token)}", baseApiHeaders, "Query"))
+            }
+            // SoundCloud's /me endpoint also accepts Authorization without client_id; keep as fallback if scraping client_id failed.
+            add(Triple("$ApiBase/me", baseApiHeaders + ("Authorization" to "$firstScheme $token"), firstScheme))
+            add(Triple("$ApiBase/me", baseApiHeaders + ("Authorization" to "$secondScheme $token"), secondScheme))
+        }
 
         for ((url, headers, scheme) in attempts) {
             val resp = runCatching { host.http(HttpRequest(url, headers = headers)) }.getOrNull() ?: continue
@@ -447,66 +447,290 @@ class SoundCloudModule : SourceModule {
         return tracks.map { it.toPublicItem() } to cursor.takeIf { it != raw }
     }
 
-    suspend fun fetchTrendingTracks(limit: Int = 25): List<SoundCloudTrackItem> {
-        var clientId = obtainClientId(forceRefresh = false) ?: return emptyList()
-        val chartsUrl = withAuthQuery("$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}", includeAuth = true)
+    /**
+     * Fetches the signed-in user's live chronological SoundCloud stream (newest uploads & reposts
+     * from artists they follow).
+     */
+    suspend fun fetchStreamFeed(limit: Int = 20): List<SoundCloudTrackItem> {
+        if (!isUserSignedIn()) return emptyList()
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val url = withAuthQuery(
+            "$ApiBase/stream?client_id=${enc(clientId)}&limit=${(limit + 8).coerceAtMost(40)}&linked_partitioning=1",
+            includeAuth = true,
+        )
         var resp = runCatching {
-            host.http(HttpRequest(chartsUrl, headers = apiHeaders(includeAuth = true)))
+            host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
         }.getOrNull()
-
         if (resp != null && (resp.code == 401 || resp.code == 403)) {
             clientId = obtainClientId(forceRefresh = true) ?: return emptyList()
-            val retryUrl = "$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}"
+            val retryUrl = withAuthQuery(
+                "$ApiBase/stream?client_id=${enc(clientId)}&limit=${(limit + 8).coerceAtMost(40)}&linked_partitioning=1",
+                includeAuth = true,
+            )
+            resp = runCatching {
+                host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = true)))
+            }.getOrNull()
+        }
+        if (resp == null || !resp.ok) return emptyList()
+        val root = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: return emptyList()
+        val collection = root["collection"] as? JsonArray ?: return emptyList()
+
+        val result = LinkedHashMap<String, SoundCloudTrackItem>()
+        val missingIds = mutableListOf<String>()
+        for (element in collection) {
+            if (result.size >= limit) break
+            val entry = element as? JsonObject ?: continue
+            val directTrack = entry["track"] as? JsonObject
+            if (directTrack != null) {
+                parseTrackObject(directTrack, allowShortTracks = true)?.let { scTrack ->
+                    rememberDirectTrack(scTrack)
+                    result.putIfAbsent(scTrack.catalog.id, scTrack.toPublicItem())
+                }
+                continue
+            }
+            val playlistObj = entry["playlist"] as? JsonObject ?: continue
+            val plTracks = playlistObj["tracks"] as? JsonArray ?: continue
+            for (tElem in plTracks.take(4)) {
+                if (result.size >= limit) break
+                val tObj = tElem as? JsonObject ?: continue
+                val tid = (tObj["id"] as? JsonPrimitive)?.contentOrNull ?: continue
+                if (tid in result) continue
+                if (tObj["title"] != null && tObj["media"] is JsonObject) {
+                    parseTrackObject(tObj, allowShortTracks = true)?.let { scTrack ->
+                        rememberDirectTrack(scTrack)
+                        result.putIfAbsent(scTrack.catalog.id, scTrack.toPublicItem())
+                    }
+                } else if (missingIds.size < 20) {
+                    missingIds += tid
+                }
+            }
+        }
+        if (result.size < limit && missingIds.isNotEmpty()) {
+            val hydrated = hydrateTracks(missingIds, clientId)
+            for (tid in missingIds) {
+                if (result.size >= limit) break
+                hydrated[tid]?.let { result.putIfAbsent(tid, it.toPublicItem()) }
+            }
+        }
+        return result.values.take(limit)
+    }
+
+    /**
+     * Fetches SoundCloud's live daily-updated Discover shelves (`/mixed-selections`:
+     * New & Hot, Buzzing, Fresh Pressed, and personalized "The Upload" / "Daily Drops" when signed in).
+     */
+    suspend fun fetchMixedSelections(
+        limitPerShelf: Int = 14,
+        maxShelves: Int = 3,
+    ): List<SoundCloudSelectionShelf> {
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val url = withAuthQuery(
+            "$ApiBase/mixed-selections?variant_ids=&client_id=${enc(clientId)}&limit=10",
+            includeAuth = true,
+        )
+        var resp = runCatching {
+            host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
+        }.getOrNull()
+        if (resp != null && (resp.code == 401 || resp.code == 403)) {
+            clientId = obtainClientId(forceRefresh = true) ?: return emptyList()
+            val retryUrl = "$ApiBase/mixed-selections?variant_ids=&client_id=${enc(clientId)}&limit=10"
             resp = runCatching {
                 host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false)))
             }.getOrNull()
         }
+        if (resp == null || !resp.ok) return emptyList()
+        val root = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: return emptyList()
+        val selections = root["collection"] as? JsonArray ?: return emptyList()
 
-        val chartTracks = if (resp != null && resp.ok) {
-            parseNestedTracks(resp.text)
-        } else {
-            emptyList()
+        val shelves = mutableListOf<SoundCloudSelectionShelf>()
+        val seenTrackIds = HashSet<String>()
+        for ((selIdx, selElem) in selections.withIndex()) {
+            if (shelves.size >= maxShelves) break
+            val selObj = selElem as? JsonObject ?: continue
+            val title = selObj.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val subtitle = selObj.string("description")?.trim()?.takeIf { it.isNotEmpty() } ?: "SoundCloud Discover"
+            val selId = selObj.string("id")?.takeIf { it.isNotBlank() } ?: "sel_$selIdx"
+            val itemsObj = selObj["items"] as? JsonObject ?: continue
+            val itemsCol = itemsObj["collection"] as? JsonArray ?: continue
+
+            val orderedIds = mutableListOf<String>()
+            val fullById = HashMap<String, ScTrack>()
+            val missingIds = mutableListOf<String>()
+
+            for (itemElem in itemsCol) {
+                if (orderedIds.size >= limitPerShelf) break
+                val itemObj = itemElem as? JsonObject ?: continue
+                val kind = itemObj.string("kind").orEmpty()
+                if (kind == "track") {
+                    parseTrackObject(itemObj)?.let { parsed ->
+                        if (seenTrackIds.add(parsed.catalog.id)) {
+                            rememberDirectTrack(parsed)
+                            fullById[parsed.catalog.id] = parsed
+                            orderedIds += parsed.catalog.id
+                        }
+                    }
+                    continue
+                }
+                val plTracks = itemObj["tracks"] as? JsonArray ?: continue
+                for (tElem in plTracks.take(6)) {
+                    if (orderedIds.size >= limitPerShelf) break
+                    val tObj = tElem as? JsonObject ?: continue
+                    val tid = (tObj["id"] as? JsonPrimitive)?.contentOrNull ?: continue
+                    if (!seenTrackIds.add(tid)) continue
+                    orderedIds += tid
+                    val cached = directTracks[tid]
+                    if (cached != null) {
+                        fullById[tid] = cached
+                    } else if (tObj["title"] != null && tObj["media"] is JsonObject) {
+                        parseTrackObject(tObj)?.let { parsed ->
+                            rememberDirectTrack(parsed)
+                            fullById[tid] = parsed
+                        }
+                    } else if (missingIds.size < 25) {
+                        missingIds += tid
+                    }
+                }
+            }
+
+            if (missingIds.isNotEmpty()) {
+                fullById.putAll(hydrateTracks(missingIds, clientId))
+            }
+            val tracks = orderedIds.mapNotNull { fullById[it]?.toPublicItem() }.take(limitPerShelf)
+            if (tracks.size >= 3) {
+                shelves += SoundCloudSelectionShelf(
+                    id = selId,
+                    subtitle = subtitle,
+                    title = title,
+                    tracks = tracks,
+                )
+            }
         }
-        if (chartTracks.isNotEmpty()) {
-            chartTracks.forEach { rememberDirectTrack(it) }
-            return chartTracks.map { it.toPublicItem() }
-        }
-        // Fallback when regional charts endpoint is restricted
-        return searchCatalog("trending remix hits", limit = limit)
+        return shelves
     }
 
-    /** Fetches top SoundCloud charts for a specific genre slug (e.g. "hiphoprap", "danceedm"), falling back to catalog search. */
+    /**
+     * Searches recently uploaded tracks using SoundCloud's `filter.created_at` (`last_week`, `last_month`, `last_year`)
+     * so home shelves show fresh new uploads instead of decade-old all-time hits.
+     */
+    suspend fun fetchRecentTracks(
+        query: String,
+        createdAt: String = "last_month",
+        limit: Int = 14,
+        offset: Int = 0,
+    ): List<SoundCloudTrackItem> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+
+        val windows = listOf(createdAt, "last_month", "last_year", "").distinct()
+        for (window in windows) {
+            val filterPart = if (window.isNotBlank()) "&filter.created_at=${enc(window)}" else ""
+            val url = "$ApiBase/search/tracks?q=${enc(clean)}$filterPart&client_id=${enc(clientId)}&limit=$limit&offset=$offset&linked_partitioning=1"
+            var resp = runCatching {
+                host.http(HttpRequest(withAuthQuery(url, includeAuth = true), headers = apiHeaders(includeAuth = true)))
+            }.getOrNull()
+            if (resp != null && (resp.code == 401 || resp.code == 403)) {
+                clientId = obtainClientId(forceRefresh = true) ?: return emptyList()
+                val retryUrl = "$ApiBase/search/tracks?q=${enc(clean)}$filterPart&client_id=${enc(clientId)}&limit=$limit&offset=$offset&linked_partitioning=1"
+                resp = runCatching {
+                    host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false)))
+                }.getOrNull()
+            }
+            if (resp != null && resp.ok) {
+                val tracks = parseSearchTracks(resp.text)
+                if (tracks.isNotEmpty()) {
+                    tracks.forEach { rememberDirectTrack(it) }
+                    return tracks.map { it.toPublicItem() }
+                }
+            }
+        }
+        return emptyList()
+    }
+
+    suspend fun fetchTrendingTracks(limit: Int = 25, refreshSeed: Int = 0): List<SoundCloudTrackItem> {
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val offset = (refreshSeed % 3) * limit
+        // Prefer `kind=trending` (New & Hot — weekly fresh tracks) over stale `kind=top`
+        for (kind in listOf("trending", "top")) {
+            val chartsUrl = withAuthQuery(
+                "$ApiBase/charts?kind=$kind&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=$limit&offset=$offset&client_id=${enc(clientId)}",
+                includeAuth = true,
+            )
+            var resp = runCatching {
+                host.http(HttpRequest(chartsUrl, headers = apiHeaders(includeAuth = true)))
+            }.getOrNull()
+
+            if (resp != null && (resp.code == 401 || resp.code == 403)) {
+                clientId = obtainClientId(forceRefresh = true) ?: return emptyList()
+                val retryUrl = "$ApiBase/charts?kind=$kind&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=$limit&offset=$offset&client_id=${enc(clientId)}"
+                resp = runCatching {
+                    host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false)))
+                }.getOrNull()
+            }
+
+            val chartTracks = if (resp != null && resp.ok) parseNestedTracks(resp.text) else emptyList()
+            if (chartTracks.isNotEmpty()) {
+                chartTracks.forEach { rememberDirectTrack(it) }
+                return chartTracks.map { it.toPublicItem() }
+            }
+        }
+        // Fallback when regional charts endpoint is restricted: fetch genuinely new uploads from the last week/month
+        val recentQueries = listOf("remix", "vpop", "viral", "new music")
+        val pickedQuery = recentQueries[refreshSeed.coerceAtLeast(0) % recentQueries.size]
+        return fetchRecentTracks(
+            query = pickedQuery,
+            createdAt = "last_week",
+            limit = limit,
+            offset = (refreshSeed % 4) * 10,
+        )
+    }
+
+    /** Fetches weekly trending SoundCloud charts (`kind=trending`) for a genre slug, falling back to recent uploads search. */
     suspend fun fetchGenreTracks(
         genreSlug: String?,
         fallbackQuery: String,
         limit: Int = 14,
+        refreshSeed: Int = 0,
     ): List<SoundCloudTrackItem> {
+        val offset = (refreshSeed % 3) * limit
         if (!genreSlug.isNullOrBlank()) {
-            var clientId = obtainClientId(forceRefresh = false)
+            var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true)
             if (clientId != null) {
-                val url = withAuthQuery("$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}", includeAuth = true)
-                var resp = runCatching {
-                    host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
-                }.getOrNull()
-                if (resp != null && (resp.code == 401 || resp.code == 403)) {
-                    clientId = obtainClientId(forceRefresh = true)
-                    if (clientId != null) {
-                        val retryUrl = "$ApiBase/charts?kind=top&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}"
-                        resp = runCatching {
-                            host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false)))
-                        }.getOrNull()
+                for (kind in listOf("trending", "top")) {
+                    val activeClientId = clientId ?: break
+                    val url = withAuthQuery(
+                        "$ApiBase/charts?kind=$kind&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&offset=$offset&client_id=${enc(activeClientId)}",
+                        includeAuth = true,
+                    )
+                    var resp = runCatching {
+                        host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true)))
+                    }.getOrNull()
+                    if (resp != null && (resp.code == 401 || resp.code == 403)) {
+                        val refreshed = obtainClientId(forceRefresh = true)
+                        clientId = refreshed
+                        if (refreshed != null) {
+                            val retryUrl = "$ApiBase/charts?kind=$kind&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&offset=$offset&client_id=${enc(refreshed)}"
+                            resp = runCatching {
+                                host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false)))
+                            }.getOrNull()
+                        }
                     }
-                }
-                if (resp != null && resp.ok) {
-                    val tracks = parseNestedTracks(resp.text)
-                    if (tracks.isNotEmpty()) {
-                        tracks.forEach { rememberDirectTrack(it) }
-                        return tracks.map { it.toPublicItem() }
+                    if (resp != null && resp.ok) {
+                        val tracks = parseNestedTracks(resp.text)
+                        if (tracks.isNotEmpty()) {
+                            tracks.forEach { rememberDirectTrack(it) }
+                            return tracks.map { it.toPublicItem() }
+                        }
                     }
                 }
             }
         }
-        return searchCatalog(fallbackQuery, limit = limit)
+        return fetchRecentTracks(
+            query = fallbackQuery,
+            createdAt = "last_month",
+            limit = limit,
+            offset = (refreshSeed % 4) * 10,
+        )
     }
 
     suspend fun fetchLikedTracks(limit: Int = 40): List<SoundCloudTrackItem> {
@@ -1151,8 +1375,10 @@ class SoundCloudModule : SourceModule {
         for (pair in cookies.split(';')) {
             val key = pair.substringBefore('=').trim()
             if (key.equals("oauth_token", ignoreCase = true)) {
-                val value = pair.substringAfter('=', "")
-                sanitizeCandidateToken(value)?.let { return it }
+                val rawValue = pair.substringAfter('=', "").trim().trim('"')
+                val decoded = runCatching { java.net.URLDecoder.decode(rawValue, "UTF-8") }.getOrDefault(rawValue)
+                sanitizeCandidateToken(decoded)?.let { return it }
+                sanitizeCandidateToken(rawValue)?.let { return it }
             }
         }
         return null
