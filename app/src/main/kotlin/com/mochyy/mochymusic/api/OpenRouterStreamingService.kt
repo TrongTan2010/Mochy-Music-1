@@ -131,10 +131,12 @@ Output MUST be a JSON array with EXACTLY $lineCount strings."""
                     if (apiKey.isNotBlank()) {
                         addHeader("Authorization", "Bearer ${apiKey.trim()}")
                     }
+                    if (resolvedUrl.host.endsWith("openrouter.ai", ignoreCase = true)) {
+                        addHeader("HTTP-Referer", "https://github.com/realidkroo/Mochy-Music")
+                        addHeader("X-Title", "mochy")
+                    }
                 }
                 .addHeader("Content-Type", "application/json")
-                .addHeader("HTTP-Referer", "https://github.com/realidkroo/Mochy-Music")
-                .addHeader("X-Title", "mochy")
                 .post(jsonBody.toString().toRequestBody(JSON))
                 .build()
 
@@ -147,17 +149,13 @@ Output MUST be a JSON array with EXACTLY $lineCount strings."""
                     Timber.d("Got streaming response: ${response.code}")
 
                     if (!response.isSuccessful) {
-                        val rawErr = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                        val rawErr = runCatching { response.body.string() }.getOrDefault("")
                         val errorMsg = extractHttpErrorMessage(rawErr, response.code, response.message)
                         emit(StreamChunk.Error("Translation failed: $errorMsg"))
                         return@flow
                     }
 
-                    val bodyStream = response.body?.byteStream()
-                    if (bodyStream == null) {
-                        emit(StreamChunk.Error("Empty response body"))
-                        return@flow
-                    }
+                    val bodyStream = response.body.byteStream()
 
                     val reader = BufferedReader(InputStreamReader(bodyStream, Charsets.UTF_8))
                     var line: String?

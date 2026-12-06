@@ -84,11 +84,16 @@ import com.mochyy.mochymusic.lyrics.LyricsProviderRegistry
 import com.mochyy.mochymusic.lyrics.LyricsTranslationHelper
 import com.mochyy.mochymusic.lyrics.LyricsUtils
 import com.mochyy.mochymusic.lyrics.YouTubeCaptionTranslation
+import com.mochyy.mochymusic.api.AiConnectionTestResult
+import com.mochyy.mochymusic.api.AiModelCatalogResult
+import com.mochyy.mochymusic.api.AiModelCatalogService
+import com.mochyy.mochymusic.api.AiModelInfo
+import com.mochyy.mochymusic.api.AiModelSource
+import com.mochyy.mochymusic.api.formatContextTokens
 import com.mochyy.mochymusic.ui.component.AppSwitch
 import com.mochyy.mochymusic.ui.component.SheetIcon
 import com.mochyy.mochymusic.ui.component.TopToaster
 import com.mochyy.mochymusic.ui.menu.songedit.LyricsFileBox
-import com.mochyy.mochymusic.utils.AppProxy
 import com.mochyy.mochymusic.utils.OfflineMode
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel
@@ -97,22 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
-import okhttp3.Response
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 
@@ -606,53 +596,106 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
     val targets = rememberTranslationTargets()
     var picking by remember { mutableStateOf(false) }
     var pickingSource by remember { mutableStateOf(false) }
+    var pickingModel by remember { mutableStateOf(false) }
     var showAiConfig by remember { mutableStateOf(false) }
     var revealKey by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var fetchJob by remember { mutableStateOf<Job?>(null) }
-    var onlineModels by remember(draftProvider) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    var catalogResult by remember(draftProvider) {
+        mutableStateOf(AiModelCatalogService.peekCached(draftProvider, draftKey, draftBaseUrl))
+    }
     var loadingModels by remember(draftProvider) { mutableStateOf(false) }
-    var modelsStatus by remember(draftProvider) { mutableStateOf<String?>(null) }
+    var modelsError by remember(draftProvider) { mutableStateOf<String?>(null) }
+    var testingKey by remember(draftProvider) { mutableStateOf(false) }
+    var keyTestResult by remember(draftProvider) { mutableStateOf<AiConnectionTestResult?>(null) }
 
     DisposableEffect(draftProvider) {
-        onDispose { fetchJob?.cancel() }
+        onDispose {
+            fetchJob?.cancel()
+            testJob?.cancel()
+        }
     }
 
-    fun loadOnlineModels() {
-        if (loadingModels || draftProvider == "Google" || draftProvider == "DeepL") return
+    fun loadOnlineModels(forceRefresh: Boolean = false) {
+        if (draftProvider == "Google" || draftProvider == "DeepL") return
         if (OfflineMode.isOn) {
-            modelsStatus = "Đang ở chế độ ngoại tuyến"
+            modelsError = "Đang ở chế độ ngoại tuyến — đang dùng danh sách mặc định"
             return
         }
-        if (draftProvider != "OpenRouter" && draftKey.isBlank()) {
-            modelsStatus = "Nhập $draftProvider API key trước để tải danh sách model"
+        if (draftProvider == "Custom" && draftBaseUrl.trim().isBlank()) {
+            modelsError = "Nhập API URL (HTTPS) trước để tải danh sách model"
             return
         }
         fetchJob?.cancel()
         loadingModels = true
-        modelsStatus = null
+        modelsError = null
         val requestedProvider = draftProvider
         val requestedKey = draftKey.trim()
         val requestedUrl = draftBaseUrl.trim()
         fetchJob = scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                fetchOnlineModelsForProvider(requestedProvider, requestedKey, requestedUrl)
-            }
+            val result = AiModelCatalogService.fetchModels(
+                provider = requestedProvider,
+                apiKey = requestedKey,
+                customBaseUrl = requestedUrl,
+                forceRefresh = forceRefresh,
+            )
             if (draftProvider != requestedProvider) return@launch
             loadingModels = false
-            result.onSuccess { list ->
-                onlineModels = list
-                modelsStatus = if (list.isEmpty()) "Không tìm thấy model phù hợp" else "Đã tải ${list.size} model từ mạng"
+            result.onSuccess { catalog ->
+                catalogResult = catalog
+                modelsError = if (catalog.models.isEmpty()) "Không tìm thấy model phù hợp" else null
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                modelsStatus = "Lỗi tải model: ${err.message ?: "không rõ"}"
+                modelsError = err.message ?: "Không thể tải danh sách model"
             }
         }
     }
 
-    LaunchedEffect(showAiConfig, draftProvider) {
-        if (showAiConfig && draftProvider == "OpenRouter" && onlineModels.isEmpty() && !OfflineMode.isOn) {
-            loadOnlineModels()
+    fun testAiConnection() {
+        if (testingKey) return
+        if (OfflineMode.isOn) {
+            keyTestResult = AiConnectionTestResult(false, 0L, "Đang ở chế độ ngoại tuyến")
+            return
+        }
+        testJob?.cancel()
+        testingKey = true
+        keyTestResult = null
+        val requestedProvider = draftProvider
+        val requestedKey = if (requestedProvider == "DeepL") draftDeeplKey.trim() else draftKey.trim()
+        val requestedUrl = draftBaseUrl.trim()
+        val requestedModel = draftModel.trim().ifBlank { defaultModelForProvider(requestedProvider) }
+        testJob = scope.launch {
+            val res = AiModelCatalogService.testConnection(
+                provider = requestedProvider,
+                apiKey = requestedKey,
+                customBaseUrl = requestedUrl,
+                selectedModel = requestedModel,
+            )
+            if (draftProvider != requestedProvider) return@launch
+            testingKey = false
+            keyTestResult = res
+            // If verification succeeded for a chat provider, sync the freshly warmed cache immediately
+            if (res.ok && requestedProvider != "Google" && requestedProvider != "DeepL") {
+                AiModelCatalogService.peekCached(requestedProvider, requestedKey, requestedUrl)?.let {
+                    catalogResult = it
+                    modelsError = null
+                }
+            }
+        }
+    }
+
+    // Automatically fetch cached or live catalog when AI config is opened or provider/key presence changes
+    LaunchedEffect(showAiConfig, draftProvider, draftKey.isNotBlank()) {
+        if (!showAiConfig || OfflineMode.isOn) return@LaunchedEffect
+        if (draftProvider == "Google" || draftProvider == "DeepL") return@LaunchedEffect
+        if (draftProvider == "Custom" && draftBaseUrl.isBlank()) return@LaunchedEffect
+        val cached = AiModelCatalogService.peekCached(draftProvider, draftKey, draftBaseUrl)
+        if (cached != null) {
+            catalogResult = cached
+            modelsError = null
+        } else {
+            loadOnlineModels(forceRefresh = false)
         }
     }
 
@@ -847,73 +890,148 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                         AiConfigField(
                             label = if (isDeepL) "DeepL API Key" else "$draftProvider API Key",
                             value = currentKey,
-                            placeholder = "Dán API key vào đây...",
+                            placeholder = if (draftProvider == "Gemini") "Dán Gemini AI Studio key (AIza...)" else "Dán API key vào đây...",
                             onValueChange = {
                                 savedBanner = false
+                                keyTestResult = null
                                 if (isDeepL) draftDeeplKey = it else draftKey = it
                             },
                             visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
                             trailing = {
-                                Text(
-                                    text = if (revealKey) "Ẩn" else "Hiện",
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { revealKey = !revealKey }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            },
-                        )
-
-                        if (!isDeepL) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            AiConfigField(
-                                label = "Model",
-                                value = draftModel,
-                                placeholder = defaultModelForProvider(draftProvider).ifBlank { "ví dụ: gemini-2.5-flash" },
-                                onValueChange = {
-                                    savedBanner = false
-                                    draftModel = it
-                                },
-                                trailing = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = if (loadingModels) "Đang tải..." else "Tải từ mạng",
-                                        color = Color(0xFF9BD5FF),
+                                        text = if (revealKey) "Ẩn" else "Hiện",
+                                        color = Color.White.copy(alpha = 0.78f),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .background(Color.White.copy(alpha = 0.09f))
-                                            .clickable(enabled = !loadingModels) { loadOnlineModels() }
+                                            .clickable { revealKey = !revealKey }
+                                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    )
+                                    Text(
+                                        text = if (testingKey) "Đang thử..." else "Kiểm tra",
+                                        color = Color(0xFF9BE8A8),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color(0xFF9BE8A8).copy(alpha = 0.14f))
+                                            .clickable(enabled = !testingKey) { testAiConnection() }
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
                                     )
-                                },
+                                }
+                            },
+                        )
+                        keyTestResult?.let { res ->
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = (if (res.ok) "✓ " else "✕ ") + res.message,
+                                color = if (res.ok) Color(0xFF9BE8A8) else Color(0xFFFF8A8A),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
                             )
-                            modelsStatus?.let { msg ->
+                        }
+
+                        if (!isDeepL) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val liveModels = catalogResult?.models.orEmpty()
+                            val allModels = if (liveModels.isNotEmpty()) liveModels else AiModelCatalogService.presetsFor(draftProvider)
+                            val activeModelId = draftModel.trim().ifBlank { defaultModelForProvider(draftProvider) }
+                            val chosenMeta = remember(allModels, activeModelId) {
+                                allModels.firstOrNull { it.id.equals(activeModelId, ignoreCase = true) }
+                            }
+                            val sourceBadge = when {
+                                loadingModels -> "Đang tải từ web..."
+                                catalogResult?.source == AiModelSource.LIVE_ACCOUNT -> "${liveModels.size} model trực tuyến"
+                                catalogResult?.source == AiModelSource.PUBLIC_CATALOG -> "${liveModels.size} model (công khai)"
+                                else -> "Danh sách mặc định"
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "Model AI",
+                                    color = Color(0xFFB5B5B5),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = sourceBadge,
+                                    color = if (catalogResult?.source == AiModelSource.LIVE_ACCOUNT) Color(0xFF9BD5FF) else Color(0xFF9A9A9A),
+                                    fontSize = 10.5.sp,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.Black.copy(alpha = 0.28f))
+                                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                    .clickable { pickingModel = true }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = chosenMeta?.displayName ?: activeModelId.ifBlank { "Chọn model..." },
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (chosenMeta?.isFree == true) {
+                                            ModelMiniTag("Miễn phí", Color(0xFF9BE8A8))
+                                        }
+                                        formatContextTokens(chosenMeta?.contextTokens)?.let { ctx ->
+                                            ModelMiniTag(ctx, Color.White.copy(alpha = 0.72f))
+                                        }
+                                    }
+                                    if (activeModelId.isNotBlank()) {
+                                        Text(
+                                            text = activeModelId,
+                                            color = Color.White.copy(alpha = 0.50f),
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Chọn model",
+                                    color = Color(0xFF9BD5FF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+
+                            modelsError?.let { err ->
                                 Spacer(modifier = Modifier.height(5.dp))
                                 Text(
-                                    text = msg,
-                                    color = if (msg.startsWith("Lỗi")) Color(0xFFFF8A8A) else Color(0xFF9A9A9A),
+                                    text = err,
+                                    color = Color(0xFFFF8A8A),
                                     fontSize = 10.5.sp,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            val allModels = if (onlineModels.isNotEmpty()) onlineModels else presetModelsForProvider(draftProvider)
-                            val query = draftModel.trim()
-                            val displayedModels = remember(allModels, query) {
-                                if (onlineModels.isEmpty() || query.isBlank()) {
-                                    allModels.take(40)
-                                } else {
-                                    val filtered = allModels.filter { (id, label) ->
-                                        id.contains(query, ignoreCase = true) || label.contains(query, ignoreCase = true)
-                                    }
-                                    (if (filtered.isNotEmpty()) filtered else allModels).take(40)
-                                }
-                            }
-                            if (displayedModels.isNotEmpty()) {
+
+                            val quickPicks = remember(allModels) { allModels.take(6) }
+                            if (quickPicks.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(7.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -921,9 +1039,8 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
                                 ) {
-                                    displayedModels.forEach { (modelId, modelLabel) ->
-                                        val isChosen = draftModel.trim().equals(modelId, ignoreCase = true) ||
-                                            (draftModel.isBlank() && modelId == defaultModelForProvider(draftProvider))
+                                    quickPicks.forEach { model ->
+                                        val isChosen = activeModelId.equals(model.id, ignoreCase = true)
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -936,12 +1053,16 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                                 )
                                                 .clickable {
                                                     savedBanner = false
-                                                    draftModel = modelId
+                                                    draftModel = model.id
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                                         ) {
                                             Text(
-                                                text = modelLabel,
+                                                text = if (model.isFree && draftProvider == "OpenRouter" && !model.displayName.contains("free", ignoreCase = true)) {
+                                                    "${model.displayName} · Free"
+                                                } else {
+                                                    model.displayName
+                                                },
                                                 color = Color.White,
                                                 fontSize = 11.sp,
                                                 fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
@@ -961,6 +1082,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                 placeholder = "https://.../v1/chat/completions",
                                 onValueChange = {
                                     savedBanner = false
+                                    keyTestResult = null
                                     draftBaseUrl = it
                                 },
                             )
@@ -1109,6 +1231,21 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
             options = listOf("auto" to stringResource(R.string.ps_lyrics_detect_auto)) + targets,
             onPick = { setSource(it) },
             onDismiss = { pickingSource = false },
+        )
+    }
+    if (pickingModel) {
+        AiModelPickerSheet(
+            provider = draftProvider,
+            selectedModelId = draftModel.trim().ifBlank { defaultModelForProvider(draftProvider) },
+            catalog = catalogResult,
+            loading = loadingModels,
+            errorMessage = modelsError,
+            onRefresh = { loadOnlineModels(forceRefresh = true) },
+            onPick = { pickedId ->
+                savedBanner = false
+                draftModel = pickedId
+            },
+            onDismiss = { pickingModel = false },
         )
     }
 }
@@ -1355,158 +1492,371 @@ private fun AiConfigField(
     }
 }
 
-private fun presetModelsForProvider(provider: String): List<Pair<String, String>> = when (provider) {
-    "Gemini" -> listOf(
-        "gemini-2.5-flash" to "Gemini 2.5 Flash",
-        "gemini-2.5-flash-lite" to "Gemini 2.5 Flash-Lite",
-        "gemini-2.5-pro" to "Gemini 2.5 Pro",
-        "gemini-2.0-flash" to "Gemini 2.0 Flash",
+@Composable
+private fun ModelMiniTag(text: String, tint: Color) {
+    Text(
+        text = text,
+        color = tint,
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(tint.copy(alpha = 0.14f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     )
-    "OpenRouter" -> listOf(
-        "google/gemini-2.5-flash" to "Gemini 2.5 Flash",
-        "google/gemini-2.0-flash-exp:free" to "Gemini 2.0 (Free)",
-        "deepseek/deepseek-chat-v3-0324:free" to "DeepSeek V3 (Free)",
-        "meta-llama/llama-3.3-70b-instruct:free" to "Llama 3.3 70B (Free)",
-        "qwen/qwen-2.5-72b-instruct:free" to "Qwen 2.5 72B (Free)",
-        "openai/gpt-4o-mini" to "GPT-4o mini",
-        "anthropic/claude-3.5-haiku" to "Claude 3.5 Haiku",
-    )
-    "OpenAI" -> listOf(
-        "gpt-4o-mini" to "GPT-4o mini",
-        "gpt-4.1-mini" to "GPT-4.1 mini",
-        "gpt-4.1-nano" to "GPT-4.1 nano",
-        "gpt-4o" to "GPT-4o",
-    )
-    "Mistral" -> listOf(
-        "mistral-small-latest" to "Mistral Small",
-        "mistral-large-latest" to "Mistral Large",
-        "open-mistral-nemo" to "Mistral Nemo",
-    )
-    "Custom" -> listOf(
-        "gemini-2.5-flash" to "Gemini 2.5 Flash",
-        "gpt-4o-mini" to "GPT-4o mini",
-        "deepseek-chat" to "DeepSeek Chat",
-        "qwen-plus" to "Qwen Plus",
-    )
-    else -> emptyList()
 }
 
-private val aiModelsJson = Json { ignoreUnknownKeys = true }
-private val aiModelsClient by lazy {
-    AppProxy.sharedClient.newBuilder()
-        .callTimeout(8, TimeUnit.SECONDS)
-        .build()
+private enum class AiModelFilter(val label: String) {
+    ALL("Tất cả"),
+    RECOMMENDED("Đề xuất"),
+    FREE("Miễn phí"),
+    FAST("Nhanh"),
 }
 
-private fun modelsEndpointForProvider(provider: String, customBaseUrl: String): okhttp3.HttpUrl? = when (provider) {
-    "OpenRouter" -> "https://openrouter.ai/api/v1/models".toHttpUrlOrNull()
-    "Gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/models".toHttpUrlOrNull()
-    "OpenAI" -> "https://api.openai.com/v1/models".toHttpUrlOrNull()
-    "Mistral" -> "https://api.mistral.ai/v1/models".toHttpUrlOrNull()
-    "Custom" -> {
-        val parsed = customBaseUrl.trim().toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
-        val segments = parsed.pathSegments.filter { it.isNotEmpty() }.toMutableList()
-        if (segments.size >= 2 && segments[segments.size - 2] == "chat" && segments.last() == "completions") {
-            segments.removeAt(segments.lastIndex)
-            segments.removeAt(segments.lastIndex)
-        } else if (segments.lastOrNull() == "completions") {
-            segments.removeAt(segments.lastIndex)
-        }
-        if (segments.lastOrNull() != "models") {
-            segments.add("models")
-        }
-        parsed.newBuilder()
-            .encodedPath("/" + segments.joinToString("/"))
-            .build()
-    }
-    else -> null
-}
-
-private val NonChatModelTokens = listOf(
-    "image", "imagen", "tts", "realtime", "embed", "moderation", "ocr",
-    "whisper", "dall-e", "audio", "transcribe", "sora", "veo", "aqa",
-)
-
-private suspend fun fetchOnlineModelsForProvider(
+/**
+ * Full searchable & filterable model browser overlay, modeled after [LanguagePickerSheet].
+ * Supports live catalogs from Google Gemini AI Studio, OpenRouter, OpenAI, Mistral, and Custom URLs,
+ * plus 1-tap force refresh and manual custom model ID entry.
+ */
+@Composable
+private fun AiModelPickerSheet(
     provider: String,
-    apiKey: String,
-    customBaseUrl: String,
-): Result<List<Pair<String, String>>> = runCatching {
-    val httpUrl = modelsEndpointForProvider(provider, customBaseUrl)
-        ?: throw IllegalArgumentException("URL không hợp lệ (cần HTTPS)")
-    if (!httpUrl.isHttps) throw IllegalArgumentException("Chỉ hỗ trợ HTTPS")
+    selectedModelId: String,
+    catalog: AiModelCatalogResult?,
+    loading: Boolean,
+    errorMessage: String?,
+    onRefresh: () -> Unit,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(AiModelFilter.ALL) }
 
-    val req = Request.Builder()
-        .url(httpUrl)
-        .apply {
-            // OpenRouter's /api/v1/models endpoint is public — avoid sending credentials unnecessarily.
-            if (provider != "OpenRouter" && apiKey.isNotBlank()) {
-                addHeader("Authorization", "Bearer ${apiKey.trim()}")
+    val baseModels = remember(catalog, provider) {
+        val live = catalog?.models.orEmpty()
+        if (live.isNotEmpty()) live else AiModelCatalogService.presetsFor(provider)
+    }
+    val hasFreeModels = remember(baseModels) { baseModels.any { it.isFree } }
+    val hasRecommended = remember(baseModels) { baseModels.any { it.isRecommended } }
+    val hasFast = remember(baseModels) { baseModels.any { it.isFast } }
+
+    val filtered = remember(baseModels, query, filter) {
+        val trimmed = query.trim()
+        baseModels.filter { m ->
+            val passFilter = when (filter) {
+                AiModelFilter.ALL -> true
+                AiModelFilter.RECOMMENDED -> m.isRecommended
+                AiModelFilter.FREE -> m.isFree
+                AiModelFilter.FAST -> m.isFast
+            }
+            if (!passFilter) return@filter false
+            if (trimmed.isBlank()) true else {
+                m.id.contains(trimmed, ignoreCase = true) ||
+                    m.displayName.contains(trimmed, ignoreCase = true) ||
+                    (m.tag?.contains(trimmed, ignoreCase = true) == true)
             }
         }
-        .get()
-        .build()
+    }
 
-    val body = suspendCancellableCoroutine<String> { cont ->
-        val call = aiModelsClient.newCall(req)
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (cont.isActive) cont.resumeWithException(e)
+    val trimmedQuery = query.trim()
+    val exactMatchExists = remember(baseModels, trimmedQuery) {
+        trimmedQuery.isNotBlank() && baseModels.any { it.id.equals(trimmedQuery, ignoreCase = true) }
+    }
+
+    val sourceText = when {
+        loading -> "Đang tải danh sách model từ web..."
+        catalog?.note != null -> catalog.note
+        else -> "Danh sách mặc định · Bấm Làm mới để tải từ web"
+    }
+
+    MenuSheetSurface(onDismiss = onDismiss) { _ ->
+        val closeSheet = LocalMenuSheetClose.current
+        Column(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 16.dp, bottom = 12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chọn model · $provider",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = sourceText,
+                        color = when {
+                            catalog?.source == AiModelSource.LIVE_ACCOUNT -> Color(0xFF9BD5FF)
+                            else -> Color(0xFF9A9A9A)
+                        },
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (loading) "Đang tải..." else "Làm mới",
+                    color = Color(0xFF9BD5FF),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable(enabled = !loading) { onRefresh() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
 
-            override fun onResponse(call: Call, response: Response) {
-                response.use { resp ->
-                    if (!resp.isSuccessful) {
-                        val msg = when (resp.code) {
-                            401 -> "API key không hợp lệ (HTTP 401)"
-                            403 -> "API key không có quyền truy cập (HTTP 403)"
-                            404 -> "Không tìm thấy đường dẫn /models (HTTP 404)"
-                            429 -> "Quá giới hạn yêu cầu, thử lại sau (HTTP 429)"
-                            else -> "HTTP ${resp.code}"
-                        }
-                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
-                        return
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Search box
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MenuRowSurface)
+                    .padding(horizontal = 16.dp),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Tìm tên hoặc nhập mã model...",
+                            color = Color(0xFF8A8A8A),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    val text = resp.body?.string().orEmpty()
-                    if (cont.isActive) cont.resume(text)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Text(
+                        text = "✕",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { query = "" }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
             }
-        })
-    }
 
-    val root = aiModelsJson.parseToJsonElement(body) as? JsonObject
-        ?: return@runCatching emptyList()
-    val items = (root["data"] as? JsonArray) ?: (root["models"] as? JsonArray)
-        ?: return@runCatching emptyList()
+            Spacer(modifier = Modifier.height(8.dp))
 
-    val parsed = items.mapNotNull { el ->
-        val obj = el as? JsonObject ?: return@mapNotNull null
-        val rawId = (obj["id"] as? JsonPrimitive)?.contentOrNull
-            ?: (obj["name"] as? JsonPrimitive)?.contentOrNull
-            ?: return@mapNotNull null
-        val cleanId = rawId.removePrefix("models/").trim()
-        if (cleanId.isBlank()) return@mapNotNull null
-        val lowerId = cleanId.lowercase()
-        if (NonChatModelTokens.any { token -> lowerId.contains(token) }) return@mapNotNull null
-        val displayName = (obj["name"] as? JsonPrimitive)?.contentOrNull
-            ?.takeIf { it.isNotBlank() && !it.startsWith("models/") }
-            ?: cleanId
-        cleanId to displayName
-    }.distinctBy { it.first }
+            // Filter chips
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                val visibleFilters = buildList {
+                    add(AiModelFilter.ALL)
+                    if (hasRecommended) add(AiModelFilter.RECOMMENDED)
+                    if (hasFreeModels) add(AiModelFilter.FREE)
+                    if (hasFast) add(AiModelFilter.FAST)
+                }
+                visibleFilters.forEach { tab ->
+                    val count = when (tab) {
+                        AiModelFilter.ALL -> baseModels.size
+                        AiModelFilter.RECOMMENDED -> baseModels.count { it.isRecommended }
+                        AiModelFilter.FREE -> baseModels.count { it.isFree }
+                        AiModelFilter.FAST -> baseModels.count { it.isFast }
+                    }
+                    val selected = filter == tab
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                            .border(
+                                width = 0.75.dp,
+                                color = if (selected) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(50),
+                            )
+                            .clickable { filter = tab }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "${tab.label} ($count)",
+                            color = if (tab == AiModelFilter.FREE && selected) Color(0xFF9BE8A8) else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
 
-    when (provider) {
-        "OpenAI" -> parsed.filter { (id, _) ->
-            id.startsWith("gpt-") || id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4")
-        }.sortedBy { it.first }
-        "Gemini" -> parsed.filter { (id, _) ->
-            id.contains("gemini", ignoreCase = true)
-        }.sortedByDescending { it.first }
-        "OpenRouter" -> {
-            val free = parsed.filter { it.first.endsWith(":free") }
-            val paid = parsed.filterNot { it.first.endsWith(":free") }
-            free + paid
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFFF6B6B).copy(alpha = 0.14f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = Color(0xFFFF9A9A),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Thử lại",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable(enabled = !loading) { onRefresh() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                if (trimmedQuery.isNotBlank() && !exactMatchExists) {
+                    item(key = "custom_typed_model") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF9BD5FF).copy(alpha = 0.16f))
+                                .border(0.75.dp, Color(0xFF9BD5FF).copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onPick(trimmedQuery)
+                                    closeSheet()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dùng mã model tùy nhập",
+                                    color = Color(0xFF9BD5FF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = trimmedQuery,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                itemsIndexed(filtered, key = { _, item -> item.id }) { _, model ->
+                    val isSelected = model.id.equals(selectedModelId, ignoreCase = true)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (isSelected) Color.White.copy(alpha = 0.20f) else MenuRowSurface
+                            )
+                            .border(
+                                width = 0.75.dp,
+                                color = if (isSelected) Color.White.copy(alpha = 0.45f) else Color.Transparent,
+                                shape = RoundedCornerShape(16.dp),
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = RemoteFocus,
+                            ) {
+                                onPick(model.id)
+                                closeSheet()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = model.displayName,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (model.isFree) {
+                                    ModelMiniTag("Miễn phí", Color(0xFF9BE8A8))
+                                } else if (!model.tag.isNullOrBlank()) {
+                                    ModelMiniTag(model.tag, Color(0xFF9BD5FF))
+                                }
+                                formatContextTokens(model.contextTokens)?.let { ctx ->
+                                    ModelMiniTag(ctx, Color.White.copy(alpha = 0.68f))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = model.id,
+                                color = Color.White.copy(alpha = 0.52f),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.check),
+                                contentDescription = null,
+                                tint = Color(0xFF9BE8A8),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (filtered.isEmpty()) {
+                    item(key = "empty_models_hint") {
+                        Text(
+                            text = "Không có model nào khớp bộ lọc hiện tại.",
+                            color = Color(0xFF9A9A9A),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 18.dp, horizontal = 6.dp),
+                        )
+                    }
+                }
+            }
         }
-        else -> parsed
     }
 }
