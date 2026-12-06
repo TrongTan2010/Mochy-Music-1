@@ -1362,6 +1362,7 @@ fun HomeScreen(
                     .pullToRefresh(
                         isRefreshing = isRefreshing,
                         state = pullToRefreshState,
+                        enabled = !launchHold,
                         onRefresh = {
                             viewModel.refresh()
                             soundCloudRefreshNonce++
@@ -2051,9 +2052,6 @@ private fun HomeSoundCloudShelf(
             loading = false
             return@LaunchedEffect
         }
-        if (forceReload) {
-            HomeSoundCloudCache.snapshot = null
-        }
         if (com.mochyy.mochymusic.utils.OfflineMode.isOn) {
             tracks = cached?.takeIf { it.signedIn == signedIn }?.tracks.orEmpty()
             shelfSubtitle = cached?.takeIf { it.signedIn == signedIn }?.subtitle
@@ -2074,14 +2072,17 @@ private fun HomeSoundCloudShelf(
                 trending.distinctBy { it.id } to "Thịnh hành"
             }
         }
-        val nextSubtitle = if (loadedTracks.isNotEmpty()) loadedLabel else null
-        HomeSoundCloudCache.snapshot = HomeSoundCloudCache.Snapshot(
-            signedIn = signedIn,
-            tracks = loadedTracks,
-            subtitle = nextSubtitle,
-        )
-        tracks = loadedTracks
-        shelfSubtitle = nextSubtitle
+        // keep existing tracks on screen if a forced refresh fails instead of blanking the shelf
+        if (loadedTracks.isNotEmpty() || tracks.isEmpty() || cached?.signedIn != signedIn) {
+            val nextSubtitle = if (loadedTracks.isNotEmpty()) loadedLabel else null
+            HomeSoundCloudCache.snapshot = HomeSoundCloudCache.Snapshot(
+                signedIn = signedIn,
+                tracks = loadedTracks,
+                subtitle = nextSubtitle,
+            )
+            tracks = loadedTracks
+            shelfSubtitle = nextSubtitle
+        }
         loading = false
     }
 

@@ -64,6 +64,7 @@ import com.mochyy.mochymusic.constants.LastPlayedLikedSongsTimeKey
 import com.mochyy.mochymusic.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +72,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import java.util.concurrent.ConcurrentHashMap
@@ -207,6 +210,11 @@ class HomeViewModel @Inject constructor(
         // a failed fetch shouldn't stick for the rest of the load
         if (page == null) artistPages.remove(id)
         return page
+    }
+
+    private fun clearArtistPages() {
+        artistPages.values.forEach { it.cancel() }
+        artistPages.clear()
     }
 
     private val recommender = HomeRecommender(database, ::artistPage)
@@ -932,8 +940,10 @@ class HomeViewModel @Inject constructor(
                             .filterNot { it.id in hidden }
                         if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
                     }
-                    homePage.value = page.copy(sections = songVersionsOf(filteredSections))
-                    homeFeedCache.saveHomePage(homePage.value!!)
+                    if (filteredSections.isNotEmpty() || homePage.value == null) {
+                        homePage.value = page.copy(sections = songVersionsOf(filteredSections))
+                        homeFeedCache.saveHomePage(homePage.value!!)
+                    }
                 }.onFailure { reportException(it) }
             }
             launchSafely {
@@ -958,7 +968,8 @@ class HomeViewModel @Inject constructor(
 
     private fun CoroutineScope.launchSafely(block: suspend () -> Unit) = launch(Dispatchers.IO) {
         try {
-            block()
+            // bound each source so one stalled request cannot pin the refresh indicator forever
+            withTimeoutOrNull(15_000L) { block() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -967,6 +978,8 @@ class HomeViewModel @Inject constructor(
     }
 
     private val loadMutex = Mutex()
+    @Volatile
+    private var activeLoadJob: Job? = null
 
     @Volatile
     private var reloadRequested = false
@@ -983,23 +996,27 @@ class HomeViewModel @Inject constructor(
         try {
             do {
                 reloadRequested = false
-                loadOnce()
+                loadOnce(isRefresh = false)
             } while (reloadRequested)
         } finally {
             loadMutex.unlock()
         }
     }
 
-    private suspend fun loadOnce() {
-        isLoading.value = true
+    private suspend fun loadOnce(isRefresh: Boolean = false) {
+        val showInitialLoading = !isRefresh && keepListening.value == null
+        if (showInitialLoading) isLoading.value = true
         signals.markRefreshed()
-        artistPages.clear()
+        clearArtistPages()
 
         selectedChip.value = null
         previousHomePage.value = null
 
-        loadLocalDataPhase()
-        isLoading.value = false
+        try {
+            loadLocalDataPhase()
+        } finally {
+            if (showInitialLoading) isLoading.value = false
+        }
 
         val offlineMode = context.dataStore.get(OfflineModeKey, false)
         try {
@@ -1013,7 +1030,7 @@ class HomeViewModel @Inject constructor(
             }
         } finally {
             // drop raw artist pages once the rows built from them are published
-            artistPages.clear()
+            clearArtistPages()
         }
         lastLoadAt = SystemClock.elapsedRealtime()
     }
@@ -1098,21 +1115,18 @@ class HomeViewModel @Inject constructor(
 
     @Volatile
     private var lastLoadAt = 0L
-    private val listeningRefresh = Mutex()
 
     /**
-     * Home has no pull to refresh; it refreshes itself when your listening says it's worth it. this
-     * runs when the player is closed and when Home comes back into view. two skips or four songs
-     * played through rebuild the rows grown from your listening; after half an hour away the whole
-     * page reloads. never more than once a minute, and never on top of a load already running.
+     * Refreshes Home automatically when your listening says it's worth it. Runs when the player is
+     * closed and when Home comes back into view; never interrupts an active pull-to-refresh.
      */
     fun onListeningBreak() {
         val sinceLoad = SystemClock.elapsedRealtime() - lastLoadAt
-        if (lastLoadAt == 0L || sinceLoad < 60_000L || loadMutex.isLocked || listeningRefresh.isLocked) return
+        if (isRefreshing.value || lastLoadAt == 0L || sinceLoad < 60_000L || loadMutex.isLocked) return
         val stale = sinceLoad > 30 * 60_000L
         val tasteMoved = signals.skipsSinceRefresh >= 2 || signals.playsSinceRefresh >= 4
         if (!stale && !tasteMoved) return
-        viewModelScope.launch(Dispatchers.IO) {
+        activeLoadJob = viewModelScope.launch(Dispatchers.IO) {
             if (stale) load() else refreshFromListening()
         }
     }
@@ -1120,11 +1134,11 @@ class HomeViewModel @Inject constructor(
     // only what grows from your listening: your own rows, the hero's picks, the recommendation and
     // video rows. YouTube's feed and the charts don't change with a skip, so they're left alone.
     private suspend fun refreshFromListening() {
-        if (!listeningRefresh.tryLock()) return
+        if (!loadMutex.tryLock()) return
         try {
             signals.markRefreshed()
             lastLoadAt = SystemClock.elapsedRealtime()
-            artistPages.clear()
+            clearArtistPages()
             loadLocalDataPhase()
             if (context.dataStore.get(OfflineModeKey, false)) return
             supervisorScope {
@@ -1133,8 +1147,8 @@ class HomeViewModel @Inject constructor(
                 launchSafely { loadArtistVideos() }
             }
         } finally {
-            artistPages.clear()
-            listeningRefresh.unlock()
+            clearArtistPages()
+            loadMutex.unlock()
         }
     }
 
@@ -1149,7 +1163,7 @@ class HomeViewModel @Inject constructor(
 
     override fun onCleared() {
         unregisterMemoryTrim()
-        artistPages.clear()
+        clearArtistPages()
         listening?.cancel()
         listening = null
         listeningTo = null
@@ -1194,11 +1208,16 @@ class HomeViewModel @Inject constructor(
     }
 
     fun refresh() {
-        if (isRefreshing.value) return
-        viewModelScope.launch(Dispatchers.IO) {
+        if (!isRefreshing.compareAndSet(false, true)) return
+        val previousJob = activeLoadJob
+        activeLoadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                isRefreshing.value = true
-                load()
+                // supersede any stale in-flight background load so the spinner tracks this fresh pass
+                reloadRequested = false
+                previousJob?.cancelAndJoin()
+                loadMutex.withLock {
+                    loadOnce(isRefresh = true)
+                }
             } finally {
                 isRefreshing.value = false
             }
@@ -1235,7 +1254,7 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        activeLoadJob = viewModelScope.launch(Dispatchers.IO) {
             context.dataStore.data
                 .map { it[InnerTubeCookieKey] }
                 .distinctUntilChanged()
