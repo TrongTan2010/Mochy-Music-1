@@ -111,37 +111,39 @@ private class RoundedHighlightNode(
 
     override fun ContentDrawScope.draw() {
         val s = strength.value
-        val pressScale = if (s > 0f && !isFocused && !AppMotion.isReducedMotion) 1f - 0.022f * s else 1f
-        scale(pressScale) {
-            if (s > 0f) {
-                val dx = spillX.toPx()
-                val dy = spillY.toPx()
-                val topLeft = Offset(-dx, -dy)
-                val rectSize = Size(size.width + dx * 2f, size.height + dy * 2f)
-                val radius = CornerRadius(cornerRadius.toPx())
-                drawRoundRect(
-                    color = color.copy(alpha = color.alpha * s),
-                    topLeft = topLeft,
-                    size = rectSize,
-                    cornerRadius = radius,
-                )
-                // subtle top-lit luminous rim on press (GPU-only, zero blur pass)
-                val strokePx = MochyMotionTokens.LiquidGlassSpecularBorderWidth.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.24f * s),
-                        0.45f to Color.White.copy(alpha = 0.06f * s),
-                        1f to Color.White.copy(alpha = 0.03f * s),
-                        startY = topLeft.y,
-                        endY = topLeft.y + rectSize.height,
-                    ),
-                    topLeft = topLeft,
-                    size = rectSize,
-                    cornerRadius = radius,
-                    style = Stroke(strokePx),
-                )
-            }
+        if (s <= 0f) {
             drawContent()
+            return
+        }
+        val pressScale = if (!isFocused && !AppMotion.isReducedMotion) 1f - 0.022f * s else 1f
+        scale(pressScale) {
+            val dx = spillX.toPx()
+            val dy = spillY.toPx()
+            val topLeft = Offset(-dx, -dy)
+            val rectSize = Size(size.width + dx * 2f, size.height + dy * 2f)
+            val radius = CornerRadius(cornerRadius.toPx())
+            drawRoundRect(
+                color = color.copy(alpha = color.alpha * s),
+                topLeft = topLeft,
+                size = rectSize,
+                cornerRadius = radius,
+            )
+            // subtle top-lit luminous rim on press (GPU-only, zero blur pass)
+            val strokePx = MochyMotionTokens.LiquidGlassSpecularBorderWidth.toPx()
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.24f * s),
+                    0.45f to Color.White.copy(alpha = 0.06f * s),
+                    1f to Color.White.copy(alpha = 0.03f * s),
+                    startY = topLeft.y,
+                    endY = topLeft.y + rectSize.height,
+                ),
+                topLeft = topLeft,
+                size = rectSize,
+                cornerRadius = radius,
+                style = Stroke(strokePx),
+            )
+            this@draw.drawContent()
         }
     }
 }
