@@ -114,11 +114,21 @@ internal data class ShareLyricsLook(
 )
 
 @Stable
-internal class SongShareSession(val song: MediaMetadata) {
+internal class SongShareSession(
+    val song: MediaMetadata,
+    initialLink: com.mochyy.mochymusic.utils.ResolvedSongLink? = null,
+    initialSource: com.mochyy.mochymusic.utils.ResolvedLinkSource? = null,
+) {
     val share = ShareSong(song.title, song.artists.joinToString { it.name }, song.thumbnailUrl)
 
-    // youtube music by default; a song that only lives on this phone has no link to give
-    val link: String? = if (song.localUri != null || song.id.startsWith("LOCAL_")) null else "https://music.youtube.com/watch?v=${song.id}"
+    // Smartly resolved based on the active playback source (SoundCloud vs YouTube Music); null for local files.
+    var link by mutableStateOf<String?>(initialLink?.url)
+    var linkSource by mutableStateOf<com.mochyy.mochymusic.utils.ResolvedLinkSource?>(initialLink?.source ?: initialSource)
+    var linkLoading by mutableStateOf(initialLink == null && initialSource != null)
+    var soundCloudLink by mutableStateOf<String?>(
+        initialLink?.takeIf { it.source == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud }?.url,
+    )
+    var soundCloudLoading by mutableStateOf(false)
 
     val durationMs: Long = song.duration.coerceAtLeast(0) * 1000L
 

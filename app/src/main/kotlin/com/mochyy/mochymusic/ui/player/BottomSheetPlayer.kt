@@ -1117,6 +1117,8 @@ private fun PlayerSheet(
                 }
                 // what the style's own gestures ask when a touch lands, so a close beginning recomposes none of it
                 val styleInteractive = remember(state) { { styleOpen } }
+                val styleLyricsProgress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+                val styleQueueProgress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1168,10 +1170,47 @@ private fun PlayerSheet(
                         com.mochyy.mochymusic.ui.player.styles.AlternatePlayerStyle(
                             style = playerStyle,
                             actions = styleActions,
-                            // under a lyrics page that fills the screen it needn't be drawn
+                            // Recedes smoothly in 3D as Lyrics or Queue blooms over it (pure draw-phase, zero recomposition)
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = if (styleCovered || styleQueueCovered) 0f else 1f },
+                                .graphicsLayer {
+                                    val overlayP = maxOf(styleLyricsProgress.floatValue, styleQueueProgress.floatValue)
+                                        .coerceIn(0f, 1f)
+                                    val covered = styleCovered || styleQueueCovered
+                                    if (covered) {
+                                        alpha = 0f
+                                        renderEffect = null
+                                    } else if (overlayP > 0.002f && com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
+                                        val isColorOS = com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle ==
+                                            com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
+                                        val recedeDepth = if (isColorOS) 0.12f else 0.08f
+                                        val s = 1f - recedeDepth * overlayP
+                                        scaleX = s
+                                        scaleY = s
+                                        translationY = -(if (isColorOS) 12.dp else 18.dp).toPx() * overlayP
+                                        alpha = (1f - overlayP * (if (isColorOS) 0.55f else 0.65f)).coerceIn(0f, 1f)
+                                        val maxBlurDp = if (isColorOS) 5f else 4f
+                                        renderEffect = if (overlayP > 0.14f) {
+                                            val stepDp = when {
+                                                overlayP > 0.72f -> maxBlurDp
+                                                overlayP > 0.42f -> maxBlurDp * 0.65f
+                                                else -> maxBlurDp * 0.35f
+                                            }
+                                            com.mochyy.mochymusic.ui.component.BlurEffectCache.element(
+                                                stepDp.dp.toPx(),
+                                                android.graphics.Shader.TileMode.CLAMP,
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    } else {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        translationY = 0f
+                                        alpha = 1f
+                                        renderEffect = null
+                                    }
+                                },
                         )
                     }
                 }
@@ -1180,6 +1219,8 @@ private fun PlayerSheet(
                     if (!styleOpen) {
                         styleLyricsOpen = false
                         styleQueueOpen = false
+                        styleLyricsProgress.floatValue = 0f
+                        styleQueueProgress.floatValue = 0f
                     }
                 }
                 // a module player can bring its own lyrics and queue pages; every other style gets mochy's
@@ -1190,6 +1231,7 @@ private fun PlayerSheet(
                     playerStyle = playerStyle,
                     actions = styleActions,
                     onCoveredChange = { styleCovered = it },
+                    progressState = styleLyricsProgress,
                     onSwitchSource = { showLyricsSource = true },
                     onTranslate = { showLyricsTranslation = true },
                     onMoreMenu = {
@@ -1208,6 +1250,7 @@ private fun PlayerSheet(
                     playerStyle = playerStyle,
                     actions = styleActions,
                     onCoveredChange = { styleQueueCovered = it },
+                    progressState = styleQueueProgress,
                 )
                 com.mochyy.mochymusic.ui.player.styles.ModuleSheetHost(styleActions, playerOpen = styleInteractive)
                 // hide PlayerHandle on styles with their own top handle and whenever full-screen Lyrics/Queue is open

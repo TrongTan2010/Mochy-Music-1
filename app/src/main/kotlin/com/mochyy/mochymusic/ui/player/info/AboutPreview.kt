@@ -40,8 +40,10 @@ private val PreviewLineHeight = 20.sp
 /** the first few lines of "about song" under the song on its first sheet; a tap opens the whole sheet */
 @Composable
 fun AboutPreviewCard(about: SongAbout, onOpen: () -> Unit) {
-    val (sourceId, _) = rememberPreference(AboutSongSourceKey, AboutSource.Musixmatch.id)
-    val picked = AboutSource.entries.firstOrNull { it.id == sourceId } ?: AboutSource.Musixmatch
+    val defaultSourceId = if (about.isSoundCloudTrack) AboutSource.SoundCloud.id else AboutSource.Musixmatch.id
+    val (sourceId, _) = rememberPreference(AboutSongSourceKey, defaultSourceId)
+    val saved = AboutSource.entries.firstOrNull { it.id == sourceId } ?: AboutSource.Musixmatch
+    val picked = if (about.isSoundCloudTrack && saved == AboutSource.YouTube) AboutSource.SoundCloud else saved
     // the picked source while it loads or when it has something, otherwise the first one that does, so the card is rarely empty
     val source = if (!doneFor(about, picked) || textFor(about, picked) != null) picked
     else AboutSource.entries.firstOrNull { textFor(about, it) != null } ?: picked

@@ -41,6 +41,7 @@ data class SongAbout(
     val lengthSeconds: Int? = null,
     val libraryYear: Int? = null,
     val libraryAlbum: String? = null,
+    val isSoundCloudTrack: Boolean = false,
     val musixmatchDone: Boolean = false,
     val musixmatch: MusixmatchSong? = null,
     /** musixmatch's page (what the song is about) has been read, or there was none to read */
@@ -51,6 +52,8 @@ data class SongAbout(
     val wiki: WikiSong? = null,
     val youtubeDone: Boolean = false,
     val youtubeDescription: String? = null,
+    val soundcloudDone: Boolean = false,
+    val soundcloud: com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackDetails? = null,
     // what the song facts modules that are on said, laid together, and whose words the about text is
     val moduleDone: Boolean = false,
     val module: TrackMetadata? = null,
@@ -59,20 +62,49 @@ data class SongAbout(
     val links: List<StoreLink> = emptyList(),
 ) {
     /** every source that can fill in the facts has answered (or given up) */
-    val factsDone: Boolean get() = musixmatchDone && geniusDone && wikiDone && moduleDone
+    val factsDone: Boolean get() = musixmatchDone && geniusDone && wikiDone && moduleDone && soundcloudDone
 
-    // each fact from the first source that has it: a module that's on, then musixmatch, wikipedia, genius, then the library
+    // each fact from the first source that has it: for SoundCloud tracks prioritize SoundCloud first, otherwise use it as a rich fallback
     val genre: String?
-        get() = listOf(module?.genres, musixmatch?.genres, wiki?.genres, genius?.genres).firstOrNull { !it.isNullOrEmpty() }
-            ?.take(2)?.joinToString(", ") { it.replaceFirstChar(Char::titlecase) }
+        get() {
+            val ordered = if (isSoundCloudTrack) {
+                listOf(soundcloud?.genres, module?.genres, musixmatch?.genres, wiki?.genres, genius?.genres)
+            } else {
+                listOf(module?.genres, musixmatch?.genres, wiki?.genres, genius?.genres, soundcloud?.genres)
+            }
+            return ordered.firstOrNull { !it.isNullOrEmpty() }
+                ?.take(2)?.joinToString(", ") { it.replaceFirstChar(Char::titlecase) }
+        }
     val released: String?
-        get() = (module?.releaseDate ?: musixmatch?.releaseDate ?: wiki?.releaseDate ?: genius?.releaseDate)?.let(::readableDate) ?: libraryYear?.toString()
-    val album: String? get() = libraryAlbum ?: module?.album ?: musixmatch?.album ?: genius?.album
+        get() {
+            val raw = if (isSoundCloudTrack) {
+                soundcloud?.releaseDate ?: module?.releaseDate ?: musixmatch?.releaseDate ?: wiki?.releaseDate ?: genius?.releaseDate
+            } else {
+                module?.releaseDate ?: musixmatch?.releaseDate ?: wiki?.releaseDate ?: genius?.releaseDate ?: soundcloud?.releaseDate
+            }
+            return raw?.let(::readableDate) ?: libraryYear?.toString()
+        }
+    val album: String?
+        get() = if (isSoundCloudTrack) {
+            soundcloud?.album ?: libraryAlbum ?: module?.album ?: musixmatch?.album ?: genius?.album
+        } else {
+            libraryAlbum ?: module?.album ?: musixmatch?.album ?: genius?.album ?: soundcloud?.album
+        }
     val writtenBy: String?
-        get() = module?.writers.orEmpty().ifEmpty { genius?.writers.orEmpty() }.ifEmpty { wiki?.writers.orEmpty() }.joinToString(", ").ifBlank { null }
+        get() = module?.writers.orEmpty()
+            .ifEmpty { if (isSoundCloudTrack) soundcloud?.writers.orEmpty() else emptyList() }
+            .ifEmpty { genius?.writers.orEmpty() }
+            .ifEmpty { wiki?.writers.orEmpty() }
+            .ifEmpty { soundcloud?.writers.orEmpty() }
+            .joinToString(", ").ifBlank { null }
     val producedBy: String?
         get() = module?.producers.orEmpty().ifEmpty { genius?.producers.orEmpty() }.ifEmpty { wiki?.producers.orEmpty() }.joinToString(", ").ifBlank { null }
-    val label: String? get() = module?.label ?: wiki?.label
+    val label: String?
+        get() = if (isSoundCloudTrack) {
+            soundcloud?.label ?: module?.label ?: wiki?.label
+        } else {
+            module?.label ?: wiki?.label ?: soundcloud?.label
+        }
 }
 
 data class AboutArtist(val id: String?, val name: String, val imageUrl: String?)
@@ -88,7 +120,12 @@ object SongAboutLoader {
         cache.clear()
     }
 
-    fun load(song: MediaMetadata, database: MusicDatabase, context: Context): Flow<SongAbout> = channelFlow {
+    fun load(
+        song: MediaMetadata,
+        database: MusicDatabase,
+        context: Context,
+        soundCloudModule: com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule? = null,
+    ): Flow<SongAbout> = channelFlow {
         // here rather than at app start: it reads its saved key from disk, which belongs off the main thread
         Musixmatch.init(context)
         val cached = cache[song.id]
@@ -107,6 +144,7 @@ object SongAboutLoader {
                     musixmatchPageDone = it.musixmatch?.pageRead == true,
                     geniusDone = it.genius != null,
                     wikiDone = it.wiki != null,
+                    soundcloudDone = it.soundcloud != null || soundCloudModule == null,
                     // with no song facts module on there's nothing to ask again
                     moduleDone = it.module != null || ModuleMetadata.sources.isEmpty(),
                 )
@@ -114,11 +152,29 @@ object SongAboutLoader {
             trySend(state.value)
         }
 
+        val isSoundCloud = song.id.startsWith("SC_")
+        val scTrackId = if (isSoundCloud) song.id.removePrefix("SC_").takeIf { it.isNotBlank() } else null
         val artistName = song.artists.firstOrNull()?.name.orEmpty()
+
         launch {
-            val description = if (song.id.startsWith("LOCAL_")) null
+            val description = if (song.id.startsWith("LOCAL_") || isSoundCloud) null
             else YouTube.getMediaInfo(song.id).getOrNull()?.description?.trim()?.takeIf { it.isNotEmpty() }
             publish { it.copy(youtubeDone = true, youtubeDescription = description) }
+        }
+        launch {
+            val scDetails = if (soundCloudModule != null) {
+                runCatching {
+                    soundCloudModule.fetchTrackDetails(
+                        scTrackId = scTrackId,
+                        title = song.title,
+                        artist = artistName,
+                        durationSec = song.duration.takeIf { d -> d > 0 },
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            publish { about -> about.withSoundCloud(scDetails) }
         }
         launch {
             val found = if (artistName.isBlank()) null else Musixmatch.song(song.title, artistName, song.duration.takeIf { d -> d > 0 })
@@ -149,7 +205,7 @@ object SongAboutLoader {
             publish { it.copy(moduleDone = true, module = facts?.metadata, moduleName = facts?.aboutFrom) }
         }
         launch {
-            val photos = artistPhotos(song, database)
+            val photos = artistPhotos(song, database, soundCloudModule)
             publish { about -> about.copy(artists = about.artists.map { a -> a.copy(imageUrl = photos[a.name] ?: a.imageUrl) }) }
         }
     }.flowOn(Dispatchers.IO)
@@ -161,8 +217,26 @@ object SongAboutLoader {
             lengthSeconds = song.duration.takeIf { it > 0 },
             libraryYear = stored?.song?.year ?: stored?.album?.year,
             libraryAlbum = song.album?.title ?: stored?.song?.albumName,
+            isSoundCloudTrack = song.id.startsWith("SC_"),
             artists = song.artists.map { AboutArtist(it.id, it.name, null) },
         ).withLinks(song)
+    }
+
+    private fun SongAbout.withSoundCloud(
+        found: com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackDetails?,
+    ): SongAbout {
+        val photo = found?.artistAvatarUrl
+        val lead = artists.firstOrNull()
+        val updatedArtists = if (lead != null && lead.imageUrl == null && photo != null) {
+            listOf(lead.copy(imageUrl = photo)) + artists.drop(1)
+        } else {
+            artists
+        }
+        return copy(
+            soundcloudDone = true,
+            soundcloud = found,
+            artists = updatedArtists,
+        )
     }
 
     private fun SongAbout.withMusixmatch(found: MusixmatchSong?, pageDone: Boolean): SongAbout {
@@ -192,13 +266,21 @@ object SongAboutLoader {
         links = linksFor(song, musixmatch?.spotifyId ?: genius?.spotifyId, musixmatch?.appleMusicId ?: genius?.appleMusicId),
     )
 
-    // the library's photo when the artist is in it, otherwise their youtube music page's, in parallel
-    private suspend fun artistPhotos(song: MediaMetadata, database: MusicDatabase): Map<String, String> = coroutineScope {
+    // the library's photo when the artist is in it, otherwise SoundCloud (for SC_ARTIST_) or YouTube Music, in parallel
+    private suspend fun artistPhotos(
+        song: MediaMetadata,
+        database: MusicDatabase,
+        soundCloudModule: com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule?,
+    ): Map<String, String> = coroutineScope {
         song.artists.filter { !it.id.isNullOrBlank() }.map { artist ->
             async {
                 val id = artist.id!!
                 val url = runCatching {
-                    database.artist(id).first()?.artist?.thumbnailUrl ?: YouTube.artist(id).getOrNull()?.artist?.thumbnail
+                    database.artist(id).first()?.artist?.thumbnailUrl ?: if (id.startsWith("SC_ARTIST_")) {
+                        soundCloudModule?.fetchArtistAvatar(id.removePrefix("SC_ARTIST_"))
+                    } else {
+                        YouTube.artist(id).getOrNull()?.artist?.thumbnail
+                    }
                 }.getOrNull()?.resize(240, 240)
                 url?.let { artist.name to it }
             }
@@ -208,12 +290,13 @@ object SongAboutLoader {
     // a store's own song page when a source knows its id, its search otherwise
     private fun linksFor(song: MediaMetadata, spotifyId: String?, appleMusicId: String?): List<StoreLink> {
         val query = URLEncoder.encode("${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}".trim(), "UTF-8")
+        val isLocalOrSc = song.id.startsWith("LOCAL_") || song.id.startsWith("SC_")
         return listOfNotNull(
             StoreLink(
                 AccountService.SPOTIFY,
                 spotifyId?.let { "https://open.spotify.com/track/$it" } ?: "https://open.spotify.com/search/$query",
             ),
-            StoreLink(AccountService.YOUTUBE_MUSIC, "https://music.youtube.com/watch?v=${song.id}").takeIf { !song.id.startsWith("LOCAL_") },
+            StoreLink(AccountService.YOUTUBE_MUSIC, "https://music.youtube.com/watch?v=${song.id}").takeIf { !isLocalOrSc },
             StoreLink(
                 AccountService.APPLE_MUSIC,
                 appleMusicId?.let { "https://music.apple.com/song/$it" } ?: "https://music.apple.com/search?term=$query",

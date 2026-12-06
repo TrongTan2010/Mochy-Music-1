@@ -1775,6 +1775,11 @@ class MainActivity : ComponentActivity() {
                 .map { prefs ->
                     LookSettings(
                         animations = prefs[com.mochyy.mochymusic.constants.EnableElementBlurAnimatorKey] ?: true,
+                        motionStyle = prefs[com.mochyy.mochymusic.constants.TransitionMotionStyleKey]
+                            ?.let { stored -> com.mochyy.mochymusic.constants.TransitionMotionStyle.entries.firstOrNull { it.name == stored } }
+                            ?: com.mochyy.mochymusic.constants.TransitionMotionStyle.HYPEROS,
+                        appTransitionsEnabled = prefs[com.mochyy.mochymusic.constants.AppTransitionsEnabledKey] ?: true,
+                        playerLyricsTransitionsEnabled = prefs[com.mochyy.mochymusic.constants.PlayerLyricsTransitionsEnabledKey] ?: true,
                         speed = prefs[com.mochyy.mochymusic.constants.AnimationSpeedKey] ?: 1f,
                         elementBlur = prefs[com.mochyy.mochymusic.constants.ElementBlurKey] ?: true,
                         coverRadius = prefs[com.mochyy.mochymusic.constants.ThumbnailCornerRadiusKey] ?: 25f,
@@ -1821,6 +1826,9 @@ class MainActivity : ComponentActivity() {
                 .distinctUntilChanged()
                 .collect { look ->
                     com.mochyy.mochymusic.ui.utils.AppMotion.enabled = look.animations
+                    com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle = look.motionStyle
+                    com.mochyy.mochymusic.ui.utils.AppMotion.appTransitionsEnabled = look.appTransitionsEnabled
+                    com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled = look.playerLyricsTransitionsEnabled
                     com.mochyy.mochymusic.ui.utils.AppMotion.speed = look.speed
                     com.mochyy.mochymusic.ui.utils.AppMotion.elementBlur = look.elementBlur
                     val r = look.coverRadius.coerceIn(0f, 45f)
@@ -1845,7 +1853,7 @@ class MainActivity : ComponentActivity() {
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.miniWavyProgress = look.miniWavyProgress
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicSongAccent = look.dynamicSongAccent
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.dynamicDockColor = look.dynamicDockColor
-                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dockColorIntensity = look.dynamicDockIntensity.coerceIn(0.20f, 0.85f)
+                    com.mochyy.mochymusic.ui.component.UiCustomTheme.dockColorIntensity = look.dynamicDockIntensity.coerceIn(0.15f, 1.0f)
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle = look.chromeGlassStyle
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassRefraction = look.liquidGlassRefraction.coerceIn(0.30f, 1.60f)
                     com.mochyy.mochymusic.ui.component.UiCustomTheme.liquidGlassSurfaces = look.liquidGlassSurfaces
@@ -1858,6 +1866,9 @@ class MainActivity : ComponentActivity() {
 
     private data class LookSettings(
         val animations: Boolean,
+        val motionStyle: com.mochyy.mochymusic.constants.TransitionMotionStyle,
+        val appTransitionsEnabled: Boolean,
+        val playerLyricsTransitionsEnabled: Boolean,
         val speed: Float,
         val elementBlur: Boolean,
         val coverRadius: Float,

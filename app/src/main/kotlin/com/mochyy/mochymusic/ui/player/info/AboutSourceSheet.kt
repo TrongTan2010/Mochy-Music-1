@@ -99,6 +99,7 @@ private fun SourceRow(source: AboutSource, preview: String, isSelected: Boolean,
     ) {
         when (source) {
             AboutSource.YouTube -> ProviderSquircle(service = AccountService.YOUTUBE_MUSIC, size = 40.dp)
+            AboutSource.SoundCloud -> SourceMark("SC", Color(0xFFFF5500), Color.White)
             AboutSource.Musixmatch -> SourceMark("M", Color(0xFFFF6050), Color.White)
             AboutSource.Genius -> SourceMark("G", Color(0xFFFFFF64), Color.Black)
             AboutSource.Wikipedia -> SourceMark("W", Color.White, Color.Black)

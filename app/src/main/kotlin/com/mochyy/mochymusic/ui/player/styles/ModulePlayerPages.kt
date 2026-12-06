@@ -43,6 +43,7 @@ internal fun StyleOrModuleLyricsPage(
     playerStyle: PlayerStyle,
     actions: StyleActions,
     onCoveredChange: (Boolean) -> Unit,
+    progressState: androidx.compose.runtime.MutableFloatState? = null,
     onSwitchSource: () -> Unit,
     onTranslate: (() -> Unit)? = null,
     onMoreMenu: (() -> Unit)? = null,
@@ -52,13 +53,14 @@ internal fun StyleOrModuleLyricsPage(
     val module = ActiveSkin.style?.takeIf { playerStyle == PlayerStyle.MODULE }
     val page = module?.player?.lyricsPage
     if (module != null && page != null) {
-        ModulePlayerPage(open, onClose, page, "lyrics", module, actions, onCoveredChange)
+        ModulePlayerPage(open, onClose, page, "lyrics", module, actions, onCoveredChange, progressState)
     } else {
         StyleLyricsPage(
             open = open,
             onClose = onClose,
             screenHeight = screenHeight,
             onCoveredChange = onCoveredChange,
+            progressState = progressState,
             onSwitchSource = onSwitchSource,
             onTranslate = onTranslate,
             onMoreMenu = onMoreMenu,
@@ -76,13 +78,19 @@ internal fun StyleOrModuleQueuePage(
     playerStyle: PlayerStyle,
     actions: StyleActions,
     onCoveredChange: (Boolean) -> Unit,
+    progressState: androidx.compose.runtime.MutableFloatState? = null,
 ) {
     val module = ActiveSkin.style?.takeIf { playerStyle == PlayerStyle.MODULE }
     val page = module?.player?.queuePage
     if (module != null && page != null) {
-        ModulePlayerPage(open, onClose, page, "queue", module, actions, onCoveredChange)
+        ModulePlayerPage(open, onClose, page, "queue", module, actions, onCoveredChange, progressState)
     } else {
-        StyleQueuePage(open = open, onClose = onClose, onCoveredChange = onCoveredChange)
+        StyleQueuePage(
+            open = open,
+            onClose = onClose,
+            onCoveredChange = onCoveredChange,
+            progressState = progressState,
+        )
     }
 }
 
@@ -96,10 +104,32 @@ private fun ModulePlayerPage(
     style: ModuleStyle,
     actions: StyleActions,
     onCoveredChange: (Boolean) -> Unit,
+    progressState: androidx.compose.runtime.MutableFloatState? = null,
 ) {
     val shown = remember { Animatable(0f) }
     LaunchedEffect(open) {
-        shown.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.86f, stiffness = if (open) 260f else 420f))
+        if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled ||
+            !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled
+        ) {
+            shown.snapTo(if (open) 1f else 0f)
+        } else {
+            val spec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                if (open) {
+                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring
+                } else {
+                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring
+                },
+            )
+            shown.animateTo(if (open) 1f else 0f, spec)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(progressState) {
+        onDispose { progressState?.floatValue = 0f }
+    }
+    LaunchedEffect(progressState) {
+        if (progressState != null) {
+            snapshotFlow { shown.value.coerceIn(0f, 1f) }.collect { progressState.floatValue = it }
+        }
     }
     BackHandler(enabled = open, onBack = onClose)
     // a page that lets the player show through (a tones background) never covers it, so the player keeps drawing
@@ -115,13 +145,31 @@ private fun ModulePlayerPage(
     val context = rememberSkinContext(pageStyle, pageActions, preview = false, carousel = null, values = style.values, openMenu = {}, openCustomise = {})
     // room under the status bar for the player's white bar, unless the module took it away
     val top = if (style.player.handle) 40.dp else 12.dp
+    val isColorOS = com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle ==
+        com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
                 val p = shown.value.coerceIn(0f, 1f)
-                alpha = p
-                translationY = (1f - p) * 48.dp.toPx()
+                alpha = (p * 1.35f).coerceIn(0f, 1f)
+                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
+                    val baseScale = if (isColorOS) 0.86f else 0.90f
+                    val s = baseScale + (1f - baseScale) * p
+                    scaleX = s
+                    scaleY = s
+                    val travel = if (isColorOS) 52.dp else 72.dp
+                    translationY = (1f - p) * travel.toPx()
+                    val maxCorner = if (isColorOS) 38f else 30f
+                    val cornerIdx = (maxCorner * (1f - p)).toInt().coerceIn(0, 38)
+                    if (cornerIdx > 0) {
+                        shape = com.mochyy.mochymusic.ui.utils.transitionCornerShape(cornerIdx)
+                        clip = true
+                    } else {
+                        shape = androidx.compose.ui.graphics.RectangleShape
+                        clip = false
+                    }
+                }
                 // each draw fades on its own instead of the whole page going through one buffer
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },

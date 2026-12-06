@@ -44,6 +44,7 @@ data class SoundCloudTrackItem(
     val playbackCount: Long = 0L,
     val artistId: String? = null,
     val artistAvatarUrl: String? = null,
+    val permalinkUrl: String? = null,
 )
 
 data class SoundCloudArtistItem(
@@ -84,6 +85,51 @@ data class SoundCloudSelectionShelf(
     val title: String,
     val tracks: List<SoundCloudTrackItem>,
 )
+
+data class SoundCloudTrackDetails(
+    val trackId: String,
+    val title: String,
+    val artist: String,
+    val artistId: String? = null,
+    val artistAvatarUrl: String? = null,
+    val album: String? = null,
+    val genres: List<String> = emptyList(),
+    val releaseDate: String? = null,
+    val description: String? = null,
+    val writers: List<String> = emptyList(),
+    val label: String? = null,
+    val permalinkUrl: String? = null,
+    val playbackCount: Long = 0L,
+    val likesCount: Long = 0L,
+    val repostsCount: Long = 0L,
+    val commentCount: Long = 0L,
+) {
+    /** Formatted about text combining the artist's SoundCloud description and engagement stats. */
+    fun formattedAbout(): String? {
+        val desc = description?.trim()?.takeIf { it.isNotEmpty() }
+        val stats = buildList {
+            if (playbackCount > 0L) add("▶ ${formatCompactCount(playbackCount)}")
+            if (likesCount > 0L) add("♥ ${formatCompactCount(likesCount)}")
+            if (repostsCount > 0L) add("↻ ${formatCompactCount(repostsCount)}")
+            if (commentCount > 0L) add("💬 ${formatCompactCount(commentCount)}")
+        }.joinToString("  ·  ").takeIf { it.isNotEmpty() }
+        return when {
+            desc != null && stats != null -> "$desc\n\n$stats"
+            desc != null -> desc
+            stats != null -> "$title — $artist\n$stats"
+            else -> null
+        }
+    }
+
+    companion object {
+        fun formatCompactCount(n: Long): String = when {
+            n >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", n / 1_000_000_000.0)
+            n >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
+            n >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", n / 1_000.0)
+            else -> n.toString()
+        }
+    }
+}
 
 /**
  * SoundCloud built-in playback source with optional OAuth sign-in.
@@ -129,6 +175,10 @@ class SoundCloudModule : SourceModule {
     private val matches = ConcurrentHashMap<String, ScTrack>()
     private val directTracks = ConcurrentHashMap<String, ScTrack>()
     private val misses = ConcurrentHashMap<String, Long>()
+    private val trackDetailsCache = ConcurrentHashMap<String, SoundCloudTrackDetails>()
+    private val trackDetailsMisses = ConcurrentHashMap<String, Long>()
+    private val artistAvatarCache = ConcurrentHashMap<String, String>()
+    private val trackPermalinks = ConcurrentHashMap<String, String>()
     private val clientIdLock = Any()
 
     override fun attach(host: ModuleHost) {
@@ -924,6 +974,7 @@ class SoundCloudModule : SourceModule {
             if (resp == null || !resp.ok) return ResolveResult.NotFound("SoundCloud track $scTrackId unavailable")
             val obj = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull()
                 ?: return ResolveResult.NotFound("Invalid SoundCloud track response")
+            parseTrackDetailsObject(obj)?.let { rememberTrackDetails("id:$scTrackId", it) }
             parseTrackObject(obj, allowShortTracks = true)?.also { rememberDirectTrack(it) }
                 ?: return ResolveResult.NotFound("SoundCloud track $scTrackId not streamable")
         }
@@ -937,6 +988,249 @@ class SoundCloudModule : SourceModule {
         }
         directTracks.remove(scTrackId)
         return ResolveResult.Unavailable("Could not resolve SoundCloud stream URL")
+    }
+
+    /**
+     * Fetches rich song metadata (description, genres, release date, album, writers, label,
+     * engagement counts, permalink, and artist avatar) from SoundCloud API v2.
+     *
+     * Uses direct `/tracks/{id}` when [scTrackId] is known, otherwise matches by title/artist
+     * via `/search/tracks` using [TrackMatcher]. Results and misses are cached in memory.
+     */
+    suspend fun fetchTrackDetails(
+        scTrackId: String?,
+        title: String,
+        artist: String,
+        durationSec: Int? = null,
+    ): SoundCloudTrackDetails? {
+        val cleanId = scTrackId?.trim()?.takeIf { it.isNotEmpty() }
+        val cacheKey = if (cleanId != null) {
+            "id:$cleanId"
+        } else {
+            val cleanTitle = title.trim()
+            if (cleanTitle.isEmpty()) return null
+            "q:${cleanTitle.lowercase()}|${artist.trim().lowercase()}"
+        }
+        trackDetailsCache[cacheKey]?.let { return it }
+        val missedAt = trackDetailsMisses[cacheKey]
+        if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) return null
+
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true)
+            ?: return null
+
+        val found: SoundCloudTrackDetails? = if (cleanId != null) {
+            val url = withAuthQuery("$ApiBase/tracks/${enc(cleanId)}?client_id=${enc(clientId)}", includeAuth = true)
+            var resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+            if (resp != null && (resp.code == 401 || resp.code == 403)) {
+                clientId = obtainClientId(forceRefresh = true) ?: return null
+                val retryUrl = "$ApiBase/tracks/${enc(cleanId)}?client_id=${enc(clientId)}"
+                resp = runCatching { host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+            }
+            val obj = resp?.takeIf { it.ok }
+                ?.let { runCatching { json.parseToJsonElement(it.text) as? JsonObject }.getOrNull() }
+            obj?.let(::parseTrackDetailsObject)
+        } else {
+            val searchQuery = "${TrackMatcher.core(title)} $artist".trim()
+            if (searchQuery.isBlank()) return null
+            var resp = runCatching {
+                host.http(
+                    HttpRequest(
+                        withAuthQuery(searchUrl(searchQuery, clientId, 8), includeAuth = true),
+                        headers = apiHeaders(includeAuth = true),
+                    ),
+                )
+            }.getOrNull()
+            if (resp != null && (resp.code == 401 || resp.code == 403)) {
+                clientId = obtainClientId(forceRefresh = true) ?: return null
+                resp = runCatching {
+                    host.http(HttpRequest(searchUrl(searchQuery, clientId, 8), headers = apiHeaders(includeAuth = false)))
+                }.getOrNull()
+            }
+            val root = resp?.takeIf { it.ok }
+                ?.let { runCatching { json.parseToJsonElement(it.text) as? JsonObject }.getOrNull() }
+            val collection = root?.get("collection") as? JsonArray ?: return null
+            val candidates = collection.mapNotNull { elem ->
+                val obj = elem as? JsonObject ?: return@mapNotNull null
+                val details = parseTrackDetailsObject(obj) ?: return@mapNotNull null
+                val durationMs = (obj["duration"] as? JsonPrimitive)?.longOrNull ?: 0L
+                details to CatalogTrack(
+                    id = details.trackId,
+                    title = details.title,
+                    artist = details.artist,
+                    album = details.album,
+                    durationMs = durationMs,
+                )
+            }
+            val queryObj = TrackQuery(
+                title = title,
+                artists = if (artist.isBlank()) emptyList() else listOf(artist),
+                durationMs = durationSec?.takeIf { it > 0 }?.times(1000L),
+            )
+            TrackMatcher.ranked(queryObj, candidates.map { it.second }).firstOrNull()
+                ?.let { scored -> candidates.firstOrNull { it.second === scored.track }?.first }
+                ?: candidates.firstOrNull { looseTitleMatch(title, it.first.title) }?.first
+        }
+
+        if (found != null) {
+            rememberTrackDetails(cacheKey, found)
+            found.artistId?.let { aid ->
+                found.artistAvatarUrl?.let { avatar -> rememberArtistAvatar(aid, avatar) }
+            }
+        } else {
+            if (trackDetailsMisses.size >= MaxCacheEntries) trackDetailsMisses.clear()
+            trackDetailsMisses[cacheKey] = System.currentTimeMillis()
+        }
+        return found
+    }
+
+    /** Instant in-memory SoundCloud public URL lookup for a known SoundCloud track ID. */
+    fun cachedTrackPermalink(scTrackId: String): String? {
+        val cleanId = scTrackId.trim().takeIf { it.isNotEmpty() } ?: return null
+        return trackPermalinks[cleanId]
+            ?: directTracks[cleanId]?.permalinkUrl
+            ?: trackDetailsCache["id:$cleanId"]?.permalinkUrl
+    }
+
+    /** Resolves a track's SoundCloud public URL (cached first, then direct ID or smart search match). */
+    suspend fun resolveTrackPermalink(
+        scTrackId: String?,
+        title: String,
+        artist: String,
+        durationSec: Int? = null,
+    ): String? {
+        scTrackId?.let { cachedTrackPermalink(it) }?.let { return it }
+        val details = fetchTrackDetails(scTrackId, title, artist, durationSec) ?: return null
+        val url = details.permalinkUrl?.takeIf { it.startsWith("http") } ?: return null
+        rememberTrackPermalink(details.trackId, url)
+        return url
+    }
+
+    /** Cached avatar lookup for SoundCloud user/artist IDs (used in SongDetailsSheet & SongAboutLoader). */
+    suspend fun fetchArtistAvatar(scArtistId: String): String? {
+        val cleanId = scArtistId.trim().takeIf { it.isNotEmpty() } ?: return null
+        artistAvatarCache[cleanId]?.let { return it }
+        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return null
+        val url = withAuthQuery("$ApiBase/users/${enc(cleanId)}?client_id=${enc(clientId)}", includeAuth = true)
+        var resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+        if (resp != null && (resp.code == 401 || resp.code == 403)) {
+            clientId = obtainClientId(forceRefresh = true) ?: return null
+            val retryUrl = "$ApiBase/users/${enc(cleanId)}?client_id=${enc(clientId)}"
+            resp = runCatching { host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+        }
+        val obj = resp?.takeIf { it.ok }
+            ?.let { runCatching { json.parseToJsonElement(it.text) as? JsonObject }.getOrNull() }
+            ?: return null
+        val avatar = upgradeArtwork(obj.string("avatar_url")) ?: return null
+        rememberArtistAvatar(cleanId, avatar)
+        return avatar
+    }
+
+    private fun parseTrackDetailsObject(obj: JsonObject): SoundCloudTrackDetails? {
+        if (obj.string("kind") != "track") return null
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val title = obj.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val user = obj["user"] as? JsonObject
+        val publisher = obj["publisher_metadata"] as? JsonObject
+        val artist = publisher?.string("artist")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: user?.string("username")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "SoundCloud"
+        val artistId = (user?.get("id") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val artistAvatar = upgradeArtwork(user?.string("avatar_url"))
+        val album = publisher?.string("album_title")?.trim()?.takeIf { it.isNotEmpty() }
+
+        val primaryGenre = obj.string("genre")?.trim()?.takeIf { it.isNotEmpty() }
+        val parsedTags = parseSoundCloudTagList(obj.string("tag_list"))
+        val genres = buildList {
+            if (primaryGenre != null) add(primaryGenre)
+            parsedTags.forEach { tag ->
+                if (none { it.equals(tag, ignoreCase = true) }) add(tag)
+            }
+        }.take(3)
+
+        val rawDate = obj.string("release_date")?.takeIf { it.isNotBlank() }
+            ?: obj.string("display_date")?.takeIf { it.isNotBlank() }
+            ?: obj.string("created_at")?.takeIf { it.isNotBlank() }
+        val isoDate = rawDate?.take(10)?.takeIf { it.length == 10 && it[4] == '-' && it[7] == '-' }
+
+        val writers = publisher?.string("writer_composer")
+            ?.split(',', '/', ';')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+        val label = obj.string("label_name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: publisher?.string("publisher")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: publisher?.string("p_line")?.trim()?.takeIf { it.isNotEmpty() }
+
+        val description = obj.string("description")?.trim()?.takeIf { it.isNotEmpty() }
+        val permalink = obj.string("permalink_url")?.takeIf { it.startsWith("http") }
+        val plays = (obj["playback_count"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val likes = (obj["likes_count"] as? JsonPrimitive)?.longOrNull
+            ?: (obj["favoritings_count"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val reposts = (obj["reposts_count"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val comments = (obj["comment_count"] as? JsonPrimitive)?.longOrNull ?: 0L
+
+        return SoundCloudTrackDetails(
+            trackId = id,
+            title = title,
+            artist = artist,
+            artistId = artistId,
+            artistAvatarUrl = artistAvatar,
+            album = album,
+            genres = genres,
+            releaseDate = isoDate,
+            description = description,
+            writers = writers,
+            label = label,
+            permalinkUrl = permalink,
+            playbackCount = plays,
+            likesCount = likes,
+            repostsCount = reposts,
+            commentCount = comments,
+        )
+    }
+
+    private fun parseSoundCloudTagList(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<String>(4)
+        var i = 0
+        val n = raw.length
+        while (i < n && out.size < 4) {
+            while (i < n && raw[i].isWhitespace()) i++
+            if (i >= n) break
+            val token = if (raw[i] == '"') {
+                val end = raw.indexOf('"', i + 1).takeIf { it > i } ?: n
+                val sub = raw.substring(i + 1, end).trim()
+                i = (end + 1).coerceAtMost(n)
+                sub
+            } else {
+                var end = i
+                while (end < n && !raw[end].isWhitespace()) end++
+                val sub = raw.substring(i, end).trim()
+                i = end
+                sub
+            }
+            if (token.length in 2..28 && !token.startsWith("soundcloud:", ignoreCase = true)) {
+                out.add(token)
+            }
+        }
+        return out
+    }
+
+    private fun rememberTrackDetails(key: String, value: SoundCloudTrackDetails) {
+        if (trackDetailsCache.size >= MaxCacheEntries) trackDetailsCache.clear()
+        trackDetailsCache[key] = value
+        value.permalinkUrl?.takeIf { it.startsWith("http") }?.let { rememberTrackPermalink(value.trackId, it) }
+    }
+
+    private fun rememberTrackPermalink(trackId: String, permalinkUrl: String) {
+        if (trackPermalinks.size >= MaxCacheEntries) trackPermalinks.clear()
+        trackPermalinks[trackId] = permalinkUrl
+    }
+
+    private fun rememberArtistAvatar(artistId: String, avatarUrl: String) {
+        if (artistAvatarCache.size >= MaxCacheEntries) artistAvatarCache.clear()
+        artistAvatarCache[artistId] = avatarUrl
     }
 
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
@@ -1209,6 +1503,8 @@ class SoundCloudModule : SourceModule {
         val trackAuth = obj.string("track_authorization")
         val artwork = upgradeArtwork(obj.string("artwork_url") ?: user?.string("avatar_url"))
         val plays = (obj["playback_count"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val permalinkUrl = obj.string("permalink_url")?.takeIf { it.startsWith("http") }
+        if (permalinkUrl != null) rememberTrackPermalink(id, permalinkUrl)
 
         return ScTrack(
             catalog = CatalogTrack(
@@ -1224,6 +1520,7 @@ class SoundCloudModule : SourceModule {
             playbackCount = plays,
             artistId = artistId,
             artistAvatarUrl = artistAvatar,
+            permalinkUrl = permalinkUrl,
         )
     }
 
@@ -1399,6 +1696,7 @@ class SoundCloudModule : SourceModule {
         val playbackCount: Long,
         val artistId: String? = null,
         val artistAvatarUrl: String? = null,
+        val permalinkUrl: String? = null,
     ) {
         fun toPublicItem() = SoundCloudTrackItem(
             id = catalog.id,
@@ -1410,6 +1708,7 @@ class SoundCloudModule : SourceModule {
             playbackCount = playbackCount,
             artistId = artistId,
             artistAvatarUrl = artistAvatarUrl,
+            permalinkUrl = permalinkUrl,
         )
     }
 

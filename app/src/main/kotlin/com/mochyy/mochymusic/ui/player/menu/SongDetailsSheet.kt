@@ -81,9 +81,20 @@ fun SongDetailsSheet(
     }.collectAsState(initial = false)
     val database = LocalDatabase.current
     val context = LocalContext.current
+    val soundCloudModule = remember(playerConnection) {
+        playerConnection.service.sourceModules
+            .module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
+            as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
+    }
     // loaded here, so the card under the song and the about sheet share one lookup and the sheet opens already filled
-    val about by remember(song.id) { SongAboutLoader.load(song, database, context.applicationContext) }
-        .collectAsState(initial = SongAbout(artist = song.artists.joinToString(", ") { it.name }))
+    val about by remember(song.id, soundCloudModule) {
+        SongAboutLoader.load(song, database, context.applicationContext, soundCloudModule)
+    }.collectAsState(
+        initial = SongAbout(
+            artist = song.artists.joinToString(", ") { it.name },
+            isSoundCloudTrack = song.id.startsWith("SC_"),
+        ),
+    )
 
     var showAbout by remember { mutableStateOf(false) }
     var showStream by remember { mutableStateOf(false) }
@@ -105,7 +116,7 @@ fun SongDetailsSheet(
                     // three. One with no id (a local file) has no page to open, so it isn't offered.
                     song.artists.filter { !it.id.isNullOrBlank() }.forEach { artist ->
                         val artistId = artist.id!!
-                        val avatar by rememberArtistAvatar(artistId)
+                        val avatar by rememberArtistAvatar(artistId, soundCloudModule)
                         DetailRow(
                             title = stringResource(R.string.ps_details_view, artist.name),
                             onClick = { onOpenArtist(artistId) },
@@ -328,17 +339,24 @@ private fun DoneButton(onClick: () -> Unit) {
 private val ArtistAvatars = ConcurrentHashMap<String, String>()
 
 /**
- * The artist's own photo for [artistId]: the library's copy if the artist is in it, otherwise the
- * one on their YouTube Music page. null until (or unless) one is found.
+ * The artist's own photo for [artistId]: the library's copy if the artist is in it, otherwise
+ * SoundCloud (for SC_ARTIST_ ids) or YouTube Music. null until (or unless) one is found.
  */
 @Composable
-private fun rememberArtistAvatar(artistId: String): State<String?> {
+private fun rememberArtistAvatar(
+    artistId: String,
+    soundCloudModule: com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule? = null,
+): State<String?> {
     val database = LocalDatabase.current
-    return produceState(initialValue = ArtistAvatars[artistId], artistId) {
+    return produceState(initialValue = ArtistAvatars[artistId], artistId, soundCloudModule) {
         if (value != null) return@produceState
         val url = withContext(Dispatchers.IO) {
             database.artist(artistId).first()?.artist?.thumbnailUrl
-                ?: YouTube.artist(artistId).getOrNull()?.artist?.thumbnail
+                ?: if (artistId.startsWith("SC_ARTIST_")) {
+                    soundCloudModule?.fetchArtistAvatar(artistId.removePrefix("SC_ARTIST_"))
+                } else {
+                    YouTube.artist(artistId).getOrNull()?.artist?.thumbnail
+                }
         }?.resize(120, 120)
         if (url != null) {
             ArtistAvatars[artistId] = url

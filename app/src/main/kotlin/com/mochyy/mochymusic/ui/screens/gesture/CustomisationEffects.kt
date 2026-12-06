@@ -218,10 +218,22 @@ internal fun ElementBlurSection(modifier: Modifier = Modifier) {
     }
 }
 
-// every animation in the app: off stops them all, the speed sits on top of android's own animation scale
+// every animation in the app: off stops them all, plus preset picker (HyperOS / ColorOS) and 2 separate motion toggles
 @Composable
 internal fun AnimationSection(modifier: Modifier = Modifier) {
     val (enabled, onEnabled) = rememberPreference(EnableElementBlurAnimatorKey, defaultValue = true)
+    val (motionStyle, onMotionStyle) = rememberEnumPreference(
+        com.mochyy.mochymusic.constants.TransitionMotionStyleKey,
+        defaultValue = com.mochyy.mochymusic.constants.TransitionMotionStyle.HYPEROS,
+    )
+    val (appTransitions, onAppTransitions) = rememberPreference(
+        com.mochyy.mochymusic.constants.AppTransitionsEnabledKey,
+        defaultValue = true,
+    )
+    val (playerLyricsTransitions, onPlayerLyricsTransitions) = rememberPreference(
+        com.mochyy.mochymusic.constants.PlayerLyricsTransitionsEnabledKey,
+        defaultValue = true,
+    )
     val (speed, onSpeed) = rememberPreference(AnimationSpeedKey, defaultValue = 1f)
     val haptic = LocalHapticFeedback.current
     val stops = AnimationSpeeds
@@ -232,14 +244,69 @@ internal fun AnimationSection(modifier: Modifier = Modifier) {
             title = stringResource(R.string.appearance_animation),
             checked = enabled,
             onCheckedChange = onEnabled,
-            value = if (enabled) animationSpeedLabel(speed) else stringResource(R.string.customise_off),
+            value = if (enabled) {
+                "${if (motionStyle == com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS) "ColorOS" else "HyperOS"} · ${animationSpeedLabel(speed)}"
+            } else {
+                stringResource(R.string.customise_off)
+            },
             preview = { AnimationPreview() },
         ) {
-            Text(
-                text = stringResource(if (speed == 1f) R.string.customise_animation_follows else R.string.customise_animation_on_top),
-                style = CaptionStyle,
-                color = Color.White.copy(alpha = 0.5f),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(if (speed == 1f) R.string.customise_animation_follows else R.string.customise_animation_on_top),
+                    style = CaptionStyle,
+                    color = Color.White.copy(alpha = 0.5f),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(PillShape)
+                        .background(LabColors.Row)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text("Phong cách chuyển cảnh", style = PillTextStyle, color = Color.White)
+                    Spacer(Modifier.height(7.dp))
+                    MiniSegmented(
+                        options = listOf("HyperOS", "ColorOS"),
+                        selectedIndex = if (motionStyle == com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS) 1 else 0,
+                        onSelect = { idx ->
+                            val next = if (idx == 0) {
+                                com.mochyy.mochymusic.constants.TransitionMotionStyle.HYPEROS
+                            } else {
+                                com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
+                            }
+                            onMotionStyle(next)
+                            com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle = next
+                        },
+                        enabled = enabled,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(11.dp))
+        com.mochyy.mochymusic.ui.screens.audiolab.LabCard(padding = 16.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.mochyy.mochymusic.ui.screens.audiolab.LabToggleRow(
+                    title = "Chuyển cảnh toàn app",
+                    subtitle = "Tab Dock, Cài đặt, Thư viện, Tìm kiếm, SoundCloud & hộp thoại",
+                    checked = appTransitions && enabled,
+                    onCheckedChange = { next ->
+                        onAppTransitions(next)
+                        com.mochyy.mochymusic.ui.utils.AppMotion.appTransitionsEnabled = next
+                    },
+                    enabled = enabled,
+                )
+                com.mochyy.mochymusic.ui.screens.audiolab.LabToggleRow(
+                    title = "Chuyển cảnh Player ↔ Lyrics",
+                    subtitle = "Hiệu ứng thu phóng 3D giữa Trình phát nhạc, Lời bài hát & Hàng đợi",
+                    checked = playerLyricsTransitions && enabled,
+                    onCheckedChange = { next ->
+                        onPlayerLyricsTransitions(next)
+                        com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled = next
+                    },
+                    enabled = enabled,
+                )
+            }
         }
         Spacer(Modifier.height(11.dp))
         CustomiseSliderCard(

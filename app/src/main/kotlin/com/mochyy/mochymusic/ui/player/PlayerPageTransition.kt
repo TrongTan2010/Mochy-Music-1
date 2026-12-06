@@ -175,6 +175,15 @@ internal class PlayerPageTransition(private val scope: CoroutineScope) {
         else if (page != target) previous = page
         page = target
         job?.cancel()
+        if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled || !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled) {
+            job = scope.launch {
+                linked = target
+                header.snapTo(1f)
+                lyrics.snapTo(if (target == PlayerPage.LYRICS) 1f else 0f)
+                queue.snapTo(if (target == PlayerPage.QUEUE) 1f else 0f)
+            }
+            return
+        }
         job = scope.launch {
             if (linked == target || header.value < 0.001f) {
                 // From the player (or turning round mid-close): grow out of the card.
@@ -237,6 +246,17 @@ internal class PlayerPageTransition(private val scope: CoroutineScope) {
             previous = PlayerPage.NONE
         }
         job?.cancel()
+        if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled || !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled) {
+            page = PlayerPage.NONE
+            previous = PlayerPage.NONE
+            job = scope.launch {
+                header.snapTo(0f)
+                lyrics.snapTo(0f)
+                queue.snapTo(0f)
+                linked = PlayerPage.NONE
+            }
+            return
+        }
         job = scope.launch {
             if (prepare) {
                 preparingClose = true

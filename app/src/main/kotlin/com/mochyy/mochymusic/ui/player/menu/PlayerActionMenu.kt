@@ -229,11 +229,7 @@ fun PlayerActionMenu(
                         SheetActionCard(
                             icon = R.drawable.translate,
                             title = stringResource(R.string.menu_ai_translation),
-                            // Greyed out until the AI translation settings are filled in — an
-                            // enabled button that silently does nothing is worse than a disabled
-                            // one that says so.
-                            enabled = false,
-                            onClick = {},
+                            onClick = { showLyricsTranslation = true },
                             modifier = Modifier.weight(1f),
                         )
                         SheetActionCard(
@@ -261,14 +257,6 @@ fun PlayerActionMenu(
                         icon = R.drawable.fast_forward,
                         title = stringResource(R.string.video_mode_lyrics_offset),
                         onClick = { showLyricsOffset = true },
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    MenuRow(
-                        icon = R.drawable.translate,
-                        title = stringResource(R.string.video_mode_lyrics_translation),
-                        onClick = { showLyricsTranslation = true },
                     )
 
                     Spacer(modifier = Modifier.height(SectionGap))
@@ -341,6 +329,8 @@ fun PlayerActionMenu(
                 DynamicCoverBlurRow()
                 Spacer(modifier = Modifier.height(8.dp))
                 QuickPlaybackSourceRow(songId = songId, onDismiss = onDismiss)
+                Spacer(modifier = Modifier.height(8.dp))
+                SmartCopyLinkRows(metadata = currentMetadata, onDismiss = onDismiss)
                 Spacer(modifier = Modifier.height(8.dp))
                 // the song keeps playing and everything after it becomes songs like it; a file on the phone has no station
                 MenuRow(
@@ -725,6 +715,110 @@ private fun QuickPlaybackSourceRow(songId: String?, onDismiss: () -> Unit) {
             )
         },
     )
+}
+
+/**
+ * Smart copy-link controls:
+ * 1. Auto-detects the currently active playback source (SoundCloud vs YouTube Music) and copies its link.
+ * 2. When playing on YouTube Music, also exposes a direct "Sao chép link SoundCloud" shortcut.
+ */
+@Composable
+private fun SmartCopyLinkRows(
+    metadata: com.mochyy.mochymusic.models.MediaMetadata?,
+    onDismiss: () -> Unit,
+) {
+    val playerConnection = LocalPlayerConnection.current ?: return
+    val service = playerConnection.service
+    val context = LocalContext.current
+    val playingFromMap by service.playingFrom.collectAsState()
+    val playingFrom = metadata?.id?.let { playingFromMap[it] }
+    val activeSource = metadata?.let { com.mochyy.mochymusic.utils.SongLinkResolver.activeSource(it, playingFrom) }
+    val isSoundCloud = activeSource == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud
+    val hasSoundCloudModule = remember(service) {
+        service.sourceModules.module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id) != null
+    }
+    val canCopy = metadata != null && activeSource != null
+
+    MenuRow(
+        icon = R.drawable.link,
+        title = if (isSoundCloud) "Sao chép link SoundCloud" else "Sao chép link nhạc",
+        enabled = canCopy,
+        onClick = {
+            val song = metadata ?: return@MenuRow
+            val connScope = playerConnection.scope
+            val appContext = context.applicationContext
+            onDismiss()
+            connScope.launch {
+                val resolved = withContext(Dispatchers.IO) {
+                    com.mochyy.mochymusic.utils.SongLinkResolver.resolveSmartLink(song, service)
+                }
+                withContext(Dispatchers.Main) {
+                    if (resolved != null && com.mochyy.mochymusic.utils.SongLinkResolver.copyLinkToClipboard(appContext, song.title, resolved.url)) {
+                        com.mochyy.mochymusic.ui.component.TopToaster.show(
+                            "Đã sao chép link ${resolved.source.label}",
+                            thumbnail = song.thumbnailUrl,
+                        )
+                    } else {
+                        com.mochyy.mochymusic.ui.component.TopToaster.show(
+                            "Không lấy được link bài hát này",
+                            thumbnail = song.thumbnailUrl,
+                        )
+                    }
+                }
+            }
+        },
+        trailing = {
+            if (activeSource != null) {
+                val badgeColor = if (isSoundCloud) Color(0xFFFF5500) else com.mochyy.mochymusic.ui.component.AppleMusicAccent
+                Text(
+                    text = activeSource.label,
+                    color = badgeColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+    )
+
+    if (canCopy && !isSoundCloud && hasSoundCloudModule) {
+        Spacer(modifier = Modifier.height(8.dp))
+        MenuRow(
+            icon = R.drawable.link,
+            title = "Sao chép link SoundCloud",
+            onClick = {
+                val song = metadata ?: return@MenuRow
+                val connScope = playerConnection.scope
+                val appContext = context.applicationContext
+                onDismiss()
+                connScope.launch {
+                    val scUrl = withContext(Dispatchers.IO) {
+                        com.mochyy.mochymusic.utils.SongLinkResolver.resolveSoundCloudLink(song, service)
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (scUrl != null && com.mochyy.mochymusic.utils.SongLinkResolver.copyLinkToClipboard(appContext, song.title, scUrl)) {
+                            com.mochyy.mochymusic.ui.component.TopToaster.show(
+                                "Đã sao chép link SoundCloud",
+                                thumbnail = song.thumbnailUrl,
+                            )
+                        } else {
+                            com.mochyy.mochymusic.ui.component.TopToaster.show(
+                                "Không tìm thấy bài này trên SoundCloud",
+                                thumbnail = song.thumbnailUrl,
+                            )
+                        }
+                    }
+                }
+            },
+            trailing = {
+                Text(
+                    text = "SoundCloud",
+                    color = Color(0xFFFF5500),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+        )
+    }
 }
 
 @Composable

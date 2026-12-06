@@ -1406,6 +1406,13 @@ val BlurStrengthPxKey = floatPreferencesKey("blurStrengthPx")
 val ElementBlurKey = booleanPreferencesKey("elementBlur")
 // how fast animations run on top of android's own animation speed, 1 means just follow android
 val AnimationSpeedKey = floatPreferencesKey("animationSpeed")
+// transition physics preset selectable in Customisation > Animation
+enum class TransitionMotionStyle { HYPEROS, COLOROS }
+val TransitionMotionStyleKey = stringPreferencesKey("transitionMotionStyle")
+// separate toggle 1: app-wide navigation, tab, settings, library, search and dialog transitions
+val AppTransitionsEnabledKey = booleanPreferencesKey("appTransitionsEnabled")
+// separate toggle 2: Player <-> Lyrics and Queue 3D transitions
+val PlayerLyricsTransitionsEnabledKey = booleanPreferencesKey("playerLyricsTransitionsEnabled")
 // the logo flying into Home when the app opens from the launcher; off opens straight onto Home
 val LaunchIntroEnabledKey = booleanPreferencesKey("launchIntroEnabled")
 // how fast that launch animation runs, 1 is its normal pace, 2 twice as fast

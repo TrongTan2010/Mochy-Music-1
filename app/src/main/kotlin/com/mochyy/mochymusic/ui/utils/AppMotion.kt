@@ -28,6 +28,15 @@ object AppMotion {
     /** false: nothing animates, every compose animation jumps straight to its end */
     var enabled by mutableStateOf(true)
 
+    /** Active transition motion physics preset: HyperOS (Folme smooth) or ColorOS (Luminous elastic). */
+    var motionStyle by mutableStateOf(com.mochyy.mochymusic.constants.TransitionMotionStyle.HYPEROS)
+
+    /** Toggle 1: app-wide navigation, tabs, settings, library, search and dialogs transitions. */
+    var appTransitionsEnabled by mutableStateOf(true)
+
+    /** Toggle 2: Player <-> Lyrics and Queue 3D card transitions. */
+    var playerLyricsTransitionsEnabled by mutableStateOf(true)
+
     /** how much faster than android's own animation speed things move, 1 is just android's */
     var speed by mutableFloatStateOf(1f)
 
@@ -43,6 +52,14 @@ object AppMotion {
     /** true when either in-app animations are disabled or system ANIMATOR_DURATION_SCALE == 0f. */
     val isReducedMotion: Boolean
         get() = !enabled || systemScale <= 0f
+
+    /** true when full app-wide spatial transitions should run. */
+    val appTransitionsActive: Boolean
+        get() = enabled && appTransitionsEnabled && !isSystemReducedMotion
+
+    /** true when full Player <-> Lyrics / Queue spatial transitions should run. */
+    val playerLyricsTransitionsActive: Boolean
+        get() = enabled && playerLyricsTransitionsEnabled && !isSystemReducedMotion
 
     /** handed to the window's recomposer, so every animation in the app reads it each frame */
     val durationScale: MotionDurationScale = object : MotionDurationScale {
@@ -84,38 +101,38 @@ private fun reducedFadeIn(): EnterTransition =
 private fun reducedFadeOut(): ExitTransition =
     fadeOut(tween(MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
 
-/** [transition], a fast 120ms crossfade under system reduced motion, or none while in-app animations are off */
+/** [transition], a fast 120ms crossfade under system reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.motionEnter(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition?,
 ): EnterTransition? = when {
-    !AppMotion.enabled -> EnterTransition.None
+    !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> EnterTransition.None
     AppMotion.isSystemReducedMotion -> reducedFadeIn()
     else -> transition()
 }
 
-/** [transition], a fast 120ms crossfade under system reduced motion, or none while in-app animations are off */
+/** [transition], a fast 120ms crossfade under system reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.motionExit(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition?,
 ): ExitTransition? = when {
-    !AppMotion.enabled -> ExitTransition.None
+    !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> ExitTransition.None
     AppMotion.isSystemReducedMotion -> reducedFadeOut()
     else -> transition()
 }
 
-/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while animations are off */
+/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.defaultMotionEnter(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition,
 ): EnterTransition = when {
-    !AppMotion.enabled -> EnterTransition.None
+    !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> EnterTransition.None
     AppMotion.isSystemReducedMotion -> reducedFadeIn()
     else -> transition()
 }
 
-/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while animations are off */
+/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.defaultMotionExit(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition,
 ): ExitTransition = when {
-    !AppMotion.enabled -> ExitTransition.None
+    !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> ExitTransition.None
     AppMotion.isSystemReducedMotion -> reducedFadeOut()
     else -> transition()
 }

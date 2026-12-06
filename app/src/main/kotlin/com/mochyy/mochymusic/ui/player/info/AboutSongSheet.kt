@@ -74,6 +74,7 @@ enum class AboutSource(val id: String, val label: String) {
     Genius("genius", "Genius"),
     Wikipedia("wikipedia", "Wikipedia"),
     YouTube("youtube", "YouTube"),
+    SoundCloud("soundcloud", "SoundCloud"),
     // the song facts modules that are on, only offered while one is
     Modules("modules", "Modules"),
 }
@@ -86,8 +87,14 @@ fun AboutSongSheet(
     onDismiss: () -> Unit,
     onOpenArtist: (String) -> Unit,
 ) {
-    val (sourceId, setSourceId) = rememberPreference(AboutSongSourceKey, AboutSource.Musixmatch.id)
-    val source = AboutSource.entries.firstOrNull { it.id == sourceId } ?: AboutSource.Musixmatch
+    val defaultSourceId = if (about.isSoundCloudTrack) AboutSource.SoundCloud.id else AboutSource.Musixmatch.id
+    val (sourceId, setSourceId) = rememberPreference(AboutSongSourceKey, defaultSourceId)
+    val savedSource = AboutSource.entries.firstOrNull { it.id == sourceId } ?: AboutSource.Musixmatch
+    val source = if (about.isSoundCloudTrack && savedSource == AboutSource.YouTube) {
+        AboutSource.SoundCloud
+    } else {
+        savedSource
+    }
     var showSources by remember { mutableStateOf(false) }
     val stack = LocalMenuSheetStack.current ?: rememberMenuSheetStack()
 
@@ -159,6 +166,19 @@ private fun GeneralInformation(about: SongAbout) {
     about.producedBy?.let { InfoBullet(stringResource(R.string.pc_about_produced_by), it) }
     about.label?.let { InfoBullet(stringResource(R.string.pc_about_label), it) }
     about.lengthSeconds?.let { InfoBullet(stringResource(R.string.pc_about_length), makeTimeString(it * 1000L)) }
+    about.soundcloud?.let { sc ->
+        if (sc.playbackCount > 0L) {
+            InfoBullet(
+                "SoundCloud",
+                buildList {
+                    add("${com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackDetails.formatCompactCount(sc.playbackCount)} lượt nghe")
+                    if (sc.likesCount > 0L) {
+                        add("${com.mochyy.mochymusic.modules.soundcloud.SoundCloudTrackDetails.formatCompactCount(sc.likesCount)} lượt thích")
+                    }
+                }.joinToString(" · "),
+            )
+        }
+    }
 }
 
 @Composable
@@ -268,6 +288,7 @@ internal fun textFor(about: SongAbout, source: AboutSource): String? = when (sou
     AboutSource.Genius -> about.genius?.about
     AboutSource.Wikipedia -> about.wiki?.about
     AboutSource.YouTube -> about.youtubeDescription
+    AboutSource.SoundCloud -> about.soundcloud?.formattedAbout()
     AboutSource.Modules -> about.module?.about
 }
 
@@ -276,6 +297,7 @@ internal fun doneFor(about: SongAbout, source: AboutSource): Boolean = when (sou
     AboutSource.Genius -> about.geniusDone
     AboutSource.Wikipedia -> about.wikiDone
     AboutSource.YouTube -> about.youtubeDone
+    AboutSource.SoundCloud -> about.soundcloudDone
     AboutSource.Modules -> about.moduleDone
 }
 
@@ -285,6 +307,7 @@ private fun pageFor(about: SongAbout, source: AboutSource): String? = when (sour
     AboutSource.Genius -> about.genius?.pageUrl?.takeIf { it.isNotEmpty() }
     AboutSource.Wikipedia -> about.wiki?.articleUrl
     AboutSource.YouTube -> null
+    AboutSource.SoundCloud -> about.soundcloud?.permalinkUrl
     AboutSource.Modules -> null
 }
 

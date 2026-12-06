@@ -91,13 +91,20 @@ internal fun PopupSheetState.showKindPage(session: SongShareSession): PopupSheet
                 enabled = lyrics is Fetched.Found,
                 onClick = { session.startLyrics(popup) },
             ) { TilePicture(session, SongShareKind.Lyrics, ShareStyle.Card) }
+            val activeSource = session.linkSource
+            val isSoundCloudActive = activeSource == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud
             ChoiceTile(
                 title = stringResource(R.string.song_share_type_link),
-                subtitle = stringResource(if (session.link != null) R.string.song_share_type_link_hint else R.string.song_share_type_link_missing),
+                subtitle = when {
+                    session.linkLoading -> "Đang lấy link ${activeSource?.label ?: "nhạc"}…"
+                    session.link != null -> "Tự nhận diện nguồn: ${activeSource?.label ?: "YouTube Music"}"
+                    else -> stringResource(R.string.song_share_type_link_missing)
+                },
                 enabled = session.link != null,
                 onClick = {
                     if (copySongLink(context, session)) {
-                        TopToaster.show(context.getString(R.string.song_share_link_copied), thumbnail = session.song.thumbnailUrl)
+                        val label = activeSource?.label ?: "nhạc"
+                        TopToaster.show("Đã sao chép link $label", thumbnail = session.song.thumbnailUrl)
                     }
                     popup.dismissAll()
                 },
@@ -105,9 +112,34 @@ internal fun PopupSheetState.showKindPage(session: SongShareSession): PopupSheet
                 Icon(
                     painterResource(R.drawable.link),
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
+                    tint = if (isSoundCloudActive) Color(0xFFFF5500) else Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.align(Alignment.Center).size(40.dp),
                 )
+            }
+            if (!isSoundCloudActive && (session.soundCloudLink != null || session.soundCloudLoading)) {
+                ChoiceTile(
+                    title = "Sao chép link SoundCloud",
+                    subtitle = if (session.soundCloudLink != null) {
+                        "Lấy link bài này trực tiếp trên SoundCloud"
+                    } else {
+                        "Đang tìm bài này trên SoundCloud…"
+                    },
+                    enabled = session.soundCloudLink != null,
+                    onClick = {
+                        val scUrl = session.soundCloudLink
+                        if (scUrl != null && com.mochyy.mochymusic.utils.SongLinkResolver.copyLinkToClipboard(context, session.share.title, scUrl)) {
+                            TopToaster.show("Đã sao chép link SoundCloud", thumbnail = session.song.thumbnailUrl)
+                        }
+                        popup.dismissAll()
+                    },
+                ) {
+                    Icon(
+                        painterResource(R.drawable.link),
+                        contentDescription = null,
+                        tint = Color(0xFFFF5500),
+                        modifier = Modifier.align(Alignment.Center).size(40.dp),
+                    )
+                }
             }
         }
     }
