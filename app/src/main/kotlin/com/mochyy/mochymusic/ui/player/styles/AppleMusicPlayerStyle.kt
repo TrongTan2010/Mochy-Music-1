@@ -56,6 +56,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import com.mochyy.mochymusic.ui.component.LiquidGlassCircleButton
 import com.mochyy.mochymusic.ui.component.bounceClick
+import com.mochyy.mochymusic.ui.player.BestPart
+import com.mochyy.mochymusic.ui.player.BestPartJumpChip
+import com.mochyy.mochymusic.ui.player.bestPartTrackMarker
+import com.mochyy.mochymusic.ui.player.rememberBestPart
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -165,68 +169,106 @@ internal fun AppleMusicPlayerStyle(
     ) { landscape, _, _ ->
         val insets = styleInsets(landscape)
         if (landscape) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = insets.start + 28.dp,
-                        end = insets.end + 28.dp,
-                        top = insets.top + 16.dp,
-                        bottom = insets.bottom + 16.dp,
-                    ),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
+            Box(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
                     modifier = Modifier
-                        .weight(0.45f)
-                        .fillMaxHeight(),
+                        .fillMaxSize()
+                        .padding(
+                            start = insets.start + 54.dp,
+                            end = insets.end + 54.dp,
+                            top = insets.top + 16.dp,
+                            bottom = insets.bottom + 16.dp,
+                        ),
                 ) {
-                    AppleMusicHeroCover(
-                        artworkUrl = track.artwork,
-                        scaleProvider = coverScaleProvider,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .fillMaxHeight(0.84f)
-                            .aspectRatio(1f),
-                    )
+                            .weight(0.45f)
+                            .fillMaxHeight(),
+                    ) {
+                        AppleMusicHeroCover(
+                            artworkUrl = track.artwork,
+                            scaleProvider = coverScaleProvider,
+                            modifier = Modifier
+                                .fillMaxHeight(0.84f)
+                                .aspectRatio(1f),
+                        )
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .fillMaxHeight(),
+                    ) {
+                        AppleMusicTitleRow(
+                            title = track.title.ifBlank { "Đang phát" },
+                            artist = track.artist,
+                            isLiked = isLiked,
+                            onToggleLike = { if (!preview) connection?.service?.toggleLike() },
+                            onMenu = { if (!preview) actions.onOtherMenu() },
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        AppleMusicSeekBar(
+                            sourceBadge = sourceBadge,
+                            enabled = !preview,
+                            onSeek = { target -> connection?.seekTo(target) },
+                        )
+                        Spacer(Modifier.height(22.dp))
+                        AppleMusicTransportRow(
+                            isPlaying = isPlaying,
+                            shuffleOn = shuffleOn,
+                            repeatMode = repeatMode,
+                            onToggleShuffle = { if (!preview) connection?.player?.shuffleModeEnabled = !shuffleOn },
+                            onPrevious = { if (!preview) connection?.seekToPrevious() },
+                            onPlayPause = { if (!preview) connection?.togglePlayPause() },
+                            onNext = { if (!preview) connection?.seekToNext() },
+                            onToggleRepeat = { if (!preview) connection?.player?.toggleRepeatMode() },
+                        )
+                        Spacer(Modifier.height(22.dp))
+                        AppleMusicBottomToolbar(
+                            onLyrics = { if (!preview) actions.onLyrics?.invoke() },
+                            onOutput = { if (!preview) actions.onOpenSheet?.invoke(SheetKind.Output) },
+                            onQueue = { if (!preview) actions.onQueue?.invoke() },
+                        )
+                    }
                 }
-                Column(
-                    verticalArrangement = Arrangement.Center,
+                // Landscape top corners: collapse back to mini-player (left) & rotate back to portrait (right)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
-                        .weight(0.55f)
-                        .fillMaxHeight(),
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = insets.start + 14.dp,
+                            end = insets.end + 14.dp,
+                            top = insets.top + 10.dp,
+                        ),
                 ) {
-                    AppleMusicTitleRow(
-                        title = track.title.ifBlank { "Đang phát" },
-                        artist = track.artist,
-                        isLiked = isLiked,
-                        onToggleLike = { if (!preview) connection?.service?.toggleLike() },
-                        onMenu = { if (!preview) actions.onOtherMenu() },
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    AppleMusicSeekBar(
-                        sourceBadge = sourceBadge,
+                    LiquidGlassCircleButton(
+                        icon = R.drawable.expand_more,
+                        contentDescription = "Thu gọn",
+                        size = 34.dp,
+                        iconSize = 20.dp,
                         enabled = !preview,
-                        onSeek = { target -> connection?.seekTo(target) },
+                        onClick = { actions.onClose() },
                     )
-                    Spacer(Modifier.height(22.dp))
-                    AppleMusicTransportRow(
-                        isPlaying = isPlaying,
-                        shuffleOn = shuffleOn,
-                        repeatMode = repeatMode,
-                        onToggleShuffle = { if (!preview) connection?.player?.shuffleModeEnabled = !shuffleOn },
-                        onPrevious = { if (!preview) connection?.seekToPrevious() },
-                        onPlayPause = { if (!preview) connection?.togglePlayPause() },
-                        onNext = { if (!preview) connection?.seekToNext() },
-                        onToggleRepeat = { if (!preview) connection?.player?.toggleRepeatMode() },
-                    )
-                    Spacer(Modifier.height(22.dp))
-                    AppleMusicBottomToolbar(
-                        onLyrics = { if (!preview) actions.onLyrics?.invoke() },
-                        onOutput = { if (!preview) actions.onOpenSheet?.invoke(SheetKind.Output) },
-                        onQueue = { if (!preview) actions.onQueue?.invoke() },
-                    )
+                    val turn = actions.turn
+                    if (turn != null) {
+                        LiquidGlassCircleButton(
+                            icon = R.drawable.screen_rotation,
+                            contentDescription = "Xoay dọc lại",
+                            size = 34.dp,
+                            iconSize = 17.dp,
+                            active = turn.isTurned(),
+                            enabled = !preview,
+                            onClick = { turn.toggle() },
+                        )
+                    } else {
+                        Spacer(Modifier.size(34.dp))
+                    }
                 }
             }
         } else {
@@ -488,6 +530,13 @@ private fun AppleMusicSeekBar(
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
         label = "appleSeekExpand",
     )
+    val bestPart = rememberBestPart(durationMs = durationMs, active = enabled)
+    val bestPartFraction by remember(bestPart, durationMs) {
+        derivedStateOf {
+            if (bestPart == null || durationMs <= 0L) null
+            else (bestPart.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.04f, 0.96f)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -496,6 +545,7 @@ private fun AppleMusicSeekBar(
                 .fillMaxWidth()
                 .height(24.dp)
                 .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .bestPartTrackMarker(bestPartFraction) { expandT }
                 .then(
                     if (enabled && durationMs > 0L) {
                         Modifier
@@ -578,6 +628,8 @@ private fun AppleMusicSeekBar(
             dragging = dragging,
             dragFraction = dragFraction,
             sourceBadge = sourceBadge,
+            bestPart = bestPart,
+            onJumpBestPart = { target -> if (enabled) onSeek(target) },
         )
     }
 }
@@ -607,6 +659,8 @@ private fun AppleMusicSeekTimestamps(
     dragging: Boolean,
     dragFraction: Float,
     sourceBadge: String?,
+    bestPart: BestPart?,
+    onJumpBestPart: (Long) -> Unit,
 ) {
     // Quantized to whole seconds so time labels recompose at 1 Hz instead of 15 Hz
     val shownSec by remember(progressState, durationMs, dragging, dragFraction) {
@@ -634,20 +688,33 @@ private fun AppleMusicSeekTimestamps(
             fontSize = 11.5.sp,
             color = Color.White.copy(alpha = 0.62f),
         )
-        if (!sourceBadge.isNullOrBlank()) {
-            Text(
-                text = sourceBadge,
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 10.5.sp,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.13f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            BestPartJumpChip(
+                bestPart = bestPart,
+                visible = bestPart != null && durationMs > 0L,
+                currentPositionMs = { shownPosMs },
+                onJump = onJumpBestPart,
+                compact = !sourceBadge.isNullOrBlank(),
             )
+            if (!sourceBadge.isNullOrBlank()) {
+                Text(
+                    text = sourceBadge,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.13f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
         }
         Text(
             text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",

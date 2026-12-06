@@ -167,42 +167,10 @@ fun PlayerProgressSlider(
     }
     val transport = playerConnection.uiState.transportState.collectAsState()
     val transportState = transport.value
-    val mediaId = playerConnection.mediaMetadata.collectAsState().value?.id
-    val lyricsRaw = playerConnection.currentLyrics.collectAsState(initial = null).value?.lyrics
-    val haptics = LocalHapticFeedback.current
-    val bestPart by produceState<BestPart?>(
-        BestPartDetector.cachedYouTubeBestPart(mediaId),
-        mediaId,
-        lyricsRaw,
-        durationKnown,
-        active,
-    ) {
-        val duration = progress.value.duration
-        if (mediaId.isNullOrBlank() || !durationKnown || duration < 30_000L) {
-            value = null
-            return@produceState
-        }
-        val cached = BestPartDetector.cachedYouTubeBestPart(mediaId)
-        if (cached != null) {
-            value = cached
-            return@produceState
-        }
-        // Instant offline chorus detection from synced lyrics while YouTube heatmap loads (or for SoundCloud/local)
-        val fromLyrics = withContext(Dispatchers.Default) {
-            BestPartDetector.detectChorusFromLyrics(lyricsRaw, duration)
-        }
-        if (fromLyrics != null) {
-            value = fromLyrics
-        }
-        if (active && BestPartDetector.isYouTubeVideoId(mediaId)) {
-            val fromYouTube = withContext(Dispatchers.IO) {
-                BestPartDetector.fetchYouTubeMostReplayed(mediaId, duration)
-            }
-            if (fromYouTube != null) {
-                value = fromYouTube
-            }
-        }
-    }
+    val bestPart = rememberBestPart(
+        durationMs = if (durationKnown) progress.value.duration else 0L,
+        active = active,
+    )
     val bestPartFraction by remember(bestPart, durationKnown) {
         derivedStateOf {
             val bp = bestPart
@@ -306,24 +274,7 @@ fun PlayerProgressSlider(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .drawWithContent {
-                            drawContent()
-                            val frac = bestPartFraction ?: return@drawWithContent
-                            val cx = size.width * frac
-                            val cy = size.height / 2f
-                            val haloRadius = (5.5.dp + 1.5.dp * expand.value).toPx()
-                            val coreRadius = (2.6.dp + 0.8.dp * expand.value).toPx()
-                            drawCircle(
-                                color = BestPartGold.copy(alpha = 0.36f),
-                                radius = haloRadius,
-                                center = Offset(cx, cy),
-                            )
-                            drawCircle(
-                                color = BestPartCore,
-                                radius = coreRadius,
-                                center = Offset(cx, cy),
-                            )
-                        },
+                        .bestPartTrackMarker(bestPartFraction) { expand.value },
                 ) {
                     com.mochyy.mochymusic.ui.component.SeekBarTrack(
                         style = seekBarStyle,
@@ -380,57 +331,17 @@ fun PlayerProgressSlider(
                 TimeText(text = elapsedText, style = timeStyle, color = timeColor)
             }
         }
-        val showBestPartChip = bestPart != null && durationKnown && failureLabel == null && !showLoading
-        AnimatedVisibility(
-            visible = showBestPartChip,
-            enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 460f), initialScale = 0.85f),
-            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
+        BestPartJumpChip(
+            bestPart = bestPart,
+            visible = bestPart != null && durationKnown && failureLabel == null && !showLoading,
+            currentPositionMs = { sliderPosition ?: pendingSeek ?: progress.value.position },
+            onJump = { targetMs ->
+                playerConnection.seekTo(targetMs)
+                pendingSeek = targetMs
+                sliderState.value = targetMs.toFloat()
+            },
             modifier = Modifier.padding(horizontal = 6.dp),
-        ) {
-            bestPart?.let { bp ->
-                val inBestPart by remember(bp) {
-                    derivedStateOf {
-                        val pos = sliderPosition ?: pendingSeek ?: progress.value.position
-                        pos in (bp.positionMs - 1_500L)..(bp.positionMs + 25_000L)
-                    }
-                }
-                val pillShape = RoundedCornerShape(50)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .bounceClick(pressedScale = 0.88f)
-                        .clip(pillShape)
-                        .background(
-                            BestPartGold.copy(alpha = if (inBestPart) 0.24f else 0.14f),
-                            pillShape,
-                        )
-                        .border(
-                            width = 0.75.dp,
-                            brush = Brush.verticalGradient(
-                                0f to BestPartCore.copy(alpha = if (inBestPart) 0.72f else 0.45f),
-                                1f to BestPartGold.copy(alpha = if (inBestPart) 0.34f else 0.18f),
-                            ),
-                            shape = pillShape,
-                        )
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            playerConnection.seekTo(bp.positionMs)
-                            pendingSeek = bp.positionMs
-                            sliderState.value = bp.positionMs.toFloat()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "\u2726 Đoạn hay nhất · ${makeTimeString(bp.positionMs)}",
-                        color = if (inBestPart) BestPartCore else Color.White.copy(alpha = 0.90f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+        )
         TimeText(
             text = endText,
             style = timeStyle,
@@ -661,3 +572,130 @@ private fun LoadingLabel(style: TextStyle, color: Color) {
 
 private val BestPartGold = Color(0xFFFFD66B)
 private val BestPartCore = Color(0xFFFFF8DC)
+
+@Composable
+internal fun rememberBestPart(durationMs: Long, active: Boolean): BestPart? {
+    val playerConnection = LocalPlayerConnection.current
+    val mediaId = playerConnection?.mediaMetadata?.collectAsState()?.value?.id
+    val lyricsRaw = playerConnection?.currentLyrics?.collectAsState(initial = null)?.value?.lyrics
+    val durationKnown = durationMs >= 30_000L
+
+    val bestPart by produceState<BestPart?>(
+        BestPartDetector.cachedYouTubeBestPart(mediaId),
+        mediaId,
+        lyricsRaw,
+        durationKnown,
+        active,
+    ) {
+        if (mediaId.isNullOrBlank() || !durationKnown) {
+            value = null
+            return@produceState
+        }
+        val cached = BestPartDetector.cachedYouTubeBestPart(mediaId)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        val fromLyrics = withContext(Dispatchers.Default) {
+            BestPartDetector.detectChorusFromLyrics(lyricsRaw, durationMs)
+        }
+        if (fromLyrics != null) {
+            value = fromLyrics
+        }
+        if (active && BestPartDetector.isYouTubeVideoId(mediaId)) {
+            val fromYouTube = withContext(Dispatchers.IO) {
+                BestPartDetector.fetchYouTubeMostReplayed(mediaId, durationMs)
+            }
+            if (fromYouTube != null) {
+                value = fromYouTube
+            }
+        }
+    }
+    return bestPart
+}
+
+internal fun Modifier.bestPartTrackMarker(
+    fraction: Float?,
+    expand: () -> Float = { 0f },
+): Modifier = drawWithContent {
+    drawContent()
+    val frac = fraction ?: return@drawWithContent
+    val cx = size.width * frac
+    val cy = size.height / 2f
+    val ex = expand().coerceIn(0f, 1f)
+    drawCircle(
+        color = BestPartGold.copy(alpha = 0.36f),
+        radius = (5.5.dp + 1.5.dp * ex).toPx(),
+        center = Offset(cx, cy),
+    )
+    drawCircle(
+        color = BestPartCore,
+        radius = (2.6.dp + 0.8.dp * ex).toPx(),
+        center = Offset(cx, cy),
+    )
+}
+
+@Composable
+internal fun BestPartJumpChip(
+    bestPart: BestPart?,
+    visible: Boolean,
+    currentPositionMs: () -> Long,
+    onJump: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val haptics = LocalHapticFeedback.current
+    AnimatedVisibility(
+        visible = visible && bestPart != null,
+        enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 460f), initialScale = 0.85f),
+        exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
+        modifier = modifier,
+    ) {
+        bestPart?.let { bp ->
+            val inBestPart by remember(bp) {
+                derivedStateOf {
+                    val pos = currentPositionMs()
+                    pos in (bp.positionMs - 1_500L)..(bp.positionMs + 25_000L)
+                }
+            }
+            val pillShape = RoundedCornerShape(50)
+            val label = if (compact) {
+                "\u2726 Hay nhất · ${makeTimeString(bp.positionMs)}"
+            } else {
+                "\u2726 Đoạn hay nhất · ${makeTimeString(bp.positionMs)}"
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .bounceClick(pressedScale = 0.88f)
+                    .clip(pillShape)
+                    .background(
+                        BestPartGold.copy(alpha = if (inBestPart) 0.24f else 0.14f),
+                        pillShape,
+                    )
+                    .border(
+                        width = 0.75.dp,
+                        brush = Brush.verticalGradient(
+                            0f to BestPartCore.copy(alpha = if (inBestPart) 0.72f else 0.45f),
+                            1f to BestPartGold.copy(alpha = if (inBestPart) 0.34f else 0.18f),
+                        ),
+                        shape = pillShape,
+                    )
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onJump(bp.positionMs)
+                    }
+                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = label,
+                    color = if (inBestPart) BestPartCore else Color.White.copy(alpha = 0.90f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

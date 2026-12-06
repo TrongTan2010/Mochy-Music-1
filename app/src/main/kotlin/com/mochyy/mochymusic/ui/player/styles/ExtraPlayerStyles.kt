@@ -7,6 +7,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import com.mochyy.mochymusic.ui.component.bounceClick
+import com.mochyy.mochymusic.ui.player.BestPart
+import com.mochyy.mochymusic.ui.player.BestPartJumpChip
+import com.mochyy.mochymusic.ui.player.bestPartTrackMarker
+import com.mochyy.mochymusic.ui.player.rememberBestPart
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -1055,6 +1059,13 @@ private fun SharedCapsuleSeekBar(
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
         label = "sharedSeekExpand",
     )
+    val bestPart = rememberBestPart(durationMs = durationMs, active = enabled)
+    val bestPartFraction by remember(bestPart, durationMs) {
+        derivedStateOf {
+            if (bestPart == null || durationMs <= 0L) null
+            else (bestPart.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.04f, 0.96f)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -1063,6 +1074,7 @@ private fun SharedCapsuleSeekBar(
                 .fillMaxWidth()
                 .height(22.dp)
                 .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .bestPartTrackMarker(bestPartFraction) { expandT }
                 .then(
                     if (enabled && durationMs > 0L) {
                         Modifier
@@ -1147,6 +1159,8 @@ private fun SharedCapsuleSeekBar(
             durationMs = durationMs,
             dragging = dragging,
             dragFraction = dragFraction,
+            bestPart = bestPart,
+            onJumpBestPart = { target -> if (enabled) onSeek(target) },
         )
     }
 }
@@ -1181,6 +1195,8 @@ private fun SharedCapsuleSeekTimestamps(
     durationMs: Long,
     dragging: Boolean,
     dragFraction: Float,
+    bestPart: BestPart?,
+    onJumpBestPart: (Long) -> Unit,
 ) {
     val shownSec by remember(progressState, durationMs, dragging, dragFraction) {
         derivedStateOf {
@@ -1196,6 +1212,7 @@ private fun SharedCapsuleSeekTimestamps(
     val remainingMs = (durationMs - shownPosMs).coerceAtLeast(0L)
 
     Row(
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1204,6 +1221,13 @@ private fun SharedCapsuleSeekTimestamps(
             fontFamily = InterFontFamily,
             fontSize = 11.sp,
             color = Color.White.copy(alpha = 0.6f),
+        )
+        BestPartJumpChip(
+            bestPart = bestPart,
+            visible = bestPart != null && durationMs > 0L,
+            currentPositionMs = { shownPosMs },
+            onJump = onJumpBestPart,
+            modifier = Modifier.padding(horizontal = 6.dp),
         )
         Text(
             text = if (durationMs > 0L) "-${makeTimeString(remainingMs)}" else "0:00",
