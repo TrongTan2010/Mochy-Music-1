@@ -1512,42 +1512,6 @@ fun HomeScreen(
 
                 // nothing but bones while the launch intro plays; the rows reveal once it lands
                 if (!launchHold) {
-                    item(key = "home_glass_search_bar", contentType = "search_bar") {
-                        val searchPillShape = RoundedCornerShape(50)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = HomeContentInset)
-                                .padding(top = 6.dp, bottom = 22.dp)
-                                .height(46.dp)
-                                .bounceClick(pressedScale = 0.96f)
-                                .clip(searchPillShape)
-                                .background(com.mochyy.mochymusic.ui.component.LiquidGlassCardFillBrush, searchPillShape)
-                                .border(1.dp, com.mochyy.mochymusic.ui.component.LiquidGlassCardRimBrush, searchPillShape)
-                                .clickable { navController.navigateToTab(Screens.Search.route) }
-                                .padding(horizontal = 16.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.search_outline),
-                                contentDescription = stringResource(R.string.search),
-                                tint = Color.White.copy(alpha = 0.76f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Tìm bài hát, nghệ sĩ, playlist...",
-                                style = TextStyle(
-                                    fontFamily = InterFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 14.sp,
-                                ),
-                                color = Color.White.copy(alpha = 0.56f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
                     item(key = "home_soundcloud_shelf", contentType = "soundcloud_shelf") {
                         HomeSoundCloudShelf(
                             isPlayingNow = isPlayingNow,

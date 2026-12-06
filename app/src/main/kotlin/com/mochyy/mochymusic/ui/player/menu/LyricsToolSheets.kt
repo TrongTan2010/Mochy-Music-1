@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,11 +86,23 @@ import com.mochyy.mochymusic.ui.component.AppSwitch
 import com.mochyy.mochymusic.ui.component.SheetIcon
 import com.mochyy.mochymusic.ui.component.TopToaster
 import com.mochyy.mochymusic.ui.menu.songedit.LyricsFileBox
+import com.mochyy.mochymusic.utils.AppProxy
+import com.mochyy.mochymusic.utils.OfflineMode
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 
@@ -538,6 +551,42 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
     var pickingSource by remember { mutableStateOf(false) }
     var showAiConfig by remember { mutableStateOf(false) }
     var revealKey by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var onlineModels by remember(aiProvider) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var loadingModels by remember(aiProvider) { mutableStateOf(false) }
+    var modelsStatus by remember(aiProvider) { mutableStateOf<String?>(null) }
+
+    fun loadOnlineModels() {
+        if (loadingModels || aiProvider == "Google" || aiProvider == "DeepL") return
+        if (OfflineMode.isOn) {
+            modelsStatus = "Đang ở chế độ ngoại tuyến"
+            return
+        }
+        if (aiProvider != "OpenRouter" && openRouterKey.isBlank()) {
+            modelsStatus = "Nhập $aiProvider API key trước để tải danh sách model"
+            return
+        }
+        loadingModels = true
+        modelsStatus = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                fetchOnlineModelsForProvider(aiProvider, openRouterKey, openRouterBaseUrl)
+            }
+            loadingModels = false
+            result.onSuccess { list ->
+                onlineModels = list
+                modelsStatus = if (list.isEmpty()) "Không tìm thấy model phù hợp" else "Đã tải ${list.size} model từ mạng"
+            }.onFailure { err ->
+                modelsStatus = "Lỗi tải model: ${err.message ?: "không rõ"}"
+            }
+        }
+    }
+
+    LaunchedEffect(showAiConfig, aiProvider) {
+        if (showAiConfig && aiProvider == "OpenRouter" && onlineModels.isEmpty() && !OfflineMode.isOn) {
+            loadOnlineModels()
+        }
+    }
 
     val status by LyricsTranslationHelper.status.collectAsState()
     val translationOn by LyricsTranslationHelper.translationOn.collectAsState()
@@ -746,7 +795,77 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                                 value = openRouterModel,
                                 placeholder = defaultModelForProvider(aiProvider).ifBlank { "ví dụ: gemini-2.5-flash" },
                                 onValueChange = { setOpenRouterModel(it.trim()) },
+                                trailing = {
+                                    Text(
+                                        text = if (loadingModels) "Đang tải..." else "Tải từ mạng",
+                                        color = Color(0xFF9BD5FF),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.09f))
+                                            .clickable(enabled = !loadingModels) { loadOnlineModels() }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    )
+                                },
                             )
+                            modelsStatus?.let { msg ->
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = msg,
+                                    color = if (msg.startsWith("Lỗi")) Color(0xFFFF8A8A) else Color(0xFF9A9A9A),
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val allModels = if (onlineModels.isNotEmpty()) onlineModels else presetModelsForProvider(aiProvider)
+                            val query = openRouterModel.trim()
+                            val displayedModels = remember(allModels, query) {
+                                if (onlineModels.isEmpty() || query.isBlank()) {
+                                    allModels.take(40)
+                                } else {
+                                    val filtered = allModels.filter { (id, label) ->
+                                        id.contains(query, ignoreCase = true) || label.contains(query, ignoreCase = true)
+                                    }
+                                    (if (filtered.isNotEmpty()) filtered else allModels).take(40)
+                                }
+                            }
+                            if (displayedModels.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(7.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                ) {
+                                    displayedModels.forEach { (modelId, modelLabel) ->
+                                        val isChosen = openRouterModel.equals(modelId, ignoreCase = true) ||
+                                            (openRouterModel.isBlank() && modelId == defaultModelForProvider(aiProvider))
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (isChosen) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                                                .border(
+                                                    width = 0.75.dp,
+                                                    color = if (isChosen) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
+                                                    shape = RoundedCornerShape(50),
+                                                )
+                                                .clickable { setOpenRouterModel(modelId) }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = modelLabel,
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         if (aiProvider == "Custom") {
@@ -1116,5 +1235,117 @@ private fun AiConfigField(
                 trailing()
             }
         }
+    }
+}
+
+private fun presetModelsForProvider(provider: String): List<Pair<String, String>> = when (provider) {
+    "Gemini" -> listOf(
+        "gemini-2.5-flash" to "Gemini 2.5 Flash",
+        "gemini-2.5-flash-lite" to "Gemini 2.5 Flash-Lite",
+        "gemini-2.5-pro" to "Gemini 2.5 Pro",
+        "gemini-2.0-flash" to "Gemini 2.0 Flash",
+    )
+    "OpenRouter" -> listOf(
+        "google/gemini-2.5-flash" to "Gemini 2.5 Flash",
+        "google/gemini-2.0-flash-exp:free" to "Gemini 2.0 (Free)",
+        "deepseek/deepseek-chat-v3-0324:free" to "DeepSeek V3 (Free)",
+        "meta-llama/llama-3.3-70b-instruct:free" to "Llama 3.3 70B (Free)",
+        "qwen/qwen-2.5-72b-instruct:free" to "Qwen 2.5 72B (Free)",
+        "openai/gpt-4o-mini" to "GPT-4o mini",
+        "anthropic/claude-3.5-haiku" to "Claude 3.5 Haiku",
+    )
+    "OpenAI" -> listOf(
+        "gpt-4o-mini" to "GPT-4o mini",
+        "gpt-4.1-mini" to "GPT-4.1 mini",
+        "gpt-4.1-nano" to "GPT-4.1 nano",
+        "gpt-4o" to "GPT-4o",
+    )
+    "Mistral" -> listOf(
+        "mistral-small-latest" to "Mistral Small",
+        "mistral-large-latest" to "Mistral Large",
+        "open-mistral-nemo" to "Mistral Nemo",
+    )
+    "Custom" -> listOf(
+        "gemini-2.5-flash" to "Gemini 2.5 Flash",
+        "gpt-4o-mini" to "GPT-4o mini",
+        "deepseek-chat" to "DeepSeek Chat",
+        "qwen-plus" to "Qwen Plus",
+    )
+    else -> emptyList()
+}
+
+private val aiModelsJson = Json { ignoreUnknownKeys = true }
+private val aiModelsClient by lazy {
+    AppProxy.sharedClient.newBuilder()
+        .callTimeout(8, TimeUnit.SECONDS)
+        .build()
+}
+
+private fun modelsEndpointForProvider(provider: String, customBaseUrl: String): String? = when (provider) {
+    "OpenRouter" -> "https://openrouter.ai/api/v1/models"
+    "Gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/models"
+    "OpenAI" -> "https://api.openai.com/v1/models"
+    "Mistral" -> "https://api.mistral.ai/v1/models"
+    "Custom" -> {
+        val base = customBaseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
+        if (base.startsWith("https://")) "$base/models" else null
+    }
+    else -> null
+}
+
+private fun fetchOnlineModelsForProvider(
+    provider: String,
+    apiKey: String,
+    customBaseUrl: String,
+): Result<List<Pair<String, String>>> = runCatching {
+    val urlStr = modelsEndpointForProvider(provider, customBaseUrl)
+        ?: throw IllegalArgumentException("URL không hợp lệ (cần HTTPS)")
+    val httpUrl = urlStr.toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("URL không hợp lệ")
+    if (!httpUrl.isHttps) throw IllegalArgumentException("Chỉ hỗ trợ HTTPS")
+
+    val req = Request.Builder()
+        .url(httpUrl)
+        .apply {
+            if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        .get()
+        .build()
+
+    val body = aiModelsClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+        resp.body?.string().orEmpty()
+    }
+
+    val root = aiModelsJson.parseToJsonElement(body).jsonObject
+    val items = root["data"]?.jsonArray ?: root["models"]?.jsonArray
+        ?: return@runCatching emptyList()
+
+    val parsed = items.mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        val rawId = obj["id"]?.jsonPrimitive?.contentOrNull
+            ?: obj["name"]?.jsonPrimitive?.contentOrNull
+            ?: return@mapNotNull null
+        val cleanId = rawId.removePrefix("models/").trim()
+        if (cleanId.isBlank()) return@mapNotNull null
+        val displayName = obj["name"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && !it.startsWith("models/") }
+            ?: cleanId
+        cleanId to displayName
+    }.distinctBy { it.first }
+
+    when (provider) {
+        "OpenAI" -> parsed.filter { (id, _) ->
+            id.startsWith("gpt-") || id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4")
+        }.sortedBy { it.first }
+        "Gemini" -> parsed.filter { (id, _) ->
+            id.contains("gemini", ignoreCase = true) && !id.contains("embedding", ignoreCase = true)
+        }.sortedByDescending { it.first }
+        "OpenRouter" -> {
+            val free = parsed.filter { it.first.endsWith(":free") }
+            val paid = parsed.filterNot { it.first.endsWith(":free") }
+            free + paid
+        }
+        else -> parsed
     }
 }
