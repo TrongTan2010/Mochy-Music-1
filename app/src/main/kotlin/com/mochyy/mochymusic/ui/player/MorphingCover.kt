@@ -24,7 +24,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
@@ -265,7 +268,7 @@ internal val LyricsHeaderArtSize = 60.dp
 internal val LyricsHeaderArtX = 36.dp
 internal val LyricsHeaderArtTopFromStatusBar = 28.dp
 
-private val SquaredCoverCornerRadius = 22.dp
+private val SquaredCoverCornerRadius = 26.dp
 
 // room between two squared cards while they swipe, so one card leaves whole before the next arrives
 private val SquaredCardGap = 20.dp
@@ -966,9 +969,9 @@ fun MorphingCover(
                             val liftT = ((animatedPauseScaleState.value - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
                                 (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
                                 .coerceIn(0f, 1.2f)
-                            shadowElevation = (10.dp + 16.dp * liftT).toPx() * p
-                            ambientShadowColor = Color.Black.copy(alpha = 0.55f)
-                            spotShadowColor = Color.Black.copy(alpha = 0.68f)
+                            shadowElevation = (14.dp + 24.dp * liftT).toPx() * p
+                            ambientShadowColor = Color.Black.copy(alpha = 0.58f)
+                            spotShadowColor = Color.Black.copy(alpha = 0.72f)
                         }
                         val spinWeight = if (miniSpinCover && !isVideoActive) (1f - p / 0.14f).coerceIn(0f, 1f) else 0f
                         if (spinWeight > 0.001f) {
@@ -1005,6 +1008,28 @@ fun MorphingCover(
                         val base = lerp(miniThumbRadius, expandedRadius, coverGrowth(p, endpointsPx.growLate))
                         artShape.radius = lerp(base, LyricsHeaderCornerRadius, lyricsProgressProvider())
                         shape = artShape
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        if (coverStyle == PlayerCoverStyle.SQUARED && !isDiscStyle && !isEdgeToEdge && !alternateStyle) {
+                            val rimAlpha = (progressProvider() * (1f - lyricsProgressProvider())).coerceIn(0f, 1f)
+                            if (rimAlpha > 0.05f) {
+                                val strokePx = 1.dp.toPx()
+                                val half = strokePx / 2f
+                                val r = (artShape.radius.toPx() - half).coerceAtLeast(0f)
+                                drawRoundRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.White.copy(alpha = 0.42f * rimAlpha),
+                                        0.38f to Color.White.copy(alpha = 0.08f * rimAlpha),
+                                        1f to Color.White.copy(alpha = 0.20f * rimAlpha),
+                                    ),
+                                    topLeft = Offset(half, half),
+                                    size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+                                    cornerRadius = CornerRadius(r, r),
+                                    style = Stroke(strokePx),
+                                )
+                            }
+                        }
                     }
                     .then(
 

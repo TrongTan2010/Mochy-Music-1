@@ -39,8 +39,8 @@ import com.mochyy.mochymusic.ui.utils.AppMotion
 import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import kotlinx.coroutines.launch
 
-/** the pressed row from the Figma: #1E1E1E on the black pages, and the same lift on any darker colour */
-val HighlightColor = Color.White.copy(alpha = 0.12f)
+/** Luminous soft touch wash on pressed cards and rows */
+val HighlightColor = Color.White.copy(alpha = 0.14f)
 
 /**
  * a soft rounded box that fades in behind whatever is pressed, in place of material's square
@@ -81,6 +81,7 @@ private class RoundedHighlightNode(
     private val color: Color,
 ) : Modifier.Node(), DrawModifierNode {
     private val strength = Animatable(0f)
+    private val pressScale = Animatable(1f)
     private var isFocused = false
 
     override fun onAttach() {
@@ -98,11 +99,24 @@ private class RoundedHighlightNode(
                 }
                 if (presses.isNotEmpty() || isFocused) {
                     launch { strength.animateTo(1f, tween(55, easing = MochyMotionTokens.EaseOut)) }
+                    if (presses.isNotEmpty() && !isFocused && !AppMotion.isReducedMotion) {
+                        launch { pressScale.animateTo(0.945f, MochyMotionTokens.TactilePressSpring) }
+                    }
                 } else {
                     launch {
                         // a quick tap lets go before the box has shown at all, so flash it first
-                        if (strength.value < 0.85f) strength.animateTo(1f, tween(50, easing = MochyMotionTokens.EaseOut))
+                        if (strength.value < 0.85f) strength.animateTo(1f, tween(45, easing = MochyMotionTokens.EaseOut))
                         strength.animateTo(0f, tween(240, easing = MochyMotionTokens.EaseOut))
+                    }
+                    if (!AppMotion.isReducedMotion) {
+                        launch {
+                            if (pressScale.value > 0.965f) {
+                                pressScale.animateTo(0.945f, tween(40, easing = MochyMotionTokens.EaseOut))
+                            }
+                            pressScale.animateTo(1f, MochyMotionTokens.TactileBounceSpring)
+                        }
+                    } else if (pressScale.value != 1f) {
+                        launch { pressScale.snapTo(1f) }
                     }
                 }
             }
@@ -111,38 +125,40 @@ private class RoundedHighlightNode(
 
     override fun ContentDrawScope.draw() {
         val s = strength.value
-        if (s <= 0f) {
+        val sc = if (!isFocused && !AppMotion.isReducedMotion) pressScale.value else 1f
+        if (s <= 0f && sc == 1f) {
             drawContent()
             return
         }
-        val pressScale = if (!isFocused && !AppMotion.isReducedMotion) 1f - 0.022f * s else 1f
-        scale(pressScale) {
-            val dx = spillX.toPx()
-            val dy = spillY.toPx()
-            val topLeft = Offset(-dx, -dy)
-            val rectSize = Size(size.width + dx * 2f, size.height + dy * 2f)
-            val radius = CornerRadius(cornerRadius.toPx())
-            drawRoundRect(
-                color = color.copy(alpha = color.alpha * s),
-                topLeft = topLeft,
-                size = rectSize,
-                cornerRadius = radius,
-            )
-            // subtle top-lit luminous rim on press (GPU-only, zero blur pass)
-            val strokePx = MochyMotionTokens.LiquidGlassSpecularBorderWidth.toPx()
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.24f * s),
-                    0.45f to Color.White.copy(alpha = 0.06f * s),
-                    1f to Color.White.copy(alpha = 0.03f * s),
-                    startY = topLeft.y,
-                    endY = topLeft.y + rectSize.height,
-                ),
-                topLeft = topLeft,
-                size = rectSize,
-                cornerRadius = radius,
-                style = Stroke(strokePx),
-            )
+        scale(sc) {
+            if (s > 0f) {
+                val dx = spillX.toPx()
+                val dy = spillY.toPx()
+                val topLeft = Offset(-dx, -dy)
+                val rectSize = Size(size.width + dx * 2f, size.height + dy * 2f)
+                val radius = CornerRadius(cornerRadius.toPx())
+                drawRoundRect(
+                    color = color.copy(alpha = color.alpha * s),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = radius,
+                )
+                // crisp top-lit luminous rim on press (GPU-only, zero blur pass)
+                val strokePx = 1.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.38f * s),
+                        0.45f to Color.White.copy(alpha = 0.08f * s),
+                        1f to Color.White.copy(alpha = 0.12f * s),
+                        startY = topLeft.y,
+                        endY = topLeft.y + rectSize.height,
+                    ),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = radius,
+                    style = Stroke(strokePx),
+                )
+            }
             this@draw.drawContent()
         }
     }

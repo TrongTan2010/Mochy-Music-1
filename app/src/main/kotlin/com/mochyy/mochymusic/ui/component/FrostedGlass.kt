@@ -38,16 +38,16 @@ import com.mochyy.mochymusic.utils.rememberPreference
  * rim and inner sheen, and a deeper floating shadow beneath both capsules.
  */
 
-/** How much of the chrome colour covers the blurred app. */
-private const val FrostTintAlpha = 0.68f
+/** How much of the chrome colour covers the blurred app (crystal-clear iOS 26 / ColorOS 17 glass). */
+private const val FrostTintAlpha = 0.50f
 
 /** Minimum dark translucent tint alpha when blur is unavailable (API < 31 or blur off) so text keeps >= 4.5:1 WCAG contrast. */
-private const val FallbackHighContrastAlpha = 0.88f
+private const val FallbackHighContrastAlpha = 0.86f
 
-/** Specular rim thickness (0.75.dp) for floating Liquid Glass capsules, with a single cached Stroke per density. */
-private val ChromeOutlineWidth = MochyMotionTokens.LiquidGlassSpecularBorderWidth
+/** Specular rim thickness (1.dp) for floating Liquid Glass capsules, with a single cached Stroke per density. */
+private val ChromeOutlineWidth = 1.dp
 private var cachedOutlineWidthPx = -1f
-private var cachedOutlineStroke = Stroke(2.25f)
+private var cachedOutlineStroke = Stroke(3f)
 private fun chromeOutlineStrokeFor(widthPx: Float): Stroke {
     if (widthPx != cachedOutlineWidthPx) {
         cachedOutlineWidthPx = widthPx
@@ -56,24 +56,24 @@ private fun chromeOutlineStrokeFor(widthPx: Float): Stroke {
     return cachedOutlineStroke
 }
 private val ChromeOutlineBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.38f),
-    0.45f to Color.White.copy(alpha = 0.10f),
-    1f to Color.White.copy(alpha = 0.22f),
+    0f to Color.White.copy(alpha = 0.60f),
+    0.42f to Color.White.copy(alpha = 0.14f),
+    1f to Color.White.copy(alpha = 0.32f),
 )
 
 /** Inner top specular refraction sheen across the curved Liquid Glass surface. */
 private val LiquidGlassSheenBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.13f),
-    0.38f to Color.Transparent,
-    0.84f to Color.Transparent,
-    1f to Color.White.copy(alpha = 0.05f),
+    0f to Color.White.copy(alpha = 0.20f),
+    0.34f to Color.Transparent,
+    0.82f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.07f),
 )
 
 /** Lifts the floating Liquid Glass dock and mini-player capsules off the page. */
-val ChromeShadow = Shadow(radius = 16.dp, color = Color.Black.copy(alpha = 0.30f), spread = 1.dp)
+val ChromeShadow = Shadow(radius = 22.dp, color = Color.Black.copy(alpha = 0.42f), spread = 2.dp)
 
 /** The lit tab's pill in the nav bar, and the round press behind the mini player's buttons. */
-val ChromeHighlightColor = Color.White.copy(alpha = 0.13f)
+val ChromeHighlightColor = Color.White.copy(alpha = 0.18f)
 
 /**
  * A faint grain over the glass. A dark blur only has a few shades to work with, so without it the

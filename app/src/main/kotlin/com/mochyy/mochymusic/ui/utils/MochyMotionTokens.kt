@@ -30,17 +30,17 @@ object MochyMotionTokens {
     /** Authentic iOS sheet & push-navigation curve. */
     val EaseSheet: CubicBezierEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
-    /** Critically damped Apple + ColorOS 17 parallel page transition spring: zero overshoot, silky 120Hz settle. */
+    /** Expressive Apple + ColorOS 17 parallel page transition spring: tactile glide, silky 120Hz settle. */
     val NavPushSpring: SpringSpec<IntOffset> = spring(
-        dampingRatio = 1.0f,
-        stiffness = 420f,
+        dampingRatio = 0.92f,
+        stiffness = 380f,
         visibilityThreshold = IntOffset(1, 1),
     )
 
-    /** Synchronized critically damped depth & scale spring for outgoing/returning pages. */
+    /** Synchronized depth & scale spring for outgoing/returning pages. */
     val NavDepthSpring: SpringSpec<Float> = spring(
-        dampingRatio = 1.0f,
-        stiffness = 400f,
+        dampingRatio = 0.96f,
+        stiffness = 360f,
         visibilityThreshold = 0.0005f,
     )
 
@@ -72,23 +72,23 @@ object MochyMotionTokens {
         visibilityThreshold = 0.15.dp,
     )
 
-    /** Full-player album art play/pause breathing spring (1.05f playing <-> 0.94f paused). */
+    /** Full-player album art play/pause breathing spring (1.06f playing <-> 0.89f paused). */
     val ArtworkBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.78f,
-        stiffness = 280f,
+        dampingRatio = 0.72f,
+        stiffness = 260f,
     )
 
     /** Tactile button press-down spring: instant, interruptible, zero wobble. */
     val TactilePressSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.96f,
-        stiffness = 700f,
+        dampingRatio = 0.94f,
+        stiffness = 720f,
         visibilityThreshold = 0.001f,
     )
 
-    /** Lively tactile release rebound for bounceClick() buttons. */
+    /** Lively tactile release rebound for bounceClick() buttons and cards. */
     val TactileBounceSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.76f,
-        stiffness = 460f,
+        dampingRatio = 0.68f,
+        stiffness = 480f,
         visibilityThreshold = 0.001f,
     )
 
@@ -148,10 +148,10 @@ object MochyMotionTokens {
     /** Standard ordinary UI transition cap (< 300ms). */
     const val StandardUiTransitionMillis: Int = 220
 
-    const val ArtworkPlayingScale: Float = 1.05f
-    const val ArtworkPausedScale: Float = 0.94f
+    const val ArtworkPlayingScale: Float = 1.06f
+    const val ArtworkPausedScale: Float = 0.89f
 
-    const val TactilePressedScale: Float = 0.90f
+    const val TactilePressedScale: Float = 0.88f
 
     /** Popups and floating sheets never animate from scale(0f); they begin at 0.96f + alpha 0f. */
     const val PopupInitialScale: Float = 0.96f

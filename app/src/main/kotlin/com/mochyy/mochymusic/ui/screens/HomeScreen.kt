@@ -153,6 +153,7 @@ import com.mochyy.mochymusic.ui.component.HomeCompactTopBones
 import com.mochyy.mochymusic.ui.component.HomeCoverCard
 import com.mochyy.mochymusic.ui.component.HomeHopInCard
 import com.mochyy.mochymusic.ui.component.HomeTopGlow
+import com.mochyy.mochymusic.ui.component.bounceClick
 import com.mochyy.mochymusic.ui.component.homeRowHeight
 import com.mochyy.mochymusic.ui.component.HomeSectionBones
 import com.mochyy.mochymusic.ui.component.HeroCarouselBones
@@ -1370,6 +1371,31 @@ fun HomeScreen(
                     )
             ) {
                 val backgroundColor = Color.Black
+                val ambientCovers = remember(
+                    mediaMetadataState.value?.thumbnailUrl,
+                    lastPlayedSong?.thumbnailUrl,
+                    startListeningSongs,
+                    launchHold,
+                ) {
+                    if (launchHold) {
+                        emptyList()
+                    } else {
+                        listOfNotNull(
+                            mediaMetadataState.value?.thumbnailUrl,
+                            lastPlayedSong?.thumbnailUrl,
+                            startListeningSongs.firstOrNull()?.thumbnailUrl,
+                            startListeningSongs.getOrNull(1)?.thumbnailUrl,
+                        ).distinct().take(2)
+                    }
+                }
+                if (ambientCovers.isNotEmpty()) {
+                    HomeTopGlow(
+                        coverUrls = ambientCovers,
+                        depth = 360.dp,
+                        visibility = { (0.56f - heroScrollProgress * 0.24f).coerceIn(0.24f, 0.56f) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 CompositionLocalProvider(
                     com.mochyy.mochymusic.ui.component.LocalGridItemPadding provides 0.dp
                 ) {
@@ -1907,7 +1933,7 @@ fun HomeScreen(
                                 fontFamily = InterFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 30.sp,
-                                letterSpacing = (-0.04).em,
+                                letterSpacing = (-0.025).em,
                             ),
                             color = Color.White,
                             maxLines = 1,
@@ -1930,9 +1956,19 @@ fun HomeScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
+                                .bounceClick(pressedScale = 0.88f)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.10f))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(
+                                    width = 0.75.dp,
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.White.copy(alpha = 0.42f),
+                                        0.5f to Color.White.copy(alpha = 0.10f),
+                                        1f to Color.White.copy(alpha = 0.20f),
+                                    ),
+                                    shape = CircleShape,
+                                )
                                 .clickable {
                                     navController.navigate(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudRoute)
                                 },

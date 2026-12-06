@@ -182,12 +182,12 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     val pillSize = Size(rect.width, rect.height)
     val cr = CornerRadius(pillSize.height / 2f)
 
-    // 1. Neutral iOS 26 crystal frosted glass interior (clean translucent white, never muddy red)
+    // 1. Neutral iOS 26 / ColorOS 17 crystal frosted glass interior
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (0.19f + 0.14f * energy).coerceAtMost(0.38f)),
-            0.46f to Color.White.copy(alpha = (0.10f + 0.06f * energy).coerceAtMost(0.20f)),
-            1f to Color.White.copy(alpha = (0.13f + 0.08f * energy).coerceAtMost(0.26f)),
+            0f to Color.White.copy(alpha = (0.26f + 0.16f * energy).coerceAtMost(0.46f)),
+            0.46f to Color.White.copy(alpha = (0.13f + 0.08f * energy).coerceAtMost(0.25f)),
+            1f to Color.White.copy(alpha = (0.17f + 0.10f * energy).coerceAtMost(0.32f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),
@@ -197,32 +197,31 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
         alpha = shown,
     )
 
-    // 2. Subtle inner top caustic sheen when the glass droplet is lifted under a finger
-    if (lift > 0.02f) {
-        drawRoundRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = (0.18f * lift).coerceAtMost(0.22f)),
-                    Color.Transparent,
-                ),
-                center = Offset(topLeft.x + pillSize.width * 0.5f, topLeft.y + pillSize.height * 0.22f),
-                radius = pillSize.width * 0.65f,
+    // 2. Inner top caustic sheen (softly visible at rest, intensifies when lifted under a finger)
+    val causticAlpha = (0.09f + 0.20f * lift).coerceAtMost(0.28f)
+    drawRoundRect(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = causticAlpha),
+                Color.Transparent,
             ),
-            topLeft = topLeft,
-            size = pillSize,
-            cornerRadius = cr,
-            alpha = shown,
-        )
-    }
+            center = Offset(topLeft.x + pillSize.width * 0.5f, topLeft.y + pillSize.height * 0.22f),
+            radius = pillSize.width * 0.65f,
+        ),
+        topLeft = topLeft,
+        size = pillSize,
+        cornerRadius = cr,
+        alpha = shown,
+    )
 
-    // 3. Razor-thin top-lit Fresnel specular rim (0.75dp resting -> 1.1dp lifted crystal highlight)
-    val strokePx = (0.75.dp + 0.35.dp * lift.coerceIn(0f, 1f)).toPx()
+    // 3. Top-lit Fresnel specular rim (0.9dp resting -> 1.3dp lifted crystal highlight)
+    val strokePx = (0.9.dp + 0.4.dp * lift.coerceIn(0f, 1f)).toPx()
     val halfStroke = strokePx / 2f
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (0.38f + 0.28f * energy).coerceAtMost(0.76f)),
-            0.5f to Color.White.copy(alpha = (0.08f + 0.07f * energy).coerceAtMost(0.18f)),
-            1f to Color.White.copy(alpha = (0.18f + 0.16f * energy).coerceAtMost(0.40f)),
+            0f to Color.White.copy(alpha = (0.52f + 0.30f * energy).coerceAtMost(0.86f)),
+            0.5f to Color.White.copy(alpha = (0.12f + 0.08f * energy).coerceAtMost(0.24f)),
+            1f to Color.White.copy(alpha = (0.24f + 0.18f * energy).coerceAtMost(0.48f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
         ),

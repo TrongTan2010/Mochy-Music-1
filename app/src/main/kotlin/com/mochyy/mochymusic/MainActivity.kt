@@ -1503,9 +1503,9 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // Apple + ColorOS 17 parallel critically-damped navigation transitions:
-                                        // - Peer tab switches glide subtly in tab order (±1/14 width) with crisp ease-out fade.
-                                        // - Hierarchical push/pop uses symmetric paths + subtle 0.97 depth recede on background page.
+                                        // Apple + ColorOS 17 parallel spring navigation transitions:
+                                        // - Peer tab switches glide in tab order (±1/10 width) with subtle 0.985 depth + ease-out fade.
+                                        // - Hierarchical push/pop uses symmetric paths (1/3 width in, -1/7 parallax + 0.92 depth out).
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
@@ -1517,13 +1517,17 @@ class MainActivity : ComponentActivity() {
                                                     val dir = if (currentRouteIndex >= previousRouteIndex) 1 else -1
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 14) } +
-                                                        fadeIn(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { dir * (it / 10) } +
+                                                        scaleIn(
+                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
+                                                            initialScale = 0.985f,
+                                                        ) +
+                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it / 4 } +
-                                                        fadeIn(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { it / 3 } +
+                                                        fadeIn(tween(220, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1539,17 +1543,21 @@ class MainActivity : ComponentActivity() {
                                                     val dir = if (targetRouteIndex >= currentRouteIndex) -1 else 1
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 14) } +
-                                                        fadeOut(tween(140, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { dir * (it / 10) } +
+                                                        scaleOut(
+                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
+                                                            targetScale = 0.985f,
+                                                        ) +
+                                                        fadeOut(tween(150, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it / 10) } +
+                                                    ) { -(it / 7) } +
                                                         scaleOut(
                                                             animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            targetScale = 0.97f,
+                                                            targetScale = 0.92f,
                                                         ) +
-                                                        fadeOut(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                        fadeOut(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1565,17 +1573,21 @@ class MainActivity : ComponentActivity() {
                                                     val dir = if (currentRouteIndex >= previousRouteIndex) 1 else -1
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 14) } +
-                                                        fadeIn(tween(180, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { dir * (it / 10) } +
+                                                        scaleIn(
+                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
+                                                            initialScale = 0.985f,
+                                                        ) +
+                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideInHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it / 10) } +
+                                                    ) { -(it / 7) } +
                                                         scaleIn(
                                                             animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            initialScale = 0.97f,
+                                                            initialScale = 0.92f,
                                                         ) +
-                                                        fadeIn(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                        fadeIn(tween(220, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },
@@ -1591,13 +1603,17 @@ class MainActivity : ComponentActivity() {
                                                     val dir = if (targetRouteIndex >= currentRouteIndex) -1 else 1
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 14) } +
-                                                        fadeOut(tween(140, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { dir * (it / 10) } +
+                                                        scaleOut(
+                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
+                                                            targetScale = 0.985f,
+                                                        ) +
+                                                        fadeOut(tween(150, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 } else {
                                                     slideOutHorizontally(
                                                         animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it / 4 } +
-                                                        fadeOut(tween(170, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    ) { it / 3 } +
+                                                        fadeOut(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
                                                 }
                                             }
                                         },

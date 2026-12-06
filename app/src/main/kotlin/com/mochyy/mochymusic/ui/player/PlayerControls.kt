@@ -8,6 +8,7 @@ import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -178,59 +180,72 @@ fun PlayerTransportRow(
         // smaller ones, where the same dp covers a smaller share of a now-wider viewport. Sized
         // against the row instead, clamped so they never grow silly or drop below a comfortable
         // touch target.
-        val buttonSize = (maxWidth * 0.21f).coerceIn(64.dp, 96.dp)
-        val iconSize = buttonSize * 0.73f
-        val gap = (maxWidth * 0.09f).coerceIn(22.dp, 40.dp)
+        val buttonSize = (maxWidth * 0.20f).coerceIn(60.dp, 86.dp)
+        val iconSize = buttonSize * 0.60f
+        val gap = (maxWidth * 0.06f).coerceIn(14.dp, 28.dp)
+        val capsuleShape = RoundedCornerShape(50)
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            AnimatedPressScaleSkipButton(
-                icon = R.drawable.avd_skip_previous,
-                onClick = playerConnection::seekToPrevious,
-                enabled = transportState.canSkipPrevious,
-                tint = Color.White,
-                iconSize = iconSize,
-                onHoldStart = hold.onPreviousHoldStart,
-                onHoldEnd = hold.onHoldEnd,
-                holdLabel = "0.5\u00D7",
-                holdPulseMs = 900L,
-                flagshipGlyph = flagshipGlyph,
-                modifier = Modifier.size(buttonSize)
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(capsuleShape)
+                    .background(PlayerTransportGlassFill, capsuleShape)
+                    .border(1.dp, PlayerTransportGlassRim, capsuleShape)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                AnimatedPressScaleSkipButton(
+                    icon = R.drawable.avd_skip_previous,
+                    onClick = playerConnection::seekToPrevious,
+                    enabled = transportState.canSkipPrevious,
+                    tint = Color.White,
+                    iconSize = iconSize,
+                    onHoldStart = hold.onPreviousHoldStart,
+                    onHoldEnd = hold.onHoldEnd,
+                    holdLabel = "0.5\u00D7",
+                    holdPulseMs = 900L,
+                    flagshipGlyph = flagshipGlyph,
+                    modifier = Modifier.size(buttonSize),
+                )
 
-            AnimatedPressScalePlayPauseButton(
-                isPlaying = transportState.isPlaying,
-                playbackState = transportState.playbackState,
-                onClick = {
-                    if (transportState.playbackState == Player.STATE_ENDED) {
-                        playerConnection.player.seekTo(0, 0)
-                        playerConnection.player.playWhenReady = true
-                    } else {
-                        playerConnection.togglePlayPause()
-                    }
-                },
-                tint = Color.White,
-                iconSize = iconSize,
-                flagshipGlyph = flagshipGlyph,
-                modifier = Modifier.size(buttonSize)
-            )
+                AnimatedPressScalePlayPauseButton(
+                    isPlaying = transportState.isPlaying,
+                    playbackState = transportState.playbackState,
+                    onClick = {
+                        if (transportState.playbackState == Player.STATE_ENDED) {
+                            playerConnection.player.seekTo(0, 0)
+                            playerConnection.player.playWhenReady = true
+                        } else {
+                            playerConnection.togglePlayPause()
+                        }
+                    },
+                    tint = Color.White,
+                    iconSize = iconSize,
+                    containerColor = Color.White.copy(alpha = 0.16f),
+                    flagshipGlyph = flagshipGlyph,
+                    modifier = Modifier
+                        .size(buttonSize)
+                        .border(0.75.dp, PlayerTransportGlassRim, capsuleShape),
+                )
 
-            AnimatedPressScaleSkipButton(
-                icon = R.drawable.avd_skip_next,
-                onClick = playerConnection::seekToNext,
-                enabled = transportState.canSkipNext,
-                tint = Color.White,
-                iconSize = iconSize,
-                onHoldStart = hold.onNextHoldStart,
-                onHoldEnd = hold.onHoldEnd,
-                holdLabel = "2\u00D7",
-                holdPulseMs = 420L,
-                flagshipGlyph = flagshipGlyph,
-                modifier = Modifier.size(buttonSize)
-            )
+                AnimatedPressScaleSkipButton(
+                    icon = R.drawable.avd_skip_next,
+                    onClick = playerConnection::seekToNext,
+                    enabled = transportState.canSkipNext,
+                    tint = Color.White,
+                    iconSize = iconSize,
+                    onHoldStart = hold.onNextHoldStart,
+                    onHoldEnd = hold.onHoldEnd,
+                    holdLabel = "2\u00D7",
+                    holdPulseMs = 420L,
+                    flagshipGlyph = flagshipGlyph,
+                    modifier = Modifier.size(buttonSize),
+                )
+            }
         }
     }
 }
@@ -277,7 +292,7 @@ internal fun AnimatedPressScaleSkipButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .bounceClick(pressedScale = 0.90f, enabled = enabled, interactionSource = interactionSource)
+            .bounceClick(pressedScale = 0.86f, enabled = enabled, interactionSource = interactionSource)
             .graphicsLayer {
                 alpha = if (enabled) 1f else 0.36f
             }
@@ -374,7 +389,7 @@ internal fun AnimatedPressScalePlayPauseButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .bounceClick(pressedScale = 0.90f, enabled = enabled, interactionSource = interactionSource)
+            .bounceClick(pressedScale = 0.86f, enabled = enabled, interactionSource = interactionSource)
             .graphicsLayer {
                 alpha = if (enabled) 1f else 0.36f
             }
@@ -412,6 +427,18 @@ internal fun AnimatedPressScalePlayPauseButton(
 private const val SkipIconAspect = 100f / 64f
 
 private const val SkipIconWidthFactor = 2f
+
+private val PlayerTransportGlassFill = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.16f),
+    0.5f to Color.White.copy(alpha = 0.08f),
+    1f to Color.White.copy(alpha = 0.11f),
+)
+
+private val PlayerTransportGlassRim = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.44f),
+    0.45f to Color.White.copy(alpha = 0.10f),
+    1f to Color.White.copy(alpha = 0.24f),
+)
 
 // the flagship glyphs sized to the old icons: the arrow's triangles span about its width
 private const val SkipPairWidth = 0.96f
