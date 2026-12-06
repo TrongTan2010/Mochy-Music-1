@@ -2,6 +2,7 @@
 
 package com.mochyy.mochymusic.ui.utils
 
+import android.graphics.Shader
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -43,12 +44,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.ui.component.BlurEffectCache
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
 import kotlinx.coroutines.launch
 
 object MochyMotionTokens {
-    /** Strong UI ease-out (ColorOS 17 / fluid UI): instant departure, silky long-tail deceleration. */
-    val EaseOut: CubicBezierEasing = CubicBezierEasing(0.18f, 1f, 0.30f, 1f)
+    /** Strong UI ease-out (ColorOS 17 / fluid UI): explosive departure, silky deceleration. */
+    val EaseOut: CubicBezierEasing = CubicBezierEasing(0.16f, 1f, 0.28f, 1f)
 
     /** Smooth on-screen movement / morph curve. */
     val EaseInOut: CubicBezierEasing = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
@@ -56,17 +58,17 @@ object MochyMotionTokens {
     /** Authentic sheet & push-navigation curve. */
     val EaseSheet: CubicBezierEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
-    /** ColorOS 17 Aurora parallel page spring: fast liftoff, long silky 120Hz settle, zero wobble. */
+    /** ColorOS 17 Aurora parallel elastic spring: explosive snappy launch + alive cushioned settle. */
     val NavPushSpring: SpringSpec<IntOffset> = spring(
-        dampingRatio = 0.96f,
-        stiffness = 295f,
+        dampingRatio = 0.84f,
+        stiffness = 440f,
         visibilityThreshold = IntOffset(1, 1),
     )
 
-    /** Synchronized ColorOS 17 depth, dynamic corner radius & scrim spring locked to [NavPushSpring]. */
+    /** Synchronized ColorOS 17 3D zoom, dynamic corner morph & Luminous blur spring. */
     val NavDepthSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.98f,
-        stiffness = 295f,
+        dampingRatio = 0.85f,
+        stiffness = 440f,
         visibilityThreshold = 0.0005f,
     )
 
@@ -134,10 +136,10 @@ object MochyMotionTokens {
         stiffness = 310f,
     )
 
-    /** Poised icon glow & subtle lift spring when a dock tab becomes active. */
+    /** Playful elastic ColorOS 17 bounce when a dock or library tab chip becomes active. */
     val DockTabPopSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 380f,
+        dampingRatio = 0.70f,
+        stiffness = 460f,
     )
 
     /** Fluid liquid-droplet spring (~340ms): smooth surface-tension split with zero wild bounce/flash at rest. */
@@ -153,24 +155,24 @@ object MochyMotionTokens {
         stiffness = 240f,
     )
 
-    /** ColorOS 17 popup sheet spring: responsive, near-critically damped, silky 120Hz settle. */
+    /** ColorOS 17 elastic floating popup sheet spring: crisp snap with soft cushion. */
     val PopupSheetSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.96f,
-        stiffness = 310f,
+        dampingRatio = 0.84f,
+        stiffness = 430f,
         visibilityThreshold = 0.0005f,
     )
 
-    /** ColorOS 17 floating card dialog bloom spring: expressive lift with silky settle. */
+    /** ColorOS 17 jelly-pop dialog bloom spring: playful slight overshoot (0.80x -> 1.03x -> 1.0x). */
     val DialogEnterSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 380f,
+        dampingRatio = 0.70f,
+        stiffness = 480f,
         visibilityThreshold = 0.001f,
     )
 
-    /** Smooth ColorOS 17 directional glide spring for tab/category content switches. */
+    /** Snappy ColorOS 17 elastic whip spring for tab/category content switches. */
     val TabContentSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.94f,
-        stiffness = 330f,
+        dampingRatio = 0.78f,
+        stiffness = 500f,
         visibilityThreshold = 0.001f,
     )
 
@@ -193,8 +195,8 @@ object MochyMotionTokens {
 
     const val TactilePressedScale: Float = 0.88f
 
-    /** Popups and floating sheets never animate from scale(0f); they begin at 0.96f + alpha 0f. */
-    const val PopupInitialScale: Float = 0.96f
+    /** Popups and floating sheets never animate from scale(0f); they begin at 0.94f + alpha 0f. */
+    const val PopupInitialScale: Float = 0.94f
 
     /** Word-by-word synced lyrics active/inactive resting scale and alpha. */
     const val LyricActiveScale: Float = 1.05f
@@ -245,63 +247,63 @@ object MochyMotionTokens {
         return t * t * (3f - 2f * t)
     }
 
-    /** ColorOS 17 peer top-level tab enter (Home <-> Search <-> Library <-> Settings). */
+    /** ColorOS 17 peer top-level tab enter: snappy elastic 3D zoom-bloom + short directional snap. */
     fun navTabEnter(dir: Int): EnterTransition =
-        slideInHorizontally(animationSpec = NavPushSpring) { dir * (it / 4) } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.96f) +
-            fadeIn(tween(190, easing = EaseOut), initialAlpha = 0.45f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.92f) +
+            slideInHorizontally(animationSpec = NavPushSpring) { dir * (it / 6) } +
+            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.30f)
 
-    /** ColorOS 17 peer top-level tab exit. */
+    /** ColorOS 17 peer top-level tab exit: compresses back elastically into luminous depth. */
     fun navTabExit(dir: Int): ExitTransition =
-        slideOutHorizontally(animationSpec = NavPushSpring) { dir * (it / 5) } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.96f) +
-            fadeOut(tween(160, easing = EaseOut))
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.92f) +
+            slideOutHorizontally(animationSpec = NavPushSpring) { dir * (it / 7) } +
+            fadeOut(tween(110, easing = EaseOut))
 
-    /** ColorOS 17 hierarchical forward push enter (full-travel rounded card glides from right, stays crisp). */
+    /** ColorOS 17 forward push enter: elastic 3D zoom-forward card (0.88x -> 1x) + snappy side impulse. */
     fun navPushEnter(): EnterTransition =
-        slideInHorizontally(animationSpec = NavPushSpring) { (it * 85) / 100 } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.985f) +
-            fadeIn(tween(150, easing = EaseOut), initialAlpha = 0.65f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.88f) +
+            slideInHorizontally(animationSpec = NavPushSpring) { (it * 38) / 100 } +
+            fadeIn(tween(110, easing = EaseOut), initialAlpha = 0.25f)
 
-    /** ColorOS 17 hierarchical forward push exit (recedes into stacked depth with parallax, never ghostly). */
+    /** ColorOS 17 forward push exit: compresses back to 0.88x while Luminous Gaussian blur melts it into depth. */
     fun navPushExit(): ExitTransition =
-        slideOutHorizontally(animationSpec = NavPushSpring) { -(it / 4) } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.93f) +
-            fadeOut(tween(260, easing = EaseOut), targetAlpha = 0.72f)
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.88f) +
+            slideOutHorizontally(animationSpec = NavPushSpring) { -(it / 8) } +
+            fadeOut(tween(180, easing = EaseOut), targetAlpha = 0.78f)
 
-    /** ColorOS 17 hierarchical back pop enter (returns smoothly forward from stacked depth). */
+    /** ColorOS 17 back pop enter: snaps back forward from blurred 0.88x depth into sharp focus. */
     fun navPopEnter(): EnterTransition =
-        slideInHorizontally(animationSpec = NavPushSpring) { -(it / 4) } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.93f) +
-            fadeIn(tween(260, easing = EaseOut), initialAlpha = 0.72f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.88f) +
+            slideInHorizontally(animationSpec = NavPushSpring) { -(it / 8) } +
+            fadeIn(tween(180, easing = EaseOut), initialAlpha = 0.78f)
 
-    /** ColorOS 17 hierarchical back pop exit (top rounded card glides cleanly off to the right edge). */
+    /** ColorOS 17 back pop exit: rounded top card visibly shrinks & releases away (1x -> 0.88x). */
     fun navPopExit(): ExitTransition =
-        slideOutHorizontally(animationSpec = NavPushSpring) { (it * 92) / 100 } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.985f) +
-            fadeOut(tween(240, easing = EaseOut), targetAlpha = 0.20f)
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.88f) +
+            slideOutHorizontally(animationSpec = NavPushSpring) { (it * 44) / 100 } +
+            fadeOut(tween(160, easing = EaseOut), targetAlpha = 0f)
 
-    /** Detail/cover route enter (ColorOS app-open luminous scale bloom when opened without shared cover). */
+    /** Detail/cover route enter: bold ColorOS app-open luminous zoom bloom (0.86x -> 1x). */
     fun navCoverEnter(): EnterTransition =
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.91f) +
-            fadeIn(tween(220, easing = EaseOut), initialAlpha = 0.40f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.86f) +
+            fadeIn(tween(140, easing = EaseOut), initialAlpha = 0.25f)
 
-    /** ColorOS 17 Global Search style route enter/exit (crisp vertical bloom). */
+    /** ColorOS 17 Global Search style route enter/exit: snappy elastic zoom-pop. */
     fun navSearchEnter(): EnterTransition =
-        slideInVertically(animationSpec = NavPushSpring) { it / 12 } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.955f) +
-            fadeIn(tween(190, easing = EaseOut), initialAlpha = 0.55f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.90f) +
+            slideInVertically(animationSpec = NavPushSpring) { it / 16 } +
+            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.30f)
 
     fun navSearchExit(): ExitTransition =
-        slideOutVertically(animationSpec = NavPushSpring) { it / 16 } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.96f) +
-            fadeOut(tween(170, easing = EaseOut))
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.90f) +
+            slideOutVertically(animationSpec = NavPushSpring) { it / 18 } +
+            fadeOut(tween(120, easing = EaseOut))
 
     fun popupEnter(): EnterTransition =
         if (AppMotion.isReducedMotion) {
             fadeIn(tween(ReducedMotionCrossfadeMillis, easing = EaseOut))
         } else {
-            fadeIn(tween(StandardUiTransitionMillis, easing = EaseOut)) +
+            fadeIn(tween(140, easing = EaseOut)) +
                 scaleIn(
                     animationSpec = PopupSheetSpring,
                     initialScale = PopupInitialScale,
@@ -312,23 +314,24 @@ object MochyMotionTokens {
         if (AppMotion.isReducedMotion) {
             fadeOut(tween(ReducedMotionCrossfadeMillis, easing = EaseOut))
         } else {
-            fadeOut(tween(160, easing = EaseOut)) +
+            fadeOut(tween(130, easing = EaseOut)) +
                 scaleOut(
-                    animationSpec = tween(160, easing = EaseOut),
+                    animationSpec = tween(130, easing = EaseOut),
                     targetScale = PopupInitialScale,
                 )
         }
 }
 
 /**
- * ColorOS 17 signature dynamic-corner page shell driven directly by NavHost's [AnimatedContentScope.transition].
+ * ColorOS 17 Luminous Rendering Engine page shell driven directly by NavHost's [AnimatedContentScope.transition].
  *
  * While a page is actively entering or exiting:
- * - Morphs its outer frame cleanly between a 30dp floating rounded card and flat edge-to-edge 0dp.
+ * - Morphs its outer frame cleanly between a 38dp floating glass card and flat edge-to-edge 0dp.
+ * - Applies hardware-cached single-pass Gaussian depth blur (`0dp -> 12dp` via [BlurEffectCache.element])
+ *   on exiting/receding layers on Android 12+ so outgoing screens melt smoothly into blurred depth.
  * - Paints a soft elevation shadow, a transient opaque card backing (so transparent sub-pages never bleed
- *   text onto the receding page while keeping custom wallpapers untouched at rest), a subtle Luminous edge rim,
- *   and a stacked depth dimming scrim on exiting pages.
- * - At rest (`flight <= 0.004f`), clipping, shadow, scrim, and backing all turn completely off (0ms GPU cost).
+ *   text onto the receding page while keeping custom wallpapers untouched at rest), and a Luminous specular rim.
+ * - At rest (`flight <= 0.004f`), clipping, blur, shadow, scrim, and backing all turn completely off (0ms GPU cost).
  */
 @Composable
 fun ColorOSPageTransitionShell(
@@ -350,7 +353,7 @@ fun ColorOSPageTransitionShell(
 
     val exitDepthState = transition.animateFloat(
         transitionSpec = { MochyMotionTokens.NavDepthSpring },
-        label = "coloros_page_depth_scrim",
+        label = "coloros_page_depth_blur",
     ) { state ->
         if (state == EnterExitState.PostExit) 1f else 0f
     }
@@ -363,21 +366,27 @@ fun ColorOSPageTransitionShell(
             .fillMaxSize()
             .graphicsLayer {
                 val f = flightState.value.coerceIn(0f, 1f)
+                val dim = exitDepthState.value.coerceIn(0f, 1f)
                 if (f > 0.004f) {
-                    shape = RoundedCornerShape((30f * f).dp)
+                    shape = RoundedCornerShape((38f * f).dp)
                     clip = true
-                    shadowElevation = (26.dp * f).toPx()
+                    shadowElevation = (28.dp * f).toPx()
                 } else {
                     shape = RectangleShape
                     clip = false
                     shadowElevation = 0f
                 }
+                renderEffect = if (dim > 0.015f) {
+                    BlurEffectCache.element((12.dp * dim).toPx(), Shader.TileMode.CLAMP)
+                } else {
+                    null
+                }
             }
             .drawBehind {
                 val f = flightState.value.coerceIn(0f, 1f)
                 if (f > 0.004f) {
-                    val maxAlpha = if (hasCustomWallpaper) 0.80f else 1f
-                    val backingAlpha = (f * 2.4f).coerceIn(0f, 1f) * maxAlpha
+                    val maxAlpha = if (hasCustomWallpaper) 0.78f else 1f
+                    val backingAlpha = (f * 2.6f).coerceIn(0f, 1f) * maxAlpha
                     drawRect(surfaceBg.copy(alpha = backingAlpha))
                 }
             }
@@ -385,15 +394,15 @@ fun ColorOSPageTransitionShell(
                 drawContent()
                 val dim = exitDepthState.value.coerceIn(0f, 1f)
                 if (dim > 0.004f) {
-                    drawRect(Color.Black.copy(alpha = 0.20f * dim))
+                    drawRect(Color.Black.copy(alpha = 0.16f * dim))
                 }
                 val f = flightState.value.coerceIn(0f, 1f)
                 if (f > 0.008f) {
-                    val cornerPx = (30f * f).dp.toPx()
+                    val cornerPx = (38f * f).dp.toPx()
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.13f * f),
+                        color = Color.White.copy(alpha = 0.18f * f),
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        style = Stroke(width = 1.dp.toPx()),
+                        style = Stroke(width = 1.2.dp.toPx()),
                     )
                 }
             },
@@ -403,8 +412,8 @@ fun ColorOSPageTransitionShell(
 }
 
 /**
- * Pure GPU-layer ColorOS 17 floating-card entrance animation for AlertDialogs/DefaultDialog:
- * blooms smoothly from 0.88x + gentle upward lift + crisp fade without relayout cost.
+ * Pure GPU-layer ColorOS 17 jelly-pop entrance animation for AlertDialogs/DefaultDialog:
+ * springs elastically from 0.80x with a tiny lively overshoot (~1.03x -> 1.0x) without relayout cost.
  */
 fun Modifier.dialogPopEntrance(): Modifier = composed {
     if (!AppMotion.enabled) return@composed this
@@ -417,20 +426,20 @@ fun Modifier.dialogPopEntrance(): Modifier = composed {
     }
     val reduced = AppMotion.isReducedMotion
     this.graphicsLayer {
-        val t = progress.value.coerceIn(0f, 1.05f)
-        alpha = (t * 1.25f).coerceIn(0f, 1f)
+        val t = progress.value.coerceIn(0f, 1.12f)
+        alpha = (t * 1.45f).coerceIn(0f, 1f)
         if (!reduced) {
-            val s = 0.88f + 0.12f * t
+            val s = 0.80f + 0.20f * t
             scaleX = s
             scaleY = s
-            translationY = (1f - t) * 22.dp.toPx()
+            translationY = (1f - t) * 14.dp.toPx()
         }
     }
 }
 
 /**
- * Pure GPU-layer ColorOS 17 soft upward settle for sub-pages (Settings, Library sub-screens, SoundCloud hub).
- * Plays once on first appearance and costs zero frames at rest.
+ * Pure GPU-layer ColorOS 17 taut elastic micro-zoom for sub-pages (no sluggish One UI vertical list fade).
+ * Locks visually to the zooming page card and costs zero frames at rest.
  */
 fun Modifier.pageContentEntrance(): Modifier = composed {
     if (!AppMotion.enabled) return@composed this
@@ -443,19 +452,18 @@ fun Modifier.pageContentEntrance(): Modifier = composed {
     }
     val reduced = AppMotion.isReducedMotion
     this.graphicsLayer {
-        val t = progress.value.coerceIn(0f, 1f)
-        alpha = 0.50f + 0.50f * t
+        val t = progress.value.coerceIn(0f, 1.06f)
+        alpha = (0.82f + 0.18f * t).coerceIn(0f, 1f)
         if (!reduced) {
-            val s = 0.982f + 0.018f * t
+            val s = 0.96f + 0.04f * t
             scaleX = s
             scaleY = s
-            translationY = (1f - t) * 18.dp.toPx()
         }
     }
 }
 
 /**
- * Pure GPU-layer ColorOS 17 directional glide whenever an in-screen tab or filter [key] changes.
+ * Pure GPU-layer ColorOS 17 elastic whip whenever an in-screen tab or filter [key] changes.
  * Skips the initial composition so initial screen load stays instant.
  */
 fun Modifier.directionalContentTransition(
@@ -484,14 +492,14 @@ fun Modifier.directionalContentTransition(
 
     val reduced = AppMotion.isReducedMotion
     this.graphicsLayer {
-        val t = progress.value.coerceIn(0f, 1f)
-        if (t < 0.999f) {
-            alpha = 0.35f + 0.65f * t
+        val t = progress.value.coerceIn(0f, 1.08f)
+        if (kotlin.math.abs(1f - t) > 0.001f) {
+            alpha = (0.45f + 0.55f * t).coerceIn(0f, 1f)
             if (!reduced) {
-                val s = 0.975f + 0.025f * t
+                val s = 0.94f + 0.06f * t
                 scaleX = s
                 scaleY = s
-                translationX = (1f - t) * 30.dp.toPx() * slideDir.value
+                translationX = (1f - t) * 36.dp.toPx() * slideDir.value
             }
         }
     }
