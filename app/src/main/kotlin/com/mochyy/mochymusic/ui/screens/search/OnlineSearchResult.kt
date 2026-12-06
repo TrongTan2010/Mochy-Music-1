@@ -98,6 +98,7 @@ import com.mochyy.mochymusic.ui.component.SongSwipeBox
 import com.mochyy.mochymusic.ui.component.librarySwipeAction
 import com.mochyy.mochymusic.ui.component.queueSwipeAction
 import com.mochyy.mochymusic.ui.component.glassRoot
+import com.mochyy.mochymusic.ui.utils.directionalContentTransition
 import com.mochyy.mochymusic.ui.menu.YouTubeAlbumMenu
 import com.mochyy.mochymusic.ui.menu.YouTubeArtistMenu
 import com.mochyy.mochymusic.ui.menu.YouTubePlaylistMenu
@@ -155,6 +156,12 @@ fun OnlineSearchResult(
 
     val selectedIndex = remember(searchFilter) {
         SearchCategories.indexOfFirst { it.second?.value == searchFilter?.value }.coerceAtLeast(0)
+    }
+    var previousFilterIndex by remember { mutableStateOf(selectedIndex) }
+    val filterDirection = remember(selectedIndex) {
+        val dir = if (selectedIndex >= previousFilterIndex) 1 else -1
+        previousFilterIndex = selectedIndex
+        dir
     }
 
     LaunchedEffect(searchFilter) { listState.scrollToItem(0) }
@@ -249,7 +256,9 @@ fun OnlineSearchResult(
             val columns = if (maxWidth >= 600.dp) 2 else 1
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .directionalContentTransition(selectedIndex, filterDirection),
                 contentPadding = PaddingValues(
                     top = if (landscape) statusTop + SearchTopClearance + 34.dp + 18.dp else searchTopBarHeight(withTitle = true, extra = 46.dp),
                     bottom = bottomInset + 24.dp,

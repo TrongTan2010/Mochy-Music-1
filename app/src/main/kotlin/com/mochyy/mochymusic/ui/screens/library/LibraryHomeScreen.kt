@@ -69,6 +69,7 @@ import com.mochyy.mochymusic.ui.screens.search.SearchAvatar
 import com.mochyy.mochymusic.ui.screens.search.SearchHorizontalPadding
 import com.mochyy.mochymusic.ui.screens.search.rememberCollapseProgress
 import com.mochyy.mochymusic.ui.screens.settings.importsync.ImportProgressRoute
+import com.mochyy.mochymusic.ui.utils.directionalContentTransition
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.HistoryViewModel
 import com.mochyy.mochymusic.viewmodels.LibraryHomeViewModel
@@ -153,6 +154,9 @@ fun LibraryHomeScreen(
     val resyncAll = rememberResyncAll(navController)
     val openTransfer = { kind: TransferKind -> menuState.showTransferSheet(kind, importViewModel) }
 
+    var lastTabOrdinal by remember { mutableStateOf(tab.ordinal) }
+    var tabDirection by remember { mutableStateOf(1) }
+
     Box(modifier = modifier.fillMaxSize()) {
         LibraryScaffold(
             title = stringResource(R.string.filter_library),
@@ -168,6 +172,7 @@ fun LibraryHomeScreen(
             glassState = glassState,
             collapseProvider = { collapse.value },
             pureBlack = pureBlack,
+            listModifier = Modifier.directionalContentTransition(tab, tabDirection),
             trailing = {
                 SearchAvatar(
                     imageUrl = profilePicStr.ifBlank { null },
@@ -179,7 +184,13 @@ fun LibraryHomeScreen(
             item(key = "tabs") {
                 LibraryTabChips(
                     selected = tab,
-                    onSelect = { tab = it },
+                    onSelect = { next ->
+                        if (next != tab) {
+                            tabDirection = if (next.ordinal >= lastTabOrdinal) 1 else -1
+                            lastTabOrdinal = next.ordinal
+                            tab = next
+                        }
+                    },
                     modifier = Modifier.padding(horizontal = SearchHorizontalPadding),
                 )
                 Spacer(modifier = Modifier.height(14.dp))

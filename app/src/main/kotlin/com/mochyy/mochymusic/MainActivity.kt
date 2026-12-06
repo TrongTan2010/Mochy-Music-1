@@ -149,6 +149,7 @@ import com.mochyy.mochymusic.constants.AppBarHeight
 import com.mochyy.mochymusic.constants.DarkModeKey
 import com.mochyy.mochymusic.ui.utils.defaultMotionEnter
 import com.mochyy.mochymusic.ui.utils.defaultMotionExit
+import com.mochyy.mochymusic.ui.utils.dialogPopEntrance
 import com.mochyy.mochymusic.ui.theme.ForceDarkTheme
 import com.mochyy.mochymusic.constants.DefaultOpenTabKey
 import com.mochyy.mochymusic.constants.CropAlbumArtKey
@@ -1503,9 +1504,9 @@ class MainActivity : ComponentActivity() {
                                             else -> Screens.Home
                                         }.route,
 
-                                        // Apple + ColorOS 17 parallel spring navigation transitions:
-                                        // - Peer tab switches glide in tab order (±1/10 width) with subtle 0.985 depth + ease-out fade.
-                                        // - Hierarchical push/pop uses symmetric paths (1/3 width in, -1/7 parallax + 0.92 depth out).
+                                        // ColorOS 17 Aurora parallel spring navigation transitions:
+                                        // - Peer tab switches glide in tab order (±1/4 width) with 0.96 depth + crisp fade.
+                                        // - Hierarchical push/pop uses full-travel rounded sheets (85-92% slide, -1/4 parallax + 0.93 depth).
                                         enterTransition = {
                                             defaultMotionEnter {
                                                 val stack = navController.currentBackStack.value
@@ -1515,19 +1516,9 @@ class MainActivity : ComponentActivity() {
 
                                                 if (isTabSwitch) {
                                                     val dir = if (currentRouteIndex >= previousRouteIndex) 1 else -1
-                                                    slideInHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 10) } +
-                                                        scaleIn(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            initialScale = 0.985f,
-                                                        ) +
-                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navTabEnter(dir)
                                                 } else {
-                                                    slideInHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it / 3 } +
-                                                        fadeIn(tween(220, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushEnter()
                                                 }
                                             }
                                         },
@@ -1541,23 +1532,9 @@ class MainActivity : ComponentActivity() {
 
                                                 if (isTabSwitch) {
                                                     val dir = if (targetRouteIndex >= currentRouteIndex) -1 else 1
-                                                    slideOutHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 10) } +
-                                                        scaleOut(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            targetScale = 0.985f,
-                                                        ) +
-                                                        fadeOut(tween(150, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navTabExit(dir)
                                                 } else {
-                                                    slideOutHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it / 7) } +
-                                                        scaleOut(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            targetScale = 0.92f,
-                                                        ) +
-                                                        fadeOut(tween(200, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushExit()
                                                 }
                                             }
                                         },
@@ -1571,23 +1548,9 @@ class MainActivity : ComponentActivity() {
 
                                                 if (isTabSwitch) {
                                                     val dir = if (currentRouteIndex >= previousRouteIndex) 1 else -1
-                                                    slideInHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 10) } +
-                                                        scaleIn(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            initialScale = 0.985f,
-                                                        ) +
-                                                        fadeIn(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navTabEnter(dir)
                                                 } else {
-                                                    slideInHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { -(it / 7) } +
-                                                        scaleIn(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            initialScale = 0.92f,
-                                                        ) +
-                                                        fadeIn(tween(220, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopEnter()
                                                 }
                                             }
                                         },
@@ -1601,19 +1564,9 @@ class MainActivity : ComponentActivity() {
 
                                                 if (isTabSwitch) {
                                                     val dir = if (targetRouteIndex >= currentRouteIndex) -1 else 1
-                                                    slideOutHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { dir * (it / 10) } +
-                                                        scaleOut(
-                                                            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavDepthSpring,
-                                                            targetScale = 0.985f,
-                                                        ) +
-                                                        fadeOut(tween(150, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navTabExit(dir)
                                                 } else {
-                                                    slideOutHorizontally(
-                                                        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.NavPushSpring,
-                                                    ) { it / 3 } +
-                                                        fadeOut(tween(190, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+                                                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopExit()
                                                 }
                                             }
                                         },
@@ -1666,8 +1619,10 @@ class MainActivity : ComponentActivity() {
                                 properties = DialogProperties(usePlatformDefaultWidth = false),
                             ) {
                                 Surface(
-                                    modifier = Modifier.padding(24.dp),
-                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .padding(24.dp)
+                                        .dialogPopEntrance(),
+                                    shape = RoundedCornerShape(24.dp),
                                     color = AlertDialogDefaults.containerColor,
                                     tonalElevation = AlertDialogDefaults.TonalElevation,
                                 ) {

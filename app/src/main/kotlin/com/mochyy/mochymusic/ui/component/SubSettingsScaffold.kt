@@ -69,6 +69,7 @@ import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.ui.screens.search.rememberScrollCollapseProgress
 import kotlin.math.PI
 import kotlin.math.sin
+import com.mochyy.mochymusic.ui.utils.pageContentEntrance
 import com.mochyy.mochymusic.ui.utils.stableStatusBars
 
 private val PagePadding = 20.dp
@@ -145,8 +146,8 @@ fun SubSettingsScaffold(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-
                 .glassRoot(glassState, isActive = { !scrollState.isScrollInProgress })
+                .pageContentEntrance()
                 .verticalScroll(scrollState)
                 .padding(horizontal = PagePadding)
         ) {

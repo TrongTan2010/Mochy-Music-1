@@ -75,6 +75,8 @@ import com.mochyy.mochymusic.playback.queues.ListQueue
 import com.mochyy.mochymusic.ui.component.UiCustomTheme
 import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
+import com.mochyy.mochymusic.ui.utils.directionalContentTransition
+import com.mochyy.mochymusic.ui.utils.pageContentEntrance
 import com.mochyy.mochymusic.viewmodels.SoundCloudIntegrationViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -343,7 +345,10 @@ fun SoundCloudScreen(
             ),
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .pageContentEntrance()
+                .directionalContentTransition(isSearching, if (isSearching) 1 else -1),
             contentPadding = PaddingValues(
                 top = statusTop + 12.dp,
                 bottom = bottomInset + 32.dp,

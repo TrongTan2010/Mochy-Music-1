@@ -38,6 +38,7 @@ import com.mochyy.mochymusic.ui.screens.search.SearchField
 import com.mochyy.mochymusic.ui.screens.search.SearchGlassTopBar
 import com.mochyy.mochymusic.ui.screens.search.SearchHorizontalPadding
 import com.mochyy.mochymusic.ui.screens.search.searchTopBarHeight
+import com.mochyy.mochymusic.ui.utils.pageContentEntrance
 import com.mochyy.mochymusic.viewmodels.ShelfAlbum
 import com.music.innertube.models.AlbumItem
 import com.music.innertube.models.Artist as InnertubeArtist
@@ -66,6 +67,7 @@ fun LibraryScaffold(
     pureBlack: Boolean,
     bottomInset: Dp,
     modifier: Modifier = Modifier,
+    listModifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
@@ -86,7 +88,10 @@ fun LibraryScaffold(
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pageContentEntrance()
+                    .then(listModifier),
                 contentPadding = PaddingValues(
                     top = searchTopBarHeight(
                         withTitle = true,
