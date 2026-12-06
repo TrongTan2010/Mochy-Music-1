@@ -30,14 +30,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Optical iOS 26 Liquid Glass AGSL shader compatible with both Android 13+ RuntimeShader (SkSL)
+ * Authentic Apple iOS 26 Liquid Glass AGSL shader compatible with both Android 13+ RuntimeShader (SkSL)
  * and Mochy's GLES 3.00 AgslTranspiler (Android 10-12).
  *
- * Renders:
- *  - Curved capsule bevel refraction bending the blurred backdrop around the outer rim
- *  - Subtle prismatic RGB chromatic dispersion along high-curvature edges (High quality mode)
- *  - Live magnifying liquid lens droplet under the active / dragged dock pill (pill, pillShown, pillLift)
- *  - Directional top-left Fresnel specular highlight, inner glass thickness ring, and bottom caustic rim
+ * Optical pipeline:
+ *  - C2-continuous convex squircle meniscus bevel bending blurred backdrop light around the outer rim
+ *  - Quadratic prismatic RGB chromatic dispersion concentrated on the steep curved bevel (High quality)
+ *  - Luminous optical color vibrance (+34%) + adaptive light/dark legibility glass body
+ *  - Internal total-internal-reflection thickness band + backdrop-colored caustic rim bounce
+ *  - Apple's signature dual-diagonal opposing specular rim (top-left key + bottom-right counter arc)
+ *  - Live liquid glass active tab pill refraction (pill, pillShown, pillLift)
  */
 private const val LiquidGlassAgslSource = """
 uniform shader content;
@@ -78,43 +80,45 @@ float3 sampleClamped(float2 pos) {
 }
 
 half4 main(float2 fragCoord) {
+    float dScale = max(density, 1.0);
     float2 center = size * 0.5;
     float2 halfBar = max(center - float2(margin), float2(2.0));
     float maxR = min(halfBar.x, halfBar.y);
-    float r = clamp(min(radius, uCornerDp * max(density, 1.0)), 1.0, maxR);
+
+    // Circular orbs (dock orbs, player glass buttons) stay true spheres regardless of dockCornerDp
+    float isOrb = clamp(1.0 - abs(halfBar.x - halfBar.y) / max(maxR, 1.0), 0.0, 1.0);
+    float rectR = clamp(min(radius, uCornerDp * dScale), 1.0, maxR);
+    float r = mix(rectR, maxR, smoothstep(0.75, 0.98, isOrb));
 
     float2 local = fragCoord - center;
     float d = sdRoundedBox(local, halfBar, r);
     float edgeDist = max(-d, 0.0);
     float2 n = sdfNormal(local, halfBar, r);
-
-    // Distinguish circular orbs ([Active Orb], [Search Orb]) from wide capsules ([4-Tab Dock], [Mini-Player])
-    // so circular orbs bend like spherical water droplets while capsules bend like thick crystal glass cylinders.
-    float isOrb = clamp(1.0 - abs(halfBar.x - halfBar.y) / max(maxR, 1.0), 0.0, 1.0);
     float refractAmt = clamp(uRefract, 0.0, 1.8);
 
-    // Outer curved crystal bevel: strong Snell-like inward bend around the rim (matches iOS 27 Liquid Glass)
+    // Apple iOS 26 convex squircle meniscus: optically flat core, steep refractive crystal bevel at the edge
     float bevelW = mix(
-        clamp(20.0 * max(density, 1.0), 15.0, maxR * 0.94),
-        maxR * 0.82,
+        clamp(20.0 * dScale, 14.0, maxR * 0.92),
+        maxR * 0.72,
         isOrb
     );
     float bevelT = clamp(1.0 - edgeDist / max(bevelW, 1.0), 0.0, 1.0);
-    float dome = bevelT * bevelT * (3.0 - 2.0 * bevelT);
-    float steepRim = pow(bevelT, 1.55);
+    float t2 = bevelT * bevelT;
+    float squircleDome = 1.0 - sqrt(max(1.0 - t2 * t2, 0.0));
+    float meniscus = squircleDome * 0.74 + (t2 * bevelT) * 0.26;
 
-    // Subtle interior convex lens magnification: orbs magnify radially; capsules bow vertically like a glass rod
-    float2 orbMag = -local * (0.11 * refractAmt * (1.0 - steepRim * 0.35));
-    float2 capsuleBow = float2(-local.x * 0.012, -local.y * 0.075) * refractAmt;
+    // Gentle convex water-drop interior curvature for orbs, calm optical clarity for wide capsules/cards
+    float2 orbMag = -local * (0.14 * refractAmt * (1.0 - meniscus * 0.38));
+    float2 capsuleBow = float2(-local.x * 0.008, -local.y * 0.032) * refractAmt;
     float2 interiorShift = capsuleBow * (1.0 - isOrb) + orbMag * isOrb;
 
-    float edgeStrength = mix(20.5, 24.0, isOrb);
-    float2 refractShift = interiorShift + n * (steepRim * edgeStrength * max(density, 1.0) * refractAmt);
+    float edgeStrength = mix(19.5, 23.5, isOrb);
+    float2 refractShift = interiorShift + n * (meniscus * edgeStrength * dScale * refractAmt);
 
-    // Magnifying iOS 27 liquid lens droplet for the active / dragged nav pill
+    // Embedded active tab Liquid Glass pill (rests smoothly inside the dock; lifts into foreground lens on drag)
     float pillMask = 0.0;
     float pillRim = 0.0;
-    float pillTopSpec = 0.0;
+    float pillSpec = 0.0;
     float2 pillShift = float2(0.0, 0.0);
     if (pillShown > 0.01 && pill.z > pill.x + 2.0 && pill.w > pill.y + 2.0) {
         float2 pc = (pill.xy + pill.zw) * 0.5;
@@ -123,30 +127,28 @@ half4 main(float2 fragCoord) {
         float2 pLocal = fragCoord - pc;
         float pd = sdRoundedBox(pLocal, pb, pr);
         float pEdge = max(-pd, 0.0);
-        // Keep active / dragged pill cleanly visible at exact bounds (no zoom or expansion on press)
         pillMask = (1.0 - smoothstep(-1.0, 1.0, pd)) * clamp(pillShown, 0.0, 1.0);
 
         if (pillMask > 0.005) {
             float2 pn = sdfNormal(pLocal, pb, pr);
-            float pBevelW = clamp(10.0 * max(density, 1.0), 6.0, pr);
+            float pBevelW = clamp(10.5 * dScale, 6.0, pr);
             float pBevelT = clamp(1.0 - pEdge / max(pBevelW, 1.0), 0.0, 1.0);
-            float pDome = pow(pBevelT, 1.5);
-            // Subtle edge refraction inside the active tab pill without magnifying on press
-            float mag = 0.08 * refractAmt;
-            pillShift = (-pLocal * mag + pn * (pDome * 8.0 * max(density, 1.0) * refractAmt)) * pillMask;
-            pillRim = smoothstep(2.8 * max(density, 1.0), 0.0, pEdge) * pillMask;
-            float pTop = clamp(dot(pn, normalize(float2(-0.30, -0.95))), 0.0, 1.0);
-            float pBot = clamp(dot(pn, normalize(float2(0.25, 0.96))), 0.0, 1.0);
-            pillTopSpec = pillRim * (0.40 + 0.56 * pTop + 0.28 * pBot);
+            float pT2 = pBevelT * pBevelT;
+            float pMeniscus = (1.0 - sqrt(max(1.0 - pT2 * pT2, 0.0))) * 0.72 + (pT2 * pBevelT) * 0.28;
+            pillShift = (-pLocal * (0.06 * refractAmt) + pn * (pMeniscus * 8.5 * dScale * refractAmt)) * pillMask;
+            pillRim = smoothstep(2.6 * dScale, 0.0, pEdge) * pillMask;
+            float pKey = clamp(dot(pn, normalize(float2(-0.58, -0.81))), 0.0, 1.0);
+            float pCounter = clamp(dot(pn, normalize(float2(0.58, 0.81))), 0.0, 1.0);
+            pillSpec = pillRim * (0.18 + 0.62 * pow(max(pKey, 0.0001), 1.5) + 0.40 * pow(max(pCounter, 0.0001), 1.7));
         }
     }
 
     float2 samplePos = fragCoord + refractShift + pillShift;
 
-    // Sample refracted backdrop with vivid prismatic RGB dispersion along curved glass bevels
+    // Quadratic prismatic RGB dispersion strictly along the steep glass bevel (flat center stays razor-sharp)
     float3 bg;
     if (quality > 0.5 && refractAmt > 0.15) {
-        float disp = (steepRim * mix(2.8, 3.6, isOrb) + pillRim * 1.45) * max(density, 1.0) * refractAmt;
+        float disp = (meniscus * meniscus * mix(3.4, 4.4, isOrb) + pillRim * 1.5) * dScale * refractAmt;
         float2 dispVec = n * disp;
         float rCh = sampleClamped(samplePos + dispVec).r;
         float gCh = sampleClamped(samplePos).g;
@@ -156,47 +158,64 @@ half4 main(float2 fragCoord) {
         bg = sampleClamped(samplePos);
     }
 
-    // Crystal optical clarity lift so refracted album artwork pops vibrantly through the glass
-    bg = bg * 1.09;
+    // Luminous optical saturation lift: light concentrated through crystal glass stays jewel-vivid
+    float bgLuma = dot(bg, float3(0.2126, 0.7152, 0.0722));
+    bg = mix(float3(bgLuma), bg, 1.34);
+    bg = clamp(bg * 1.06, 0.0, 1.0);
 
-    // Ultra-clear crystal glass tint (keeps refracted colors vivid rather than milky fog)
+    // Apple adaptive glass legibility: clear over balanced art, gently shaded over blinding white, softly lifted over AMOLED black
+    float brightScrim = smoothstep(0.46, 0.92, bgLuma);
+    float darkLift = 1.0 - smoothstep(0.0, 0.22, bgLuma);
     float3 chromeCol = float3(chrome.rgb);
-    float tintA = clamp(uTintAlpha, 0.04, 0.34);
+    float tintA = clamp(uTintAlpha * 0.86 + brightScrim * 0.24, 0.06, 0.44);
     float3 col = mix(bg, chromeCol, tintA);
+    col = col + float3(0.048, 0.052, 0.062) * darkLift;
 
-    // Subtle glass top-specular sheen & bottom caustic bounce
+    // Soft top dome specular crescent + subtle bottom internal bounce
     float vFrac = clamp((fragCoord.y - margin) / max(halfBar.y * 2.0, 1.0), 0.0, 1.0);
-    float topSheen = (1.0 - smoothstep(0.0, 0.44, vFrac)) * 0.105;
-    float bottomBounce = smoothstep(0.74, 1.0, vFrac) * 0.055;
-    col = col + float3(topSheen + bottomBounce);
+    float topCrescent = (1.0 - smoothstep(0.0, 0.36, vFrac)) * 0.088;
+    float bottomBounce = smoothstep(0.76, 1.0, vFrac) * 0.042;
+    col = col + float3(topCrescent + bottomBounce);
 
-    // Subtle dark total-internal-reflection band right behind the curved edge for thick glass depth
-    float innerShadow = smoothstep(0.0, 3.2 * max(density, 1.0), edgeDist) *
-        (1.0 - smoothstep(3.2 * max(density, 1.0), 10.5 * max(density, 1.0), edgeDist));
-    col = col * (1.0 - innerShadow * 0.12);
+    // Total-internal-reflection dark thickness band right behind the curved bevel for 3D poured-glass depth
+    float innerThickness = smoothstep(0.0, 2.8 * dScale, edgeDist) *
+        (1.0 - smoothstep(2.8 * dScale, 9.6 * dScale, edgeDist));
+    col = col * (1.0 - innerThickness * 0.14);
 
-    // Active / dragged dock pill liquid glass interior tint + specular rim
+    // Active dock pill crystal surface tint & dual-diagonal micro-rim
     float3 accentCol = float3(accent.rgb);
     if (pillMask > 0.005) {
         float liftGlow = clamp(pillLift, 0.0, 1.25);
-        float3 pillTint = mix(float3(1.0, 1.0, 1.0), accentCol, 0.24);
-        col = col + pillTint * (0.11 + 0.09 * liftGlow) * pillMask;
-        col = col + mix(float3(1.0, 1.0, 1.0), accentCol, 0.18) * pillTopSpec * (0.62 + 0.30 * liftGlow);
+        float3 pillTint = mix(float3(1.0, 1.0, 1.0), accentCol, 0.16);
+        col = col + pillTint * (0.12 + 0.08 * liftGlow) * pillMask;
+        col = col + mix(float3(1.0, 1.0, 1.0), accentCol, 0.14) * pillSpec * (0.64 + 0.26 * liftGlow);
     }
 
-    // Physically-lit outer Fresnel specular bevel rim (always crisp even over pure AMOLED black)
-    float rimWidth = clamp(3.2 * max(density, 1.0), 2.2, 8.0);
-    float rimBand = smoothstep(rimWidth, 0.0, edgeDist);
-    float crispEdge = smoothstep(1.45 * max(density, 1.0), 0.0, edgeDist);
+    // Apple iOS 26 signature dual-diagonal opposing specular rim (top-left key + bottom-right counter arc)
+    // paired with subtle backdrop-colored caustic bounce along the inner bevel.
+    float rimGlowBand = smoothstep(4.0 * dScale, 0.0, edgeDist);
+    float crispEdge = smoothstep(1.35 * dScale, 0.0, edgeDist);
 
-    float topLight = clamp(dot(n, normalize(float2(-0.34, -0.94))), 0.0, 1.0);
-    float botLight = clamp(dot(n, normalize(float2(0.26, 0.96))), 0.0, 1.0);
-    float sideFresnel = pow(1.0 - abs(n.y), 2.0) * 0.28;
+    float keySpec = clamp(dot(n, normalize(float2(-0.58, -0.81))), 0.0, 1.0);
+    float counterSpec = clamp(dot(n, normalize(float2(0.58, 0.81))), 0.0, 1.0);
+    float endFresnel = pow(max(1.0 - abs(n.y), 0.0001), 2.2) * 0.24;
 
-    float specStrength = rimBand * (0.18 + 0.42 * pow(topLight, 1.30) + 0.24 * pow(botLight, 1.45) + sideFresnel)
-        + crispEdge * (0.18 + 0.30 * topLight);
-    float3 rimColor = mix(float3(1.0, 1.0, 1.0), accentCol, clamp(uDynamicRim, 0.0, 0.55));
-    col = col + rimColor * specStrength;
+    float glowStrength = rimGlowBand * (
+        0.09 +
+        0.34 * pow(max(keySpec, 0.0001), 1.40) +
+        0.22 * pow(max(counterSpec, 0.0001), 1.60) +
+        endFresnel
+    );
+    float edgeStrengthSpec = crispEdge * (
+        0.13 +
+        0.64 * pow(max(keySpec, 0.0001), 1.65) +
+        0.44 * pow(max(counterSpec, 0.0001), 1.85)
+    );
+
+    // Colored caustic bounce: vivid art under the glass softly tints the inner bevel glow
+    float3 causticTint = mix(float3(1.0, 1.0, 1.0), clamp(bg * 1.42, 0.0, 1.0), 0.28);
+    float3 rimColor = mix(causticTint, accentCol, clamp(uDynamicRim, 0.0, 0.50));
+    col = col + rimColor * glowStrength + mix(float3(1.0, 1.0, 1.0), accentCol, clamp(uDynamicRim * 0.5, 0.0, 0.3)) * edgeStrengthSpec;
 
     return half4(clamp(col, 0.0, 1.0), 1.0);
 }
@@ -206,7 +225,7 @@ half4 main(float2 fragCoord) {
  * Foreground optical Liquid Glass magnifying lens shader applied directly over the expanded dock
  * (capsule + tab icons + text labels) while the user holds or scrubs across the dock bar.
  * Refracts, magnifies, and prismatically bends the actual tab icons, labels, and dock borders
- * through a raised crystal droplet that overflows above and below the dock capsule.
+ * through a raised crystal droplet with Apple iOS 26 dual-diagonal specular rim lighting.
  */
 private const val NavPillLensAgslSource = """
 uniform shader content;
@@ -241,12 +260,13 @@ half4 main(float2 fragCoord) {
         return base;
     }
 
+    float dScale = max(density, 1.0);
     float2 pc = (pill.xy + pill.zw) * 0.5;
     float2 baseHalf = max((pill.zw - pill.xy) * 0.5, float2(2.0));
     float speed = clamp(abs(velX), 0.0, 1.0);
     // Overflow cleanly above & below the 64dp dock capsule when lifted under a finger
-    float growX = (8.0 + 3.5 * speed) * density * l;
-    float growY = (9.2 - 1.4 * speed) * density * l;
+    float growX = (8.0 + 3.5 * speed) * dScale * l;
+    float growY = (9.2 - 1.4 * speed) * dScale * l;
     float2 pb = baseHalf + float2(growX, growY);
     float pr = min(pb.x, pb.y);
 
@@ -256,8 +276,8 @@ half4 main(float2 fragCoord) {
 
     // Soft ambient shadow cast onto the dock outside the floating glass lens
     if (mask <= 0.001) {
-        float shadowDist = sdRoundedBox(pLocal - float2(0.0, 2.4 * density * l), pb, pr);
-        float shadow = (1.0 - smoothstep(0.0, 8.0 * density, max(shadowDist, 0.0))) * 0.28 * clamp(l, 0.0, 1.0);
+        float shadowDist = sdRoundedBox(pLocal - float2(0.0, 2.6 * dScale * l), pb, pr);
+        float shadow = (1.0 - smoothstep(0.0, 8.5 * dScale, max(shadowDist, 0.0))) * 0.30 * clamp(l, 0.0, 1.0);
         if (shadow > 0.001) {
             float3 darkened = base.rgb * (1.0 - shadow * 0.65);
             float outA = clamp(base.a + shadow * 0.35 * (1.0 - base.a), 0.0, 1.0);
@@ -269,19 +289,20 @@ half4 main(float2 fragCoord) {
     float edgeDist = max(-d, 0.0);
     float2 n = sdfNormal(pLocal, pb, pr);
 
-    // Convex dome magnification in the center + Snell meniscus bevel bend along the curved edge
-    float bevelW = clamp(15.5 * density, 10.0, pr * 0.92);
+    // Convex squircle dome magnification in the center + steep Snell meniscus bend along the curved edge
+    float bevelW = clamp(15.5 * dScale, 10.0, pr * 0.92);
     float bevelT = clamp(1.0 - edgeDist / max(bevelW, 1.0), 0.0, 1.0);
-    float rimCurve = pow(bevelT, 1.7);
+    float t2 = bevelT * bevelT;
+    float rimCurve = (1.0 - sqrt(max(1.0 - t2 * t2, 0.0))) * 0.72 + (t2 * bevelT) * 0.28;
     float refScale = clamp(refract, 0.55, 1.6);
     float lClamped = clamp(l, 0.0, 1.0);
 
     float2 magShift = -pLocal * (0.145 * lClamped * refScale * (1.0 - rimCurve * 0.45));
-    float2 edgeBend = -n * (rimCurve * 14.0 * density * lClamped * refScale);
+    float2 edgeBend = -n * (rimCurve * 14.5 * dScale * lClamped * refScale);
     float2 samplePos = fragCoord + magShift + edgeBend;
 
-    // Subtle prismatic RGB chromatic dispersion along the thick curved glass bevel
-    float disp = rimCurve * 1.9 * density * lClamped * refScale;
+    // Quadratic prismatic RGB chromatic dispersion along the thick curved glass bevel
+    float disp = rimCurve * rimCurve * 2.6 * dScale * lClamped * refScale;
     half4 sR = sampleSafe(samplePos + n * disp);
     half4 sG = sampleSafe(samplePos);
     half4 sB = sampleSafe(samplePos - n * disp);
@@ -289,28 +310,31 @@ half4 main(float2 fragCoord) {
     float refrA = clamp(max(sG.a, max(sR.a, sB.a)), 0.0, 1.0);
 
     // Ultra-clear crystal water-glass body so refracted icons/text stay sharp while overhanging edges stay glassy
-    float glassA = clamp(0.15 * lClamped, 0.0, 0.20);
-    float3 glassTint = float3(0.92, 0.94, 0.98) * glassA;
-    float3 bodyRgb = refrRgb * (1.0 + 0.08 * lClamped) + glassTint * (1.0 - refrA * 0.55);
+    float glassA = clamp(0.14 * lClamped, 0.0, 0.19);
+    float3 glassTint = float3(0.94, 0.96, 1.0) * glassA;
+    float3 bodyRgb = refrRgb * (1.0 + 0.09 * lClamped) + glassTint * (1.0 - refrA * 0.55);
     float bodyA = clamp(refrA + glassA * (1.0 - refrA), 0.0, 1.0);
 
     // Subtle total-internal-reflection dark band right inside the curved rim for glass depth
-    float tirBand = smoothstep(0.0, 2.5 * density, edgeDist) *
-        (1.0 - smoothstep(2.5 * density, 7.2 * density, edgeDist));
-    bodyRgb = bodyRgb * (1.0 - tirBand * 0.14 * lClamped);
+    float tirBand = smoothstep(0.0, 2.6 * dScale, edgeDist) *
+        (1.0 - smoothstep(2.6 * dScale, 7.6 * dScale, edgeDist));
+    bodyRgb = bodyRgb * (1.0 - tirBand * 0.15 * lClamped);
 
-    // Directional top-left & bottom-right Fresnel specular rim + subtle top dome sheen
-    float rimBand = smoothstep(2.6 * density, 0.0, edgeDist);
-    float crispRim = smoothstep(1.25 * density, 0.0, edgeDist);
-    float topLight = clamp(dot(n, normalize(float2(-0.24, -0.97))), 0.0, 1.0);
-    float botLight = clamp(dot(n, normalize(float2(0.20, 0.98))), 0.0, 1.0);
-    float sideFresnel = pow(1.0 - abs(n.y), 2.0) * 0.36;
+    // Apple iOS 26 dual-diagonal opposing specular rim (top-left + bottom-right) + soft top dome crescent
+    float rimBand = smoothstep(3.2 * dScale, 0.0, edgeDist);
+    float crispRim = smoothstep(1.3 * dScale, 0.0, edgeDist);
+    float keySpec = clamp(dot(n, normalize(float2(-0.58, -0.81))), 0.0, 1.0);
+    float counterSpec = clamp(dot(n, normalize(float2(0.58, 0.81))), 0.0, 1.0);
+    float endFresnel = pow(max(1.0 - abs(n.y), 0.0001), 2.2) * 0.28;
 
     float vFrac = clamp((pLocal.y + pb.y) / max(pb.y * 2.0, 1.0), 0.0, 1.0);
-    float topSheen = (1.0 - smoothstep(0.0, 0.36, vFrac)) * 0.095 * lClamped;
+    float topSheen = (1.0 - smoothstep(0.0, 0.34, vFrac)) * 0.09 * lClamped;
 
-    float spec = (rimBand * (0.20 + 0.50 * pow(topLight, 1.35) + 0.30 * pow(botLight, 1.45) + sideFresnel)
-        + crispRim * (0.28 + 0.38 * topLight) + topSheen) * lClamped;
+    float spec = (
+        rimBand * (0.12 + 0.44 * pow(max(keySpec, 0.0001), 1.4) + 0.28 * pow(max(counterSpec, 0.0001), 1.6) + endFresnel) +
+        crispRim * (0.18 + 0.60 * pow(max(keySpec, 0.0001), 1.65) + 0.42 * pow(max(counterSpec, 0.0001), 1.85)) +
+        topSheen
+    ) * lClamped;
 
     float outA = clamp(bodyA + spec * (1.0 - bodyA), 0.0, 1.0);
     float3 outRgb = clamp(bodyRgb + float3(spec), float3(0.0), float3(outA));
@@ -375,8 +399,9 @@ internal object BuiltInLiquidGlass {
             ActiveGlass(
                 moduleId = "mochy_builtin_liquid_glass",
                 shader = shader,
-                // Ultra-crisp optical glass (2.4dp micro-softness) so curved bevels refract artwork sharply like water/glass
-                blurDp = 2.4f,
+                // Silky Apple iOS 26 Regular Liquid Glass blur (5.2dp): softens scrolling text into clean luminous
+                // pools while keeping album colors vivid and curved bevel edges sharply refractive.
+                blurDp = 5.2f,
                 marginDp = 24f,
                 uniforms = mapOf(
                     "uRefract" to refract,
@@ -413,16 +438,16 @@ internal val LiquidGlassCardSheenBrush = Brush.verticalGradient(
     1f to Color.White.copy(alpha = 0.035f),
 )
 
-internal val LiquidGlassCardRimBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.34f),
-    0.42f to Color.White.copy(alpha = 0.07f),
-    1f to Color.White.copy(alpha = 0.15f),
+internal val LiquidGlassCardRimBrush = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.44f),
+    0.45f to Color.White.copy(alpha = 0.07f),
+    1f to Color.White.copy(alpha = 0.28f),
 )
 
-internal val LiquidGlassSheetRimBrush = Brush.verticalGradient(
-    0f to Color.White.copy(alpha = 0.38f),
-    0.32f to Color.White.copy(alpha = 0.10f),
-    1f to Color.White.copy(alpha = 0.05f),
+internal val LiquidGlassSheetRimBrush = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.48f),
+    0.38f to Color.White.copy(alpha = 0.09f),
+    1f to Color.White.copy(alpha = 0.20f),
 )
 
 /**

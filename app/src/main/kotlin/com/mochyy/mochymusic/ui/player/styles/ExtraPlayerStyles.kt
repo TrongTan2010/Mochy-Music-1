@@ -1,12 +1,23 @@
 package com.mochyy.mochymusic.ui.player.styles
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import com.mochyy.mochymusic.ui.component.ChromeSurface
+import com.mochyy.mochymusic.ui.component.FrostedChromeGlass
+import com.mochyy.mochymusic.ui.component.GlassState
 import com.mochyy.mochymusic.ui.component.bounceClick
+import com.mochyy.mochymusic.ui.component.glassRoot
+import com.mochyy.mochymusic.ui.component.liquidGlassPress
 import com.mochyy.mochymusic.ui.player.BestPart
 import com.mochyy.mochymusic.ui.player.BestPartJumpChip
 import com.mochyy.mochymusic.ui.player.bestPartTrackMarker
@@ -22,6 +33,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +74,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,10 +104,37 @@ import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.utils.makeTimeString
 
-private val GlassCardRim = Brush.verticalGradient(
+private val GlassCardRim = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.54f),
+    0.42f to Color.White.copy(alpha = 0.08f),
+    0.62f to Color.White.copy(alpha = 0.08f),
+    1f to Color.White.copy(alpha = 0.36f),
+)
+
+private val LiquidGlassFallbackFill = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.16f),
+    0.45f to Color(0xFF14151D).copy(alpha = 0.40f),
+    1f to Color(0xFF101118).copy(alpha = 0.52f),
+)
+
+private val LiquidGlassArtworkRim = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.44f),
+    0.40f to Color.White.copy(alpha = 0.06f),
+    0.64f to Color.White.copy(alpha = 0.06f),
+    1f to Color.White.copy(alpha = 0.28f),
+)
+
+private val LiquidGlassPlayFill = Brush.linearGradient(
     0f to Color.White.copy(alpha = 0.34f),
-    0.5f to Color.White.copy(alpha = 0.08f),
-    1f to Color.White.copy(alpha = 0.22f),
+    0.48f to Color.White.copy(alpha = 0.14f),
+    1f to Color.White.copy(alpha = 0.24f),
+)
+
+private val LiquidGlassPlayRim = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.78f),
+    0.42f to Color.White.copy(alpha = 0.14f),
+    0.62f to Color.White.copy(alpha = 0.14f),
+    1f to Color.White.copy(alpha = 0.56f),
 )
 
 private val EditorialScrim = Brush.verticalGradient(
@@ -133,8 +173,318 @@ private fun StyleBackdropWithWallpaper(
 }
 
 // ============================================================================================
-// 1. LIQUID GLASS PLAYER (iOS 26 / ColorOS 17 Frosted Floating Glass Cards)
+// 1. LIQUID GLASS PLAYER (Authentic Apple iOS 26 Live-Refracting Liquid Glass)
 // ============================================================================================
+
+@Composable
+private fun LiquidGlassPanel(
+    glassState: GlassState?,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    shadowDp: Dp = 18.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = shadowDp,
+                shape = shape,
+                ambientColor = Color.Black.copy(alpha = 0.44f),
+                spotColor = Color.Black.copy(alpha = 0.56f),
+            )
+            .clip(shape),
+    ) {
+        if (glassState != null) {
+            FrostedChromeGlass(
+                state = glassState,
+                pureBlack = false,
+                accentWash = null,
+                surface = ChromeSurface.MiniPlayer,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(LiquidGlassFallbackFill)
+                    .border(1.dp, GlassCardRim, shape),
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun LiquidGlassLiveOrb(
+    iconRes: Int,
+    contentDescription: String,
+    glassState: GlassState?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp,
+    tint: Color = Color.White.copy(alpha = 0.94f),
+) {
+    val interaction = remember { MutableInteractionSource() }
+    LiquidGlassPanel(
+        glassState = glassState,
+        shape = CircleShape,
+        shadowDp = 12.dp,
+        modifier = modifier
+            .size(size)
+            .liquidGlassPress(expandedScale = 1.07f, maxTilt = 3.5f, cornerRadiusFraction = 0.5f, enabled = enabled)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(iconSize),
+        )
+    }
+}
+
+@Composable
+private fun LiquidGlassArtworkStage(
+    artworkUrl: String?,
+    coverCorner: Dp,
+    coverScale: Float,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = modifier,
+    ) {
+        val artSize = minOf(maxWidth, maxHeight)
+        val artShape = RoundedCornerShape(coverCorner)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(artSize)
+                .graphicsLayer {
+                    scaleX = coverScale
+                    scaleY = coverScale
+                    val liftT = ((coverScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
+                        (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
+                        .coerceIn(0f, 1.2f)
+                    shadowElevation = (12.dp + 20.dp * liftT).toPx()
+                    shape = artShape
+                    clip = false
+                    ambientShadowColor = Color.Black.copy(alpha = 0.58f)
+                    spotShadowColor = Color.Black.copy(alpha = 0.70f)
+                }
+                .clip(artShape)
+                .border(1.2.dp, LiquidGlassArtworkRim, artShape),
+        ) {
+            CoverArtBox(
+                artworkUrl = artworkUrl,
+                shape = artShape,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassControlDeck(
+    track: StyleTrack,
+    isPlaying: Boolean,
+    shuffleOn: Boolean,
+    repeatMode: Int,
+    isLiked: Boolean,
+    cardCorner: Dp,
+    accent: Color,
+    playerGlass: GlassState?,
+    preview: Boolean,
+    actions: StyleActions,
+    modifier: Modifier = Modifier,
+) {
+    val connection = LocalPlayerConnection.current
+    val cardShape = RoundedCornerShape(cardCorner)
+    val playInteraction = remember { MutableInteractionSource() }
+    val repeatIcon = when (repeatMode) {
+        Player.REPEAT_MODE_ONE -> R.drawable.repeat_one_on
+        Player.REPEAT_MODE_ALL -> R.drawable.repeat_on
+        else -> R.drawable.repeat
+    }
+
+    Column(modifier = modifier) {
+        // Live-refracting Apple iOS 26 Liquid Glass Control Capsule
+        LiquidGlassPanel(
+            glassState = playerGlass,
+            shape = cardShape,
+            shadowDp = 22.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title.ifBlank { "Đang phát" },
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                        if (track.artist.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = track.artist,
+                                fontFamily = InterFontFamily,
+                                fontSize = 14.5.sp,
+                                color = Color.White.copy(alpha = 0.76f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    GlassCircleButton(
+                        iconRes = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
+                        tint = if (isLiked) accent else Color.White.copy(alpha = 0.94f),
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        onClick = { if (!preview) connection?.service?.toggleLike() },
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                SharedCapsuleSeekBar(
+                    activeColor = Color.White,
+                    enabled = !preview,
+                    onSeek = { connection?.seekTo(it) },
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                // 5-button Apple iOS 26 Transport Row with central crystal Liquid Glass Play/Pause orb
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    StyleNavAction(
+                        iconRes = if (shuffleOn) R.drawable.shuffle_on else R.drawable.shuffle,
+                        contentDescription = "Trộn bài",
+                        tint = if (shuffleOn) accent else Color.White.copy(alpha = 0.68f),
+                        iconSize = 21.dp,
+                    ) { if (!preview) connection?.player?.shuffleModeEnabled = !shuffleOn }
+
+                    StyleNavAction(
+                        iconRes = R.drawable.skip_previous,
+                        contentDescription = "Bài trước",
+                        tint = Color.White.copy(alpha = 0.94f),
+                        iconSize = 32.dp,
+                    ) { if (!preview) connection?.seekToPrevious() }
+
+                    // Translucent crystal glass Play/Pause dome orb (glass-on-glass depth)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .liquidGlassPress(
+                                expandedScale = 1.07f,
+                                maxTilt = 4.0f,
+                                cornerRadiusFraction = 0.5f,
+                                enabled = !preview,
+                            )
+                            .shadow(
+                                elevation = 14.dp,
+                                shape = CircleShape,
+                                ambientColor = Color.Black.copy(alpha = 0.42f),
+                                spotColor = Color.Black.copy(alpha = 0.52f),
+                            )
+                            .clip(CircleShape)
+                            .background(LiquidGlassPlayFill)
+                            .border(1.25.dp, LiquidGlassPlayRim, CircleShape)
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                enabled = !preview,
+                            ) { connection?.togglePlayPause() },
+                    ) {
+                        AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(150)) + scaleIn(initialScale = 0.78f, animationSpec = tween(170))) togetherWith
+                                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.78f, animationSpec = tween(120)))
+                            },
+                            label = "liquidPlayPauseIcon",
+                        ) { playing ->
+                            Icon(
+                                painter = painterResource(if (playing) R.drawable.pause_applemusic else R.drawable.play_applemusic),
+                                contentDescription = "Phát / Tạm dừng",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+
+                    StyleNavAction(
+                        iconRes = R.drawable.skip_next,
+                        contentDescription = "Bài tiếp",
+                        tint = Color.White.copy(alpha = 0.94f),
+                        iconSize = 32.dp,
+                    ) { if (!preview) connection?.seekToNext() }
+
+                    StyleNavAction(
+                        iconRes = repeatIcon,
+                        contentDescription = "Lặp lại",
+                        tint = if (repeatMode != Player.REPEAT_MODE_OFF) accent else Color.White.copy(alpha = 0.68f),
+                        iconSize = 21.dp,
+                    ) { if (!preview) connection?.player?.toggleRepeatMode() }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Floating Live-Refracting Apple iOS 26 Liquid Glass Action Dock Pill
+        LiquidGlassPanel(
+            glassState = playerGlass,
+            shape = CircleShape,
+            shadowDp = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
+            ) {
+                StyleNavAction(R.drawable.lyrics, "Lời bài hát", tint = Color.White.copy(alpha = 0.90f)) {
+                    if (!preview) actions.onLyrics?.invoke()
+                }
+                StyleNavAction(R.drawable.speaker_apple, "Thiết bị", tint = Color.White.copy(alpha = 0.90f)) {
+                    if (!preview) actions.onOpenSheet?.invoke(SheetKind.Output)
+                }
+                StyleNavAction(R.drawable.queue_music, "Danh sách", tint = Color.White.copy(alpha = 0.90f)) {
+                    if (!preview) actions.onQueue?.invoke()
+                }
+                StyleNavAction(R.drawable.more_horiz, "Thêm", tint = Color.White.copy(alpha = 0.90f)) {
+                    if (!preview) actions.onOtherMenu()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun LiquidGlassPlayerStyle(
@@ -149,225 +499,151 @@ internal fun LiquidGlassPlayerStyle(
     val currentSong = connection?.currentSong?.collectAsState(initial = null)?.value
 
     val isPlaying = transport?.isPlaying == true
+    val shuffleOn = transport?.shuffleModeEnabled == true
+    val repeatMode = transport?.repeatMode ?: Player.REPEAT_MODE_OFF
     val isLiked = currentSong?.song?.liked == true
     val coverCorner = UiCustomTheme.playerCoverCornerDp.dp
+    val cardCorner = UiCustomTheme.dockCornerDp.coerceIn(22f, 32f).dp
     val accent = AppleMusicAccent
-    val glassAlpha = (UiCustomTheme.glassOpacity * 0.42f).coerceIn(0.16f, 0.44f)
+    // Capture the live ambient artwork backdrop so every glass panel refracts real light via AGSL/GLES
+    val playerGlass = remember(preview) { if (preview) null else GlassState() }
 
     StyleFrame(
         preview = preview,
         modifier = modifier,
         tones = tones,
         background = {
-            StyleBackdropWithWallpaper(
-                artworkUrl = track.artwork,
-                preview = preview,
-                darkScrim = Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.20f),
-                    0.5f to Color.Black.copy(alpha = 0.28f),
-                    1f to Color.Black.copy(alpha = 0.56f),
-                ),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (playerGlass != null) Modifier.glassRoot(playerGlass) else Modifier),
+            ) {
+                StyleBackdropWithWallpaper(
+                    artworkUrl = track.artwork,
+                    preview = preview,
+                    darkScrim = Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.10f),
+                        0.5f to Color.Black.copy(alpha = 0.18f),
+                        1f to Color.Black.copy(alpha = 0.42f),
+                    ),
+                )
+            }
         },
     ) { landscape, _, _ ->
         val insets = styleInsets(landscape)
+        val coverScale by animateFloatAsState(
+            targetValue = if (isPlaying || preview) {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+            } else {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
+            },
+            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+            ),
+            label = "liquidCoverScale",
+        )
+
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    start = insets.start + 22.dp,
-                    end = insets.end + 22.dp,
-                    top = insets.top + 10.dp,
-                    bottom = insets.bottom + 18.dp,
+                    start = insets.start + 20.dp,
+                    end = insets.end + 20.dp,
+                    top = insets.top + 8.dp,
+                    bottom = insets.bottom + 16.dp,
                 ),
         ) {
-            // Top glass handle
-            Box(
-                modifier = Modifier
-                    .width(42.dp)
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.36f))
-                    .clickable(enabled = !preview) { actions.onClose() },
-            )
-
-            // Frosted glass cover frame
-            BoxWithConstraints(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
-            ) {
-                val frameSize = minOf(maxWidth, maxHeight)
-                val frameShape = RoundedCornerShape((coverCorner + 6.dp).coerceAtMost(48.dp))
-                val artShape = RoundedCornerShape(coverCorner)
-                val coverScale by animateFloatAsState(
-                    targetValue = if (isPlaying || preview) {
-                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
-                    } else {
-                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
-                    },
-                    animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
-                    ),
-                    label = "liquidCoverScale",
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(frameSize)
-                        .graphicsLayer {
-                            scaleX = coverScale
-                            scaleY = coverScale
-                            val liftT = ((coverScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
-                                (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
-                                .coerceIn(0f, 1.2f)
-                            shadowElevation = (10.dp + 18.dp * liftT).toPx()
-                            shape = frameShape
-                            clip = false
-                            ambientShadowColor = Color.Black.copy(alpha = 0.6f)
-                            spotShadowColor = Color.Black.copy(alpha = 0.7f)
-                        }
-                        .clip(frameShape)
-                        .background(Color(0xFF14141C).copy(alpha = glassAlpha))
-                        .border(1.1.dp, GlassCardRim, frameShape)
-                        .padding(8.dp),
-                ) {
-                    CoverArtBox(
-                        artworkUrl = track.artwork,
-                        shape = artShape,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-
-            // Frosted Glass Control Card (Title + Seek + Transport)
-            val cardShape = RoundedCornerShape(28.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(Color(0xFF14141C).copy(alpha = (glassAlpha + 0.14f).coerceIn(0.28f, 0.62f)))
-                    .border(1.dp, GlassCardRim, cardShape)
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title.ifBlank { "Đang phát" },
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                        )
-                        if (track.artist.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = track.artist,
-                                fontFamily = InterFontFamily,
-                                fontSize = 14.sp,
-                                color = Color.White.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    GlassCircleButton(
-                        iconRes = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
-                        tint = if (isLiked) accent else Color.White,
-                        size = 38.dp,
-                        iconSize = 19.dp,
-                        onClick = { if (!preview) connection?.service?.toggleLike() },
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                SharedCapsuleSeekBar(
-                    activeColor = accent,
-                    enabled = !preview,
-                    onSeek = { connection?.seekTo(it) },
-                )
-
-                Spacer(Modifier.height(16.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    GlassCircleButton(
-                        iconRes = R.drawable.skip_previous,
-                        tint = Color.White,
-                        size = 48.dp,
-                        iconSize = 26.dp,
-                        onClick = { if (!preview) connection?.seekToPrevious() },
-                    )
-                    // Luminous accent glass Play orb
-                    val playInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .bounceClick(pressedScale = 0.90f, enabled = !preview, interactionSource = playInteraction)
-                            .shadow(16.dp, CircleShape, ambientColor = accent, spotColor = accent)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(accent, accent.copy(alpha = 0.78f))
-                                )
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
-                            .clickable(
-                                interactionSource = playInteraction,
-                                indication = null,
-                                enabled = !preview,
-                            ) { connection?.togglePlayPause() },
-                    ) {
-                        Icon(
-                            painter = painterResource(if (isPlaying) R.drawable.pause_applemusic else R.drawable.play_applemusic),
-                            contentDescription = "Phát / Tạm dừng",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    GlassCircleButton(
-                        iconRes = R.drawable.skip_next,
-                        tint = Color.White,
-                        size = 48.dp,
-                        iconSize = 26.dp,
-                        onClick = { if (!preview) connection?.seekToNext() },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Floating Glass Action Pill
+            // Top Apple iOS 26 Liquid Glass Bar: Collapse Orb · Grabber · Rotate Orb
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xFF14141C).copy(alpha = (glassAlpha + 0.10f).coerceIn(0.24f, 0.58f)))
-                    .border(0.9.dp, GlassCardRim, RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                StyleNavAction(R.drawable.lyrics, "Lời bài hát") { if (!preview) actions.onLyrics?.invoke() }
-                StyleNavAction(R.drawable.speaker_apple, "Thiết bị") { if (!preview) actions.onOpenSheet?.invoke(SheetKind.Output) }
-                StyleNavAction(R.drawable.queue_music, "Danh sách") { if (!preview) actions.onQueue?.invoke() }
-                StyleNavAction(R.drawable.more_horiz, "Thêm") { if (!preview) actions.onOtherMenu() }
+                LiquidGlassLiveOrb(
+                    iconRes = R.drawable.expand_more,
+                    contentDescription = "Thu gọn",
+                    glassState = playerGlass,
+                    enabled = !preview,
+                    onClick = { actions.onClose() },
+                )
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.36f))
+                        .clickable(enabled = !preview) { actions.onClose() },
+                )
+                val turn = actions.turn
+                if (turn != null) {
+                    LiquidGlassLiveOrb(
+                        iconRes = R.drawable.screen_rotation,
+                        contentDescription = "Xoay màn hình",
+                        glassState = playerGlass,
+                        enabled = !preview,
+                        iconSize = 18.dp,
+                        onClick = { turn.toggle() },
+                    )
+                } else {
+                    Spacer(Modifier.size(40.dp))
+                }
+            }
+
+            if (landscape) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    LiquidGlassArtworkStage(
+                        artworkUrl = track.artwork,
+                        coverCorner = coverCorner,
+                        coverScale = coverScale,
+                        modifier = Modifier
+                            .weight(0.92f)
+                            .fillMaxHeight()
+                            .padding(vertical = 4.dp),
+                    )
+                    LiquidGlassControlDeck(
+                        track = track,
+                        isPlaying = isPlaying,
+                        shuffleOn = shuffleOn,
+                        repeatMode = repeatMode,
+                        isLiked = isLiked,
+                        cardCorner = cardCorner,
+                        accent = accent,
+                        playerGlass = playerGlass,
+                        preview = preview,
+                        actions = actions,
+                        modifier = Modifier.weight(1.08f),
+                    )
+                }
+            } else {
+                LiquidGlassArtworkStage(
+                    artworkUrl = track.artwork,
+                    coverCorner = coverCorner,
+                    coverScale = coverScale,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp),
+                )
+                LiquidGlassControlDeck(
+                    track = track,
+                    isPlaying = isPlaying,
+                    shuffleOn = shuffleOn,
+                    repeatMode = repeatMode,
+                    isLiked = isLiked,
+                    cardCorner = cardCorner,
+                    accent = accent,
+                    playerGlass = playerGlass,
+                    preview = preview,
+                    actions = actions,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -938,8 +1214,8 @@ private fun GlassCircleButton(
                 scaleY = scale
             }
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.14f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+            .background(LiquidGlassPlayFill)
+            .border(1.dp, GlassCardRim, CircleShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Icon(

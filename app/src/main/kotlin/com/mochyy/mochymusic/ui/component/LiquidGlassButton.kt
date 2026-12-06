@@ -194,23 +194,26 @@ private fun Modifier.liquidGlassSurface(
         val sheenBoost = 0.10f * glow
         drawRect(
             brush = Brush.linearGradient(
-                0f to Color.White.copy(alpha = ((if (active) 0.24f else 0.18f) + sheenBoost).coerceIn(0f, 1f)),
-                0.48f to Color.Transparent,
-                1f to Color.White.copy(alpha = (0.07f + sheenBoost * 0.5f).coerceIn(0f, 1f)),
+                0f to Color.White.copy(alpha = ((if (active) 0.28f else 0.22f) + sheenBoost).coerceIn(0f, 1f)),
+                0.38f to Color.Transparent,
+                0.76f to Color.Transparent,
+                1f to Color.White.copy(alpha = (0.11f + sheenBoost * 0.5f).coerceIn(0f, 1f)),
                 start = Offset.Zero,
                 end = Offset(size.width, size.height),
             ),
         )
         drawContent()
-        val strokePx = 1.15.dp.toPx()
+        val strokePx = 1.2.dp.toPx()
         val half = strokePx / 2f
         val radius = (size.minDimension / 2f - half).coerceAtLeast(0f)
         val rimBoost = 0.18f * glow
+        // Apple iOS 26 dual-diagonal opposing specular rim (bright top-left & bottom-right arcs, calm dark mid-sides)
         drawRoundRect(
             brush = Brush.linearGradient(
-                0f to Color.White.copy(alpha = ((if (active) 0.58f else 0.48f) + rimBoost).coerceIn(0f, 1f)),
-                0.5f to Color.White.copy(alpha = (if (active) 0.14f else 0.10f)),
-                1f to Color.White.copy(alpha = ((if (active) 0.34f else 0.26f) + rimBoost).coerceIn(0f, 1f)),
+                0f to Color.White.copy(alpha = ((if (active) 0.72f else 0.62f) + rimBoost).coerceIn(0f, 1f)),
+                0.42f to Color.White.copy(alpha = (if (active) 0.10f else 0.08f)),
+                0.62f to Color.White.copy(alpha = (if (active) 0.10f else 0.08f)),
+                1f to Color.White.copy(alpha = ((if (active) 0.50f else 0.40f) + rimBoost).coerceIn(0f, 1f)),
                 start = Offset.Zero,
                 end = Offset(size.width, size.height),
             ),

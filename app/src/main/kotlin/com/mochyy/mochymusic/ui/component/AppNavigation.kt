@@ -392,16 +392,34 @@ fun AppNavigationBar(
             )
         }
 
-        // Unified 4-Tab Crystal Liquid Glass Capsule: spans full width when expanded, shrinks smoothly
-        // toward the left 58dp orb on scroll and hands off seamlessly to the true spherical Left Orb.
-        // No press magnification/zoom lens: keeps taps crisp and saves an extra RenderEffect pass.
+        // Unified 4-Tab Crystal Liquid Glass Capsule wrapped in an unclipped foreground lens stage:
+        // at rest renderEffect is null (zero GPU cost), while holding (>= 95ms) or scrubbing lifts
+        // an authentic Apple iOS 26 magnifying Liquid Glass droplet overflowing above & below the dock.
         if (showExpandedCapsule) {
+            val stageHInset = 14.dp
+            val stageVInset = 11.dp
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                    .padding(start = 22.dp, end = 22.dp, top = 8.dp)
+                    .padding(start = 22.dp - stageHInset, end = 22.dp - stageHInset)
+                    .offset(y = 8.dp - stageVInset)
+                    .height(NavBarHeight + stageVInset * 2)
+                    .navPillLensOverlay(
+                        pill = pill,
+                        tabCount = tabCount,
+                        horizontalStageInset = stageHInset,
+                        verticalStageInset = stageVInset,
+                        rowPadding = NavRowPadding,
+                        enabled = { collapseProgress() < 0.25f },
+                    )
+            ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(horizontal = stageHInset)
+                    .fillMaxWidth()
                     .height(NavBarHeight)
                     .press3D(maxTilt = 2.0f, pressedScale = 0.99f, enabled = tabsInteractive)
                 .graphicsLayer {
@@ -501,6 +519,7 @@ fun AppNavigationBar(
                         isMiniOrbHero = screen == leftOrbScreen,
                     )
                 }
+            }
             }
             }
         }

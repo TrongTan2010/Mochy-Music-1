@@ -325,8 +325,13 @@ private fun Modifier.navPillGesture(
                 var dragLoopActive = true
                 inGesture = true
 
+                // Hold (>= 95ms) or horizontal scrub raises the foreground iOS 26 magnifying glass droplet;
+                // quick single taps stay crisp without a sudden zoom flash.
                 liftJob?.cancel()
-                liftJob = launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
+                liftJob = launch {
+                    delay(95L)
+                    smoothFrames { pill.lift.animateTo(1f, PillRise) }
+                }
 
                 // Single continuous display-rate physics loop while finger is down:
                 // leading edge hugs finger ~1:1 while trailing edge stretches smoothly behind.
@@ -397,6 +402,10 @@ private fun Modifier.navPillGesture(
 
                     if (!dragging && travelX > dragThreshold) {
                         dragging = true
+                        if (pill.lift.targetValue < 1f) {
+                            liftJob?.cancel()
+                            liftJob = launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
+                        }
                     }
                     if (dragging) {
                         // Consuming moves cancels the underlying tab's own clickable press so a drag never double-fires a tap
