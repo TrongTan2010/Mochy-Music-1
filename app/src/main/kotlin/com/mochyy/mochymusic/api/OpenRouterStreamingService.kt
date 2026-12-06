@@ -154,8 +154,8 @@ Output MUST be a JSON array with EXACTLY $lineCount strings."""
 
                 while (reader.readLine().also { line = it } != null) {
                     line?.let { currentLine ->
-                        if (currentLine.startsWith("data: ")) {
-                            val data = currentLine.substring(6)
+                        if (currentLine.startsWith("data:")) {
+                            val data = currentLine.removePrefix("data:").trim()
                             if (data == "[DONE]") {
                                 Timber.d("Streaming complete, received $chunkCount chunks")
 

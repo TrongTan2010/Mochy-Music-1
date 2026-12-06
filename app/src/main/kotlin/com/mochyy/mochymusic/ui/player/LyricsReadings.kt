@@ -92,7 +92,7 @@ fun LyricsReadings(
     val (openRouterKey) = rememberPreference(OpenRouterApiKey, defaultValue = "")
     val (openRouterBaseUrl) = rememberPreference(
         OpenRouterBaseUrlKey,
-        defaultValue = "https://openrouter.ai/api/v1",
+        defaultValue = "https://openrouter.ai/api/v1/chat/completions",
     )
     val (openRouterModel) = rememberPreference(OpenRouterModelKey, defaultValue = "")
     val (deeplKey) = rememberPreference(DeeplApiKey, defaultValue = "")
@@ -110,7 +110,7 @@ fun LyricsReadings(
 
     LaunchedEffect(
         lines, translationOn, translateLanguage, translateSourceLanguage, translateMode,
-        aiProvider, openRouterKey, deeplKey, youtubeTranslations,
+        aiProvider, openRouterKey, openRouterBaseUrl, openRouterModel, deeplKey, youtubeTranslations,
     ) {
         if (lines.isEmpty()) return@LaunchedEffect
         if (!translationOn) {
@@ -164,12 +164,14 @@ fun LyricsReadings(
                 database = database,
             )
         } else {
+            val resolvedBaseUrl = normalizeChatCompletionsUrl(aiProvider, openRouterBaseUrl)
+            val resolvedModel = openRouterModel.ifBlank { defaultModelForProvider(aiProvider) }
             LyricsTranslationHelper.translateLyrics(
                 lyrics = lines,
                 targetLanguage = target,
                 apiKey = openRouterKey,
-                baseUrl = openRouterBaseUrl,
-                model = openRouterModel,
+                baseUrl = resolvedBaseUrl,
+                model = resolvedModel,
                 mode = translateMode,
                 scope = this,
                 context = context,
@@ -282,8 +284,32 @@ suspend fun readSong(
     }
 }
 
-internal fun hasAiKeyFor(provider: String, openRouterKey: String, deeplKey: String): Boolean =
-    if (provider == "DeepL") deeplKey.isNotBlank() else openRouterKey.isNotBlank()
+internal fun hasAiKeyFor(provider: String, openRouterKey: String, deeplKey: String): Boolean = when (provider) {
+    "Google" -> false
+    "DeepL" -> deeplKey.isNotBlank()
+    else -> openRouterKey.isNotBlank()
+}
+
+internal fun defaultBaseUrlForProvider(provider: String): String = when (provider) {
+    "Gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    "OpenAI" -> "https://api.openai.com/v1/chat/completions"
+    "OpenRouter" -> "https://openrouter.ai/api/v1/chat/completions"
+    else -> "https://openrouter.ai/api/v1/chat/completions"
+}
+
+internal fun defaultModelForProvider(provider: String): String = when (provider) {
+    "Gemini" -> "gemini-2.5-flash"
+    "OpenAI" -> "gpt-4o-mini"
+    "Mistral" -> "mistral-small-latest"
+    "OpenRouter" -> "google/gemini-2.5-flash"
+    else -> ""
+}
+
+internal fun normalizeChatCompletionsUrl(provider: String, rawUrl: String): String {
+    val trimmed = rawUrl.trim().trimEnd('/')
+    if (trimmed.isBlank()) return defaultBaseUrlForProvider(provider)
+    return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+}
 
 // every language the readings can be switched off for; the style page's one switch sets them all
 val RomanizeLanguageKeys = listOf(

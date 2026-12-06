@@ -12,7 +12,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,16 +55,27 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.constants.AiProviderKey
+import com.mochyy.mochymusic.constants.DeeplApiKey
+import com.mochyy.mochymusic.constants.OpenRouterApiKey
+import com.mochyy.mochymusic.constants.OpenRouterBaseUrlKey
+import com.mochyy.mochymusic.constants.OpenRouterModelKey
 import com.mochyy.mochymusic.constants.TranslateLanguageKey
 import com.mochyy.mochymusic.constants.TranslateLyricsKey
+import com.mochyy.mochymusic.constants.TranslateModeKey
 import com.mochyy.mochymusic.constants.TranslateSourceLanguageKey
 import com.mochyy.mochymusic.constants.YouTubeCaptionTranslationKey
+import com.mochyy.mochymusic.ui.player.defaultBaseUrlForProvider
+import com.mochyy.mochymusic.ui.player.defaultModelForProvider
+import com.mochyy.mochymusic.ui.player.hasAiKeyFor
 import com.mochyy.mochymusic.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
 import com.mochyy.mochymusic.lyrics.LyricsProviderRegistry
 import com.mochyy.mochymusic.lyrics.LyricsTranslationHelper
@@ -511,9 +524,20 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
     val (target, setTarget) = rememberPreference(TranslateLanguageKey, defaultValue = "en")
     val (source, setSource) = rememberPreference(TranslateSourceLanguageKey, defaultValue = "auto")
     val (sessionWide, setSessionWide) = rememberPreference(TranslateLyricsKey, defaultValue = false)
+    val (aiProvider, setAiProvider) = rememberPreference(AiProviderKey, defaultValue = "OpenRouter")
+    val (openRouterKey, setOpenRouterKey) = rememberPreference(OpenRouterApiKey, defaultValue = "")
+    val (openRouterBaseUrl, setOpenRouterBaseUrl) = rememberPreference(
+        OpenRouterBaseUrlKey,
+        defaultValue = "https://openrouter.ai/api/v1/chat/completions",
+    )
+    val (openRouterModel, setOpenRouterModel) = rememberPreference(OpenRouterModelKey, defaultValue = "")
+    val (deeplKey, setDeeplKey) = rememberPreference(DeeplApiKey, defaultValue = "")
+    val (translateMode, setTranslateMode) = rememberPreference(TranslateModeKey, defaultValue = "Translated")
     val targets = rememberTranslationTargets()
     var picking by remember { mutableStateOf(false) }
     var pickingSource by remember { mutableStateOf(false) }
+    var showAiConfig by remember { mutableStateOf(false) }
+    var revealKey by remember { mutableStateOf(false) }
 
     val status by LyricsTranslationHelper.status.collectAsState()
     val translationOn by LyricsTranslationHelper.translationOn.collectAsState()
@@ -590,6 +614,185 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 AppSwitch(checked = sessionWide, onCheckedChange = setSessionWide)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val aiActive = hasAiKeyFor(aiProvider, openRouterKey, deeplKey)
+            val engineSummary = when {
+                aiProvider == "Google" -> "Google (Miễn phí)"
+                aiActive -> "$aiProvider · Đã có key"
+                else -> "$aiProvider · Chưa có key (dùng Google)"
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(MenuRowSurface)
+                    .clickable { showAiConfig = !showAiConfig }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                SheetIcon(R.drawable.key)
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AI dịch lời bài hát",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = engineSummary,
+                        color = if (aiActive) Color(0xFF9BE8A8) else Color(0xFF9A9A9A),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    painter = painterResource(if (showAiConfig) R.drawable.expand_less else R.drawable.expand_more),
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            AnimatedVisibility(visible = showAiConfig, enter = fadeIn() + expandVertically()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MenuRowSurface)
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        text = "Chọn công cụ dịch",
+                        color = Color(0xFFB5B5B5),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val providers = listOf("Google", "Gemini", "OpenRouter", "OpenAI", "Mistral", "DeepL", "Custom")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        providers.forEach { p ->
+                            val selected = aiProvider == p
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = if (selected) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(50),
+                                    )
+                                    .clickable {
+                                        setAiProvider(p)
+                                        if (p in listOf("Gemini", "OpenRouter", "OpenAI")) {
+                                            setOpenRouterBaseUrl(defaultBaseUrlForProvider(p))
+                                            setOpenRouterModel(defaultModelForProvider(p))
+                                        } else if (p == "Mistral") {
+                                            setOpenRouterModel(defaultModelForProvider(p))
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = if (p == "Google") "Google (Miễn phí)" else p,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+
+                    if (aiProvider != "Google") {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val isDeepL = aiProvider == "DeepL"
+                        val currentKey = if (isDeepL) deeplKey else openRouterKey
+                        val updateKey = if (isDeepL) setDeeplKey else setOpenRouterKey
+                        AiConfigField(
+                            label = if (isDeepL) "DeepL API Key" else "$aiProvider API Key",
+                            value = currentKey,
+                            placeholder = "Dán API key vào đây...",
+                            onValueChange = { updateKey(it.trim()) },
+                            visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailing = {
+                                Text(
+                                    text = if (revealKey) "Ẩn" else "Hiện",
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { revealKey = !revealKey }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            },
+                        )
+
+                        if (!isDeepL) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AiConfigField(
+                                label = "Model",
+                                value = openRouterModel,
+                                placeholder = defaultModelForProvider(aiProvider).ifBlank { "ví dụ: gemini-2.5-flash" },
+                                onValueChange = { setOpenRouterModel(it.trim()) },
+                            )
+                        }
+
+                        if (aiProvider == "Custom") {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AiConfigField(
+                                label = "API URL (HTTPS)",
+                                value = openRouterBaseUrl,
+                                placeholder = "https://.../v1/chat/completions",
+                                onValueChange = { setOpenRouterBaseUrl(it.trim()) },
+                            )
+                        }
+
+                        if (!isDeepL) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Translated" to "Dịch nghĩa", "Transcribed" to "Phiên âm").forEach { (modeKey, modeLabel) ->
+                                    val modeSelected = (translateMode == modeKey) || (modeKey == "Translated" && translateMode != "Transcribed")
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (modeSelected) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
+                                            .clickable { setTranslateMode(modeKey) }
+                                            .padding(vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = modeLabel,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (modeSelected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Key được mã hóa cục bộ trên máy. Nếu để trống key, app tự dùng Google Dịch miễn phí.",
+                            color = Color(0xFF9A9A9A),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
@@ -858,6 +1061,60 @@ internal fun PillButton(
         )
         if (trailing != null) {
             Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = 9.dp)) { trailing() }
+        }
+    }
+}
+
+@Composable
+private fun AiConfigField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onValueChange: (String) -> Unit,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            color = Color(0xFFB5B5B5),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(5.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black.copy(alpha = 0.28f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = Color.White.copy(alpha = 0.36f),
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    visualTransformation = visualTransformation,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (trailing != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                trailing()
+            }
         }
     }
 }
