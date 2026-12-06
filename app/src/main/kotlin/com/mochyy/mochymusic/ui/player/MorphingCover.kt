@@ -5,7 +5,10 @@ package com.mochyy.mochymusic.ui.player
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1420,17 +1423,22 @@ fun MorphingCover(
                 ) {
                     MiniPlayerButton(onClick = { playerConnection?.togglePlayPause() }) {
                         val tint = MaterialTheme.colorScheme.onSurface
-                        // replay pops in for a finished song; play and pause swap with the flagship's squash
+                        // Play <-> Pause <-> Replay morph smoothly via AnimatedContent + spring scale
+                        val iconMode = when {
+                            playbackState == Player.STATE_ENDED -> 2
+                            isPlaying -> 1
+                            else -> 0
+                        }
                         AnimatedContent(
-                            targetState = playbackState == Player.STATE_ENDED,
+                            targetState = iconMode,
                             transitionSpec = { MiniIconSwap },
                             contentAlignment = Alignment.Center,
                             label = "miniPlayerIcon",
-                        ) { ended ->
-                            if (ended) {
-                                Icon(painter = painterResource(R.drawable.replay), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-                            } else {
-                                AnimatedPlayGlyph(playing = isPlaying, color = tint, height = MiniPlayHeight)
+                        ) { mode ->
+                            when (mode) {
+                                2 -> Icon(painter = painterResource(R.drawable.replay), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                                1 -> AnimatedPlayGlyph(playing = true, color = tint, height = MiniPlayHeight)
+                                else -> AnimatedPlayGlyph(playing = false, color = tint, height = MiniPlayHeight)
                             }
                         }
                     }
@@ -1488,9 +1496,9 @@ private val MiniButtonHighlight = RoundedHighlight(
 private val MiniPlayHeight = 19.dp
 private val MiniSkipWidth = 19.dp
 
-/** Play turning into pause (and back) pops the new icon in from small as the old one shrinks away. */
-private val MiniIconSwap = (fadeIn(tween(160)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.6f)) togetherWith
-    (fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.6f))
+/** Play turning into pause (and back) morphs smoothly with a spring pop. */
+private val MiniIconSwap = (fadeIn(tween(150)) + scaleIn(spring(dampingRatio = 0.68f, stiffness = 500f), initialScale = 0.55f)) togetherWith
+    (fadeOut(tween(110)) + scaleOut(tween(140), targetScale = 0.55f))
 
 // one of the mini player's buttons: generous hit target, tactile haptic feedback & round highlight on tap
 @Composable
@@ -1649,6 +1657,7 @@ private fun MiniSongLines(
     val showVisualizer = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowVisualizer
     val showLyrics = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLyrics
     val showProgress = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowProgress
+    val isPlaying = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1659,9 +1668,13 @@ private fun MiniSongLines(
         androidx.compose.foundation.layout.Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                ),
         ) {
-            if (isActiveSlot && showVisualizer && !isCompact) {
+            if (isActiveSlot && !isCompact && (showVisualizer || isPlaying)) {
                 MiniWaveEqualizerBars()
             }
             Text(
@@ -2209,14 +2222,33 @@ private fun SheetPillGlass(
     val density = LocalDensity.current
     val startPx = with(density) { pillFrame.start.toPx() }
     val endPx = with(density) { pillFrame.end.toPx() }
+    // ColorOS 17 Live Alert horizontal spring pulse whenever playback state flips
+    val isPlaying = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    val livePulse = remember { Animatable(1f) }
+    var seenInitialState by remember { mutableStateOf(false) }
+    LaunchedEffect(isPlaying) {
+        if (!seenInitialState) {
+            seenInitialState = true
+            return@LaunchedEffect
+        }
+        if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) return@LaunchedEffect
+        livePulse.animateTo(if (isPlaying) 1.028f else 0.978f, tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+        livePulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
+    }
     // the same frosted glass as the nav bar; the sheet's clip trims the margin it blurs past its edges
     Box(
         modifier = Modifier
             .sheetShapeLayout(progressProvider, endpointsPx, startPx, endPx)
-            .then(
-                if (merged) Modifier.graphicsLayer { alpha = smoothstep(progressProvider() / MergedGlassInBy) }
-                else Modifier
-            ),
+            .graphicsLayer {
+                val p = progressProvider()
+                val morphWeight = (1f - p * 3f).coerceIn(0f, 1f)
+                val sx = 1f + (livePulse.value - 1f) * morphWeight
+                if (sx != 1f) {
+                    scaleX = sx
+                    scaleY = 1f + (livePulse.value - 1f) * 0.45f * morphWeight
+                }
+                if (merged) alpha = smoothstep(p / MergedGlassInBy)
+            },
     ) {
         FrostedChromeGlass(
             state = glassState,

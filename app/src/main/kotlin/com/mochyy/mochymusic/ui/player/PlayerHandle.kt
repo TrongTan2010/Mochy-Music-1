@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
@@ -71,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.mochyy.mochymusic.ui.component.BottomSheetState
+import com.mochyy.mochymusic.ui.component.bounceClick
 import com.mochyy.mochymusic.ui.component.drawBendingBar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -202,14 +204,22 @@ fun PlayerHandle(
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
     ) {
+        val topRim = remember {
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.44f),
+                0.5f to Color.White.copy(alpha = 0.10f),
+                1f to Color.White.copy(alpha = 0.22f),
+            )
+        }
         // Left: circular frosted glass collapse button (v)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(36.dp)
+                .size(38.dp)
+                .bounceClick(pressedScale = 0.86f)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                .border(1.dp, topRim, CircleShape)
                 .clickable(enabled = sheet.progress >= HandleTapMinProgress) {
                     sheet.collapseSoft()
                 },
@@ -227,9 +237,10 @@ fun PlayerHandle(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .height(32.dp)
+                .bounceClick(pressedScale = 0.92f)
                 .clip(RoundedCornerShape(50))
                 .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                .border(1.dp, topRim, RoundedCornerShape(50))
                 .clickable(enabled = sheet.progress >= HandleTapMinProgress) {
                     sheet.collapseSoft()
                 }
@@ -248,10 +259,11 @@ fun PlayerHandle(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(36.dp)
+                .size(38.dp)
+                .bounceClick(pressedScale = 0.86f)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                .border(1.dp, topRim, CircleShape)
                 .clickable(enabled = sheet.progress >= HandleTapMinProgress && onMenuClick != null) {
                     onMenuClick?.invoke()
                 },

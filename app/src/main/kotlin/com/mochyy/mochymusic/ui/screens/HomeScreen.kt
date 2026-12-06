@@ -1166,6 +1166,7 @@ fun HomeScreen(
             onClick = { playSong(song) },
             onLongClick = { showSongMenu(song) },
             onMoreClick = { showSongMenu(song) },
+            showQuickPlay = true,
         )
     }
 
@@ -1180,6 +1181,7 @@ fun HomeScreen(
             onClick = { playSong(song) },
             onLongClick = { showSongMenu(song) },
             onMoreClick = { showSongMenu(song) },
+            showQuickPlay = true,
         )
     }
 
@@ -1509,6 +1511,42 @@ fun HomeScreen(
 
                 // nothing but bones while the launch intro plays; the rows reveal once it lands
                 if (!launchHold) {
+                    item(key = "home_glass_search_bar", contentType = "search_bar") {
+                        val searchPillShape = RoundedCornerShape(50)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = HomeContentInset)
+                                .padding(top = 6.dp, bottom = 22.dp)
+                                .height(46.dp)
+                                .bounceClick(pressedScale = 0.96f)
+                                .clip(searchPillShape)
+                                .background(com.mochyy.mochymusic.ui.component.LiquidGlassCardFillBrush, searchPillShape)
+                                .border(1.dp, com.mochyy.mochymusic.ui.component.LiquidGlassCardRimBrush, searchPillShape)
+                                .clickable { navController.navigateToTab(Screens.Search.route) }
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.search_outline),
+                                contentDescription = stringResource(R.string.search),
+                                tint = Color.White.copy(alpha = 0.76f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Tìm bài hát, nghệ sĩ, playlist...",
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                ),
+                                color = Color.White.copy(alpha = 0.56f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     item(key = "home_soundcloud_shelf", contentType = "soundcloud_shelf") {
                         HomeSoundCloudShelf(
                             isPlayingNow = isPlayingNow,
@@ -1913,7 +1951,14 @@ fun HomeScreen(
                         label = "topBarProgress"
                     )
 
-                    // Apple Music iOS 18 style bold "Trang chủ" header always visible at top left
+                    // Minimalist greeting + Apple Music iOS 26 style bold "Trang chủ" header
+                    val greeting = remember {
+                        when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                            in 5..11 -> "Chào buổi sáng"
+                            in 12..17 -> "Chào buổi chiều"
+                            else -> "Chào buổi tối"
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1927,18 +1972,30 @@ fun HomeScreen(
                                 .size(24.dp, 26.dp)
                         )
 
-                        Text(
-                            text = "Trang chủ",
-                            style = TextStyle(
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 30.sp,
-                                letterSpacing = (-0.025).em,
-                            ),
-                            color = Color.White,
-                            maxLines = 1,
-                            modifier = Modifier.launchRise(order = 0, distance = HomeTopBarRise),
-                        )
+                        Column(modifier = Modifier.launchRise(order = 0, distance = HomeTopBarRise)) {
+                            Text(
+                                text = greeting,
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.01.em,
+                                ),
+                                color = Color.White.copy(alpha = 0.62f),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "Trang chủ",
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 28.sp,
+                                    letterSpacing = (-0.025).em,
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
                     }
 
                     Row(

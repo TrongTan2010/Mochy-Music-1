@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -102,8 +103,8 @@ private val CoverRimBrush = Brush.verticalGradient(
     0.5f to Color.White.copy(alpha = 0.06f),
     1f to Color.White.copy(alpha = 0.14f),
 )
-val HomeRowHeight = 62.dp
-private val HomeRowCoverSize = 48.dp
+val HomeRowHeight = 66.dp
+private val HomeRowCoverSize = 52.dp
 
 /**
  * A song row's height: [HomeRowHeight], or taller when a big system font size makes the title and
@@ -251,6 +252,12 @@ fun HomeCoverCard(
     val plateModifier = if (!circular) {
         Modifier
             .width(size + 16.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.55f),
+            )
             .clip(cardShape)
             .background(LiquidGlassCardFillBrush, cardShape)
             .border(0.75.dp, LiquidGlassCardRimBrush, cardShape)
@@ -424,9 +431,11 @@ fun HomeTrackRow(
     coverModifier: Modifier = Modifier,
     /** A song's id: marks the row when the song is downloaded or an imported file. */
     songId: String? = null,
+    /** Shows a circular frosted-glass quick Play/Pause button on the trailing side of the row. */
+    showQuickPlay: Boolean = false,
 ) = HomeTrackRow(
     thumbnailUrl, title, subtitle, isActive, { isPlaying }, onClick, onLongClick, onMoreClick, modifier,
-    rank, coverShape, coverModifier, songId,
+    rank, coverShape, coverModifier, songId, showQuickPlay,
 )
 
 // isPlaying is read only inside the cover's indicator, so a play or pause doesn't recompose every row
@@ -446,6 +455,7 @@ fun HomeTrackRow(
     coverShape: Shape = RoundedCornerShape((HomeCardCornerRadius * 0.56f).coerceIn(0.dp, 20.dp)),
     coverModifier: Modifier = Modifier,
     songId: String? = null,
+    showQuickPlay: Boolean = false,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -506,6 +516,27 @@ fun HomeTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (showQuickPlay) {
+            val activePlaying = isActive && isPlaying()
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .bounceClick(pressedScale = 0.86f)
+                    .clip(CircleShape)
+                    .background(if (isActive) AppleMusicAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
+                    .border(0.75.dp, CoverRimBrush, CircleShape)
+                    .clickable(onClick = onClick),
+            ) {
+                Icon(
+                    painter = painterResource(if (activePlaying) R.drawable.pause else R.drawable.play),
+                    contentDescription = stringResource(if (activePlaying) R.string.pause else R.string.play),
+                    tint = if (isActive) AppleMusicAccent else Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
         }
         if (onMoreClick != null) Box(
             contentAlignment = Alignment.Center,
