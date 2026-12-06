@@ -42,6 +42,12 @@ import kotlinx.coroutines.launch
 /** Luminous soft touch wash on pressed cards and rows */
 val HighlightColor = Color.White.copy(alpha = 0.14f)
 
+private val PressRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.38f),
+    0.45f to Color.White.copy(alpha = 0.08f),
+    1f to Color.White.copy(alpha = 0.12f),
+)
+
 /**
  * a soft rounded box that fades in behind whatever is pressed, in place of material's square
  * ripple. it's drawn under the content so nothing gets clipped, and it can spill past the bounds
@@ -83,6 +89,8 @@ private class RoundedHighlightNode(
     private val strength = Animatable(0f)
     private val pressScale = Animatable(1f)
     private var isFocused = false
+    private var cachedStrokePx = -1f
+    private var cachedStroke = Stroke(3f)
 
     override fun onAttach() {
         coroutineScope.launch {
@@ -143,20 +151,19 @@ private class RoundedHighlightNode(
                     size = rectSize,
                     cornerRadius = radius,
                 )
-                // crisp top-lit luminous rim on press (GPU-only, zero blur pass)
+                // crisp top-lit luminous rim on press (GPU-only, zero per-frame allocations)
                 val strokePx = 1.dp.toPx()
+                if (strokePx != cachedStrokePx) {
+                    cachedStrokePx = strokePx
+                    cachedStroke = Stroke(strokePx)
+                }
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.38f * s),
-                        0.45f to Color.White.copy(alpha = 0.08f * s),
-                        1f to Color.White.copy(alpha = 0.12f * s),
-                        startY = topLeft.y,
-                        endY = topLeft.y + rectSize.height,
-                    ),
+                    brush = PressRimBrush,
                     topLeft = topLeft,
                     size = rectSize,
                     cornerRadius = radius,
-                    style = Stroke(strokePx),
+                    style = cachedStroke,
+                    alpha = s,
                 )
             }
             this@draw.drawContent()

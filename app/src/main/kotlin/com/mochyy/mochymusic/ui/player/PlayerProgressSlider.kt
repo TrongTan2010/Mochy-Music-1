@@ -167,16 +167,19 @@ fun PlayerProgressSlider(
     }
     val transport = playerConnection.uiState.transportState.collectAsState()
     val transportState = transport.value
+    // Isolated via derivedStateOf so 15Hz progress.value ticks never recompose the slider or best-part lookup
+    val stableDurationMs by remember(durationKnown) {
+        derivedStateOf { if (durationKnown) progress.value.duration else 0L }
+    }
     val bestPart = rememberBestPart(
-        durationMs = if (durationKnown) progress.value.duration else 0L,
+        durationMs = stableDurationMs,
         active = active,
     )
-    val bestPartFraction by remember(bestPart, durationKnown) {
+    val bestPartFraction by remember(bestPart, stableDurationMs) {
         derivedStateOf {
             val bp = bestPart
-            val dur = progress.value.duration
-            if (bp == null || !durationKnown || dur <= 0L) null
-            else (bp.positionMs.toFloat() / dur.toFloat()).coerceIn(0.04f, 0.96f)
+            if (bp == null || stableDurationMs <= 0L) null
+            else (bp.positionMs.toFloat() / stableDurationMs.toFloat()).coerceIn(0.04f, 0.96f)
         }
     }
     val storedSeekBarStyle by com.mochyy.mochymusic.utils.rememberEnumPreference(
@@ -572,6 +575,15 @@ private fun LoadingLabel(style: TextStyle, color: Color) {
 
 private val BestPartGold = Color(0xFFFFD66B)
 private val BestPartCore = Color(0xFFFFF8DC)
+private val BestPartPillShape = RoundedCornerShape(50)
+private val BestPartRimActive = Brush.verticalGradient(
+    0f to BestPartCore.copy(alpha = 0.72f),
+    1f to BestPartGold.copy(alpha = 0.34f),
+)
+private val BestPartRimIdle = Brush.verticalGradient(
+    0f to BestPartCore.copy(alpha = 0.45f),
+    1f to BestPartGold.copy(alpha = 0.18f),
+)
 
 @Composable
 internal fun rememberBestPart(durationMs: Long, active: Boolean): BestPart? {
@@ -658,7 +670,6 @@ internal fun BestPartJumpChip(
                     pos in (bp.positionMs - 1_500L)..(bp.positionMs + 25_000L)
                 }
             }
-            val pillShape = RoundedCornerShape(50)
             val label = if (compact) {
                 "\u2726 Hay nhất · ${makeTimeString(bp.positionMs)}"
             } else {
@@ -668,18 +679,15 @@ internal fun BestPartJumpChip(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .bounceClick(pressedScale = 0.88f)
-                    .clip(pillShape)
+                    .clip(BestPartPillShape)
                     .background(
                         BestPartGold.copy(alpha = if (inBestPart) 0.24f else 0.14f),
-                        pillShape,
+                        BestPartPillShape,
                     )
                     .border(
                         width = 0.75.dp,
-                        brush = Brush.verticalGradient(
-                            0f to BestPartCore.copy(alpha = if (inBestPart) 0.72f else 0.45f),
-                            1f to BestPartGold.copy(alpha = if (inBestPart) 0.34f else 0.18f),
-                        ),
-                        shape = pillShape,
+                        brush = if (inBestPart) BestPartRimActive else BestPartRimIdle,
+                        shape = BestPartPillShape,
                     )
                     .clickable {
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)

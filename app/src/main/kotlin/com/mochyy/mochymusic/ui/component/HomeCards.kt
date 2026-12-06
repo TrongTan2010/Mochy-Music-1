@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -247,17 +246,14 @@ fun HomeCoverCard(
     cover: (@Composable (Dp) -> Unit)? = null,
 ) {
     val size = homeCardSize()
-    val shape = if (circular) CircleShape else RoundedCornerShape(HomeCardCornerRadius)
-    val cardShape = RoundedCornerShape(HomeCardCornerRadius + 6.dp)
+    val cornerRadius = HomeCardCornerRadius
+    val shape = remember(circular, cornerRadius) {
+        if (circular) CircleShape else RoundedCornerShape(cornerRadius)
+    }
+    val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius + 6.dp) }
     val plateModifier = if (!circular) {
         Modifier
             .width(size + 16.dp)
-            .shadow(
-                elevation = 10.dp,
-                shape = cardShape,
-                ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.55f),
-            )
             .clip(cardShape)
             .background(LiquidGlassCardFillBrush, cardShape)
             .border(0.75.dp, LiquidGlassCardRimBrush, cardShape)
@@ -357,7 +353,8 @@ fun HomeVideoCard(
     isPlaying: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(HomeCardCornerRadius)
+    val cornerRadius = HomeCardCornerRadius
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     var useFallback by remember(videoId) { mutableStateOf(false) }
 
     Box(
@@ -518,24 +515,7 @@ fun HomeTrackRow(
             }
         }
         if (showQuickPlay) {
-            val activePlaying = isActive && isPlaying()
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(32.dp)
-                    .bounceClick(pressedScale = 0.86f)
-                    .clip(CircleShape)
-                    .background(if (isActive) AppleMusicAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
-                    .border(0.75.dp, CoverRimBrush, CircleShape)
-                    .clickable(onClick = onClick),
-            ) {
-                Icon(
-                    painter = painterResource(if (activePlaying) R.drawable.pause else R.drawable.play),
-                    contentDescription = stringResource(if (activePlaying) R.string.pause else R.string.play),
-                    tint = if (isActive) AppleMusicAccent else Color.White.copy(alpha = 0.92f),
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+            QuickPlayButton(isActive = isActive, isPlaying = isPlaying, onClick = onClick)
             Spacer(Modifier.width(4.dp))
         }
         if (onMoreClick != null) Box(
@@ -559,6 +539,34 @@ fun HomeTrackRow(
                 )
             }
         }
+    }
+}
+
+private val QuickPlayHighlight = RoundedHighlight(cornerRadius = 16.dp)
+
+// Isolated so reading isPlaying() only recomposes the active track's 32dp button, never the whole row
+@Composable
+private fun QuickPlayButton(
+    isActive: Boolean,
+    isPlaying: () -> Boolean,
+    onClick: () -> Unit,
+) {
+    val activePlaying = if (isActive) isPlaying() else false
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(if (isActive) AppleMusicAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
+            .border(0.75.dp, CoverRimBrush, CircleShape)
+            .clickable(interactionSource = null, indication = QuickPlayHighlight, onClick = onClick),
+    ) {
+        Icon(
+            painter = painterResource(if (activePlaying) R.drawable.pause else R.drawable.play),
+            contentDescription = stringResource(if (activePlaying) R.string.pause else R.string.play),
+            tint = if (isActive) AppleMusicAccent else Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -610,8 +618,8 @@ fun HomeHopInCard(
     sharedElementKey: String? = null,
     cover: (@Composable (Dp, Shape) -> Unit)? = null,
 ) {
-    val radius = (HomeCardCornerRadius * 0.65f).coerceIn(0.dp, 18.dp)
-    val shape = RoundedCornerShape(radius)
+    val cornerRadius = HomeCardCornerRadius
+    val shape = remember(cornerRadius) { RoundedCornerShape((cornerRadius * 0.65f).coerceIn(0.dp, 18.dp)) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,

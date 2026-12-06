@@ -167,6 +167,28 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     return pill
 }
 
+private val NavPillRestFillBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.26f),
+    0.46f to Color.White.copy(alpha = 0.13f),
+    1f to Color.White.copy(alpha = 0.17f),
+)
+
+private val NavPillRestRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.52f),
+    0.5f to Color.White.copy(alpha = 0.12f),
+    1f to Color.White.copy(alpha = 0.24f),
+)
+
+private var cachedNavRestStrokePx = -1f
+private var cachedNavRestStroke = Stroke(2.7f)
+private fun navRestStrokeFor(widthPx: Float): Stroke {
+    if (widthPx != cachedNavRestStrokePx) {
+        cachedNavRestStrokePx = widthPx
+        cachedNavRestStroke = Stroke(widthPx)
+    }
+    return cachedNavRestStroke
+}
+
 /** Authentic iOS 26 neutral crystal Liquid Glass lens pill behind the lit/scrubbed tab; drawn in drawBehind with 0 recompositions and 0 RenderEffect rebuilds */
 internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () -> Boolean = { true }): Modifier = drawBehind {
     if (!drawn()) return@drawBehind
@@ -181,54 +203,67 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     val topLeft = Offset(rect.left, rect.top)
     val pillSize = Size(rect.width, rect.height)
     val cr = CornerRadius(pillSize.height / 2f)
+    val atRest = energy < 0.01f
 
-    // 1. Neutral iOS 26 / ColorOS 17 crystal frosted glass interior
-    drawRoundRect(
-        brush = Brush.verticalGradient(
+    // 1. Neutral iOS 26 / ColorOS 17 crystal frosted glass interior (zero-alloc cached brush at rest)
+    val fillBrush = if (atRest) {
+        NavPillRestFillBrush
+    } else {
+        Brush.verticalGradient(
             0f to Color.White.copy(alpha = (0.26f + 0.16f * energy).coerceAtMost(0.46f)),
             0.46f to Color.White.copy(alpha = (0.13f + 0.08f * energy).coerceAtMost(0.25f)),
             1f to Color.White.copy(alpha = (0.17f + 0.10f * energy).coerceAtMost(0.32f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
-        ),
+        )
+    }
+    drawRoundRect(
+        brush = fillBrush,
         topLeft = topLeft,
         size = pillSize,
         cornerRadius = cr,
         alpha = shown,
     )
 
-    // 2. Inner top caustic sheen (softly visible at rest, intensifies when lifted under a finger)
-    val causticAlpha = (0.09f + 0.20f * lift).coerceAtMost(0.28f)
-    drawRoundRect(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color.White.copy(alpha = causticAlpha),
-                Color.Transparent,
+    // 2. Inner top caustic sheen only when lifted under a finger (skips radial shader at rest)
+    if (lift > 0.02f) {
+        val causticAlpha = (0.22f * lift).coerceAtMost(0.28f)
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = causticAlpha),
+                    Color.Transparent,
+                ),
+                center = Offset(topLeft.x + pillSize.width * 0.5f, topLeft.y + pillSize.height * 0.22f),
+                radius = pillSize.width * 0.65f,
             ),
-            center = Offset(topLeft.x + pillSize.width * 0.5f, topLeft.y + pillSize.height * 0.22f),
-            radius = pillSize.width * 0.65f,
-        ),
-        topLeft = topLeft,
-        size = pillSize,
-        cornerRadius = cr,
-        alpha = shown,
-    )
+            topLeft = topLeft,
+            size = pillSize,
+            cornerRadius = cr,
+            alpha = shown,
+        )
+    }
 
-    // 3. Top-lit Fresnel specular rim (0.9dp resting -> 1.3dp lifted crystal highlight)
-    val strokePx = (0.9.dp + 0.4.dp * lift.coerceIn(0f, 1f)).toPx()
+    // 3. Top-lit Fresnel specular rim (cached brush & stroke at rest)
+    val strokePx = if (atRest) 0.9.dp.toPx() else (0.9.dp + 0.4.dp * lift.coerceIn(0f, 1f)).toPx()
     val halfStroke = strokePx / 2f
-    drawRoundRect(
-        brush = Brush.verticalGradient(
+    val rimBrush = if (atRest) {
+        NavPillRestRimBrush
+    } else {
+        Brush.verticalGradient(
             0f to Color.White.copy(alpha = (0.52f + 0.30f * energy).coerceAtMost(0.86f)),
             0.5f to Color.White.copy(alpha = (0.12f + 0.08f * energy).coerceAtMost(0.24f)),
             1f to Color.White.copy(alpha = (0.24f + 0.18f * energy).coerceAtMost(0.48f)),
             startY = topLeft.y,
             endY = topLeft.y + pillSize.height,
-        ),
+        )
+    }
+    drawRoundRect(
+        brush = rimBrush,
         topLeft = Offset(topLeft.x + halfStroke, topLeft.y + halfStroke),
         size = Size((pillSize.width - strokePx).coerceAtLeast(0f), (pillSize.height - strokePx).coerceAtLeast(0f)),
         cornerRadius = CornerRadius((cr.x - halfStroke).coerceAtLeast(0f)),
-        style = Stroke(strokePx),
+        style = if (atRest) navRestStrokeFor(strokePx) else Stroke(strokePx),
         alpha = shown,
     )
 }

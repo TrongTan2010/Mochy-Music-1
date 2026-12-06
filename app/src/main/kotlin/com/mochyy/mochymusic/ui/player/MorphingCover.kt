@@ -118,6 +118,7 @@ import com.mochyy.mochymusic.ui.component.DownscaledBlur
 import com.mochyy.mochymusic.ui.component.rememberCoverBlurAvailable
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedPlayGlyph
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedSkipGlyph
@@ -272,6 +273,11 @@ internal val LyricsHeaderArtX = 36.dp
 internal val LyricsHeaderArtTopFromStatusBar = 28.dp
 
 private val SquaredCoverCornerRadius = 26.dp
+private val ExpandedCoverRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.42f),
+    0.38f to Color.White.copy(alpha = 0.08f),
+    1f to Color.White.copy(alpha = 0.20f),
+)
 
 // room between two squared cards while they swipe, so one card leaves whole before the next arrives
 private val SquaredCardGap = 20.dp
@@ -1012,25 +1018,25 @@ fun MorphingCover(
                         artShape.radius = lerp(base, LyricsHeaderCornerRadius, lyricsProgressProvider())
                         shape = artShape
                     }
-                    .drawWithContent {
-                        drawContent()
-                        if (coverStyle == PlayerCoverStyle.SQUARED && !isDiscStyle && !isEdgeToEdge && !alternateStyle) {
-                            val rimAlpha = (progressProvider() * (1f - lyricsProgressProvider())).coerceIn(0f, 1f)
-                            if (rimAlpha > 0.05f) {
-                                val strokePx = 1.dp.toPx()
-                                val half = strokePx / 2f
-                                val r = (artShape.radius.toPx() - half).coerceAtLeast(0f)
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        0f to Color.White.copy(alpha = 0.42f * rimAlpha),
-                                        0.38f to Color.White.copy(alpha = 0.08f * rimAlpha),
-                                        1f to Color.White.copy(alpha = 0.20f * rimAlpha),
-                                    ),
-                                    topLeft = Offset(half, half),
-                                    size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
-                                    cornerRadius = CornerRadius(r, r),
-                                    style = Stroke(strokePx),
-                                )
+                    .drawWithCache {
+                        val strokePx = 1.dp.toPx()
+                        val half = strokePx / 2f
+                        val rimStroke = Stroke(strokePx)
+                        onDrawWithContent {
+                            drawContent()
+                            if (coverStyle == PlayerCoverStyle.SQUARED && !isDiscStyle && !isEdgeToEdge && !alternateStyle) {
+                                val rimAlpha = (progressProvider() * (1f - lyricsProgressProvider())).coerceIn(0f, 1f)
+                                if (rimAlpha > 0.05f) {
+                                    val r = (artShape.radius.toPx() - half).coerceAtLeast(0f)
+                                    drawRoundRect(
+                                        brush = ExpandedCoverRimBrush,
+                                        topLeft = Offset(half, half),
+                                        size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+                                        cornerRadius = CornerRadius(r, r),
+                                        style = rimStroke,
+                                        alpha = rimAlpha,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1657,7 +1663,10 @@ private fun MiniSongLines(
     val showVisualizer = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowVisualizer
     val showLyrics = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLyrics
     val showProgress = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowProgress
-    val isPlaying = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    // Only the active expanded slot subscribes to playback state & animates waveform entry
+    val showLiveWave = isActiveSlot && !isCompact && (
+        showVisualizer || LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1670,11 +1679,17 @@ private fun MiniSongLines(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                .then(
+                    if (isActiveSlot && !isCompact) {
+                        Modifier.animateContentSize(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                        )
+                    } else {
+                        Modifier
+                    }
                 ),
         ) {
-            if (isActiveSlot && !isCompact && (showVisualizer || isPlaying)) {
+            if (showLiveWave) {
                 MiniWaveEqualizerBars()
             }
             Text(
@@ -2222,18 +2237,17 @@ private fun SheetPillGlass(
     val density = LocalDensity.current
     val startPx = with(density) { pillFrame.start.toPx() }
     val endPx = with(density) { pillFrame.end.toPx() }
-    // ColorOS 17 Live Alert horizontal spring pulse whenever playback state flips
-    val isPlaying = LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    // ColorOS 17 Live Alert horizontal spring pulse driven without recomposing SheetPillGlass/FrostedChromeGlass
+    val playerConnection = LocalPlayerConnection.current
     val livePulse = remember { Animatable(1f) }
-    var seenInitialState by remember { mutableStateOf(false) }
-    LaunchedEffect(isPlaying) {
-        if (!seenInitialState) {
-            seenInitialState = true
-            return@LaunchedEffect
+    LaunchedEffect(playerConnection) {
+        val conn = playerConnection ?: return@LaunchedEffect
+        conn.isEffectivelyPlaying.drop(1).collectLatest { playing ->
+            if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) return@collectLatest
+            if (progressProvider() > 0.35f) return@collectLatest
+            livePulse.animateTo(if (playing) 1.028f else 0.978f, tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+            livePulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
         }
-        if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) return@LaunchedEffect
-        livePulse.animateTo(if (isPlaying) 1.028f else 0.978f, tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
-        livePulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
     }
     // the same frosted glass as the nav bar; the sheet's clip trims the margin it blurs past its edges
     Box(

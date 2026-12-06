@@ -1984,11 +1984,7 @@ fun HomeScreen(
                                 .background(Color.White.copy(alpha = 0.14f))
                                 .border(
                                     width = 0.75.dp,
-                                    brush = Brush.verticalGradient(
-                                        0f to Color.White.copy(alpha = 0.42f),
-                                        0.5f to Color.White.copy(alpha = 0.10f),
-                                        1f to Color.White.copy(alpha = 0.20f),
-                                    ),
+                                    brush = HomeOrbRimBrush,
                                     shape = CircleShape,
                                 )
                                 .clickable {
@@ -2065,6 +2061,12 @@ fun HomeScreen(
     }
     }
 }
+
+private val HomeOrbRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.42f),
+    0.5f to Color.White.copy(alpha = 0.10f),
+    1f to Color.White.copy(alpha = 0.20f),
+)
 
 private object HomeSoundCloudCache {
     data class Snapshot(
