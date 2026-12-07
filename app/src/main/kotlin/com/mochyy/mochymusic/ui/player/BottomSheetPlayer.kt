@@ -1179,36 +1179,20 @@ private fun PlayerSheet(
                                     val covered = styleCovered || styleQueueCovered
                                     if (covered) {
                                         alpha = 0f
-                                        renderEffect = null
                                     } else if (overlayP > 0.002f && com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
                                         val isColorOS = com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle ==
                                             com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
-                                        val recedeDepth = if (isColorOS) 0.12f else 0.08f
+                                        val recedeDepth = if (isColorOS) 0.09f else 0.06f
                                         val s = 1f - recedeDepth * overlayP
                                         scaleX = s
                                         scaleY = s
-                                        translationY = -(if (isColorOS) 12.dp else 18.dp).toPx() * overlayP
-                                        alpha = (1f - overlayP * (if (isColorOS) 0.55f else 0.65f)).coerceIn(0f, 1f)
-                                        val maxBlurDp = if (isColorOS) 5f else 4f
-                                        renderEffect = if (overlayP > 0.14f) {
-                                            val stepDp = when {
-                                                overlayP > 0.72f -> maxBlurDp
-                                                overlayP > 0.42f -> maxBlurDp * 0.65f
-                                                else -> maxBlurDp * 0.35f
-                                            }
-                                            com.mochyy.mochymusic.ui.component.BlurEffectCache.element(
-                                                stepDp.dp.toPx(),
-                                                android.graphics.Shader.TileMode.CLAMP,
-                                            )
-                                        } else {
-                                            null
-                                        }
+                                        translationY = -(if (isColorOS) 10.dp else 14.dp).toPx() * overlayP
+                                        alpha = (1f - overlayP * (if (isColorOS) 0.50f else 0.58f)).coerceIn(0f, 1f)
                                     } else {
                                         scaleX = 1f
                                         scaleY = 1f
                                         translationY = 0f
                                         alpha = 1f
-                                        renderEffect = null
                                     }
                                 },
                         )

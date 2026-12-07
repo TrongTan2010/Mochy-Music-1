@@ -862,12 +862,20 @@ private fun StyleOverlayShell(
     content: @Composable (pageWidth: Dp, pageHeight: Dp, nav: Dp, backgroundStyle: PlayerBackgroundStyle) -> Unit,
 ) {
     val shown = remember { Animatable(0f) }
+    val currentProgressState by rememberUpdatedState(progressState)
     LaunchedEffect(open) {
         if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled ||
             !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled
         ) {
-            shown.snapTo(if (open) 1f else 0f)
+            val target = if (open) 1f else 0f
+            shown.snapTo(target)
+            currentProgressState?.floatValue = target
         } else {
+            if (open && shown.value < 0.01f) {
+                // Pre-mount 2 frames so heavy LyricsScreen/QueueScreen layout finishes before the spring moves.
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { }
+            }
             val spec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
                 if (open) {
                     com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring
@@ -875,24 +883,24 @@ private fun StyleOverlayShell(
                     com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring
                 },
             )
-            shown.animateTo(if (open) 1f else 0f, spec)
+            shown.animateTo(if (open) 1f else 0f, spec) {
+                currentProgressState?.floatValue = value.coerceIn(0f, 1f)
+            }
+            currentProgressState?.floatValue = shown.value.coerceIn(0f, 1f)
         }
     }
     androidx.compose.runtime.DisposableEffect(progressState) {
         onDispose { progressState?.floatValue = 0f }
     }
-    LaunchedEffect(progressState) {
-        if (progressState != null) {
-            snapshotFlow { shown.value.coerceIn(0f, 1f) }.collect { progressState.floatValue = it }
-        }
-    }
     BackHandler(enabled = open, onBack = onClose)
     val currentOnCovered by rememberUpdatedState(onCoveredChange)
-    LaunchedEffect(Unit) {
-        snapshotFlow { shown.value >= 0.999f }
-            .collect { currentOnCovered(it) }
+    val coveredNow by remember { derivedStateOf { shown.value >= 0.995f } }
+    LaunchedEffect(coveredNow) {
+        currentOnCovered(coveredNow)
     }
-    if (!open && shown.value < 0.001f) return
+    // Critical: read via derivedStateOf so animating `shown.value` NEVER recomposes the whole overlay 90x/sec.
+    val visible by remember { derivedStateOf { shown.value > 0.001f } }
+    if (!open && !visible) return
 
     val connection = LocalPlayerConnection.current ?: return
     val track by connection.uiState.trackInfo.collectAsState()
@@ -904,8 +912,6 @@ private fun StyleOverlayShell(
     )
     val isColorOS = com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle ==
         com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val rimStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -913,50 +919,25 @@ private fun StyleOverlayShell(
             .graphicsLayer {
                 val p = shown.value
                 val clamped = p.coerceIn(0f, 1f)
-                val flight = (1f - clamped).coerceIn(0f, 1f)
                 alpha = (clamped * 1.45f).coerceIn(0f, 1f)
-                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
-                    val baseScale = if (isColorOS) 0.85f else 0.90f
-                    val s = baseScale + (1f - baseScale) * p.coerceIn(0f, 1.04f)
+                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive && clamped < 0.999f) {
+                    val baseScale = if (isColorOS) 0.90f else 0.93f
+                    val s = baseScale + (1f - baseScale) * p.coerceIn(0f, 1.03f)
                     scaleX = s
                     scaleY = s
-                    val travel = if (isColorOS) 52.dp else 76.dp
-                    translationY = (1f - p) * travel.toPx()
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.56f)
-                    val maxCorner = if (isColorOS) 38f else 30f
-                    val cornerIdx = (maxCorner * flight).toInt().coerceIn(0, 38)
-                    if (cornerIdx > 0) {
-                        shape = com.mochyy.mochymusic.ui.utils.transitionCornerShape(cornerIdx)
-                        clip = true
-                        shadowElevation = (24.dp * flight).toPx()
-                    } else {
-                        shape = androidx.compose.ui.graphics.RectangleShape
-                        clip = false
-                        shadowElevation = 0f
-                    }
+                    val travel = if (isColorOS) 36.dp else 48.dp
+                    translationY = (1f - clamped) * travel.toPx()
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.54f)
                 } else {
-                    shape = androidx.compose.ui.graphics.RectangleShape
-                    clip = false
-                    shadowElevation = 0f
-                }
-            }
-            .drawWithContent {
-                drawContent()
-                val flight = (1f - shown.value.coerceIn(0f, 1f))
-                if (flight > 0.015f && com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
-                    val maxCorner = if (isColorOS) 38f else 30f
-                    val cornerPx = (maxCorner * flight).dp.toPx()
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = (if (isColorOS) 0.18f else 0.12f) * flight),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx),
-                        style = rimStroke,
-                    )
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationY = 0f
                 }
             },
     ) {
         val pageWidth = maxWidth
         val pageHeight = maxHeight
-        // the player's own background, as under the flagship's lyrics: nothing of the style shows through
+        // Keep backdrop animation paused during flight so GPU never runs two full-screen mesh shaders at once.
         Box(
             Modifier.fillMaxSize(),
         ) {
@@ -965,7 +946,7 @@ private fun StyleOverlayShell(
                 thumbnailUrl = track.thumbnailUrl,
                 width = pageWidth,
                 height = pageHeight,
-                animate = true,
+                animate = coveredNow,
                 modifier = Modifier.fillMaxSize(),
             )
         }

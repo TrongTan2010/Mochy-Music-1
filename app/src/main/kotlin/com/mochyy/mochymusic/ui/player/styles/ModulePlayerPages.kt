@@ -107,12 +107,19 @@ private fun ModulePlayerPage(
     progressState: androidx.compose.runtime.MutableFloatState? = null,
 ) {
     val shown = remember { Animatable(0f) }
+    val currentProgressState by rememberUpdatedState(progressState)
     LaunchedEffect(open) {
         if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled ||
             !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled
         ) {
-            shown.snapTo(if (open) 1f else 0f)
+            val target = if (open) 1f else 0f
+            shown.snapTo(target)
+            currentProgressState?.floatValue = target
         } else {
+            if (open && shown.value < 0.01f) {
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { }
+            }
             val spec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
                 if (open) {
                     com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring
@@ -120,25 +127,25 @@ private fun ModulePlayerPage(
                     com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring
                 },
             )
-            shown.animateTo(if (open) 1f else 0f, spec)
+            shown.animateTo(if (open) 1f else 0f, spec) {
+                currentProgressState?.floatValue = value.coerceIn(0f, 1f)
+            }
+            currentProgressState?.floatValue = shown.value.coerceIn(0f, 1f)
         }
     }
     androidx.compose.runtime.DisposableEffect(progressState) {
         onDispose { progressState?.floatValue = 0f }
     }
-    LaunchedEffect(progressState) {
-        if (progressState != null) {
-            snapshotFlow { shown.value.coerceIn(0f, 1f) }.collect { progressState.floatValue = it }
-        }
-    }
     BackHandler(enabled = open, onBack = onClose)
     // a page that lets the player show through (a tones background) never covers it, so the player keeps drawing
     val opaque = page.background != SkinBackground.Tones
     val currentOnCovered by rememberUpdatedState(onCoveredChange)
-    LaunchedEffect(opaque) {
-        snapshotFlow { opaque && shown.value >= 0.999f }.collect { currentOnCovered(it) }
+    val coveredNow by remember(opaque) { androidx.compose.runtime.derivedStateOf { opaque && shown.value >= 0.995f } }
+    LaunchedEffect(coveredNow) {
+        currentOnCovered(coveredNow)
     }
-    if (!open && shown.value < 0.001f) return
+    val visible by remember { androidx.compose.runtime.derivedStateOf { shown.value > 0.001f } }
+    if (!open && !visible) return
 
     val pageStyle = remember(style, page, name) { ModuleStyle("${style.key}#$name", style.skin, page, style.name, style.sub, style.values) }
     val pageActions = remember(actions, onClose) { actions.closingWith(onClose) }
@@ -152,23 +159,18 @@ private fun ModulePlayerPage(
             .fillMaxSize()
             .graphicsLayer {
                 val p = shown.value.coerceIn(0f, 1f)
-                alpha = (p * 1.35f).coerceIn(0f, 1f)
-                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
-                    val baseScale = if (isColorOS) 0.86f else 0.90f
+                alpha = (p * 1.4f).coerceIn(0f, 1f)
+                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive && p < 0.999f) {
+                    val baseScale = if (isColorOS) 0.90f else 0.93f
                     val s = baseScale + (1f - baseScale) * p
                     scaleX = s
                     scaleY = s
-                    val travel = if (isColorOS) 52.dp else 72.dp
+                    val travel = if (isColorOS) 36.dp else 48.dp
                     translationY = (1f - p) * travel.toPx()
-                    val maxCorner = if (isColorOS) 38f else 30f
-                    val cornerIdx = (maxCorner * (1f - p)).toInt().coerceIn(0, 38)
-                    if (cornerIdx > 0) {
-                        shape = com.mochyy.mochymusic.ui.utils.transitionCornerShape(cornerIdx)
-                        clip = true
-                    } else {
-                        shape = androidx.compose.ui.graphics.RectangleShape
-                        clip = false
-                    }
+                } else {
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationY = 0f
                 }
                 // each draw fades on its own instead of the whole page going through one buffer
                 compositingStrategy = CompositingStrategy.ModulateAlpha

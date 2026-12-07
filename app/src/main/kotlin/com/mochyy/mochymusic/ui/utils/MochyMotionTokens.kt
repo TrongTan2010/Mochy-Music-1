@@ -65,14 +65,14 @@ object MochyMotionTokens {
     val EaseSheet: CubicBezierEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
     private val HyperOSNavPushSpring: SpringSpec<IntOffset> = spring(
-        dampingRatio = 0.92f,
-        stiffness = 320f,
-        visibilityThreshold = IntOffset(1, 1),
+        dampingRatio = 0.94f,
+        stiffness = 480f,
+        visibilityThreshold = IntOffset(2, 2),
     )
     private val ColorOSNavPushSpring: SpringSpec<IntOffset> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 440f,
-        visibilityThreshold = IntOffset(1, 1),
+        dampingRatio = 0.86f,
+        stiffness = 580f,
+        visibilityThreshold = IntOffset(2, 2),
     )
 
     /** Page transition spring: HyperOS Folme smooth glide or ColorOS snappy elastic. */
@@ -80,29 +80,29 @@ object MochyMotionTokens {
         get() = if (isColorOS) ColorOSNavPushSpring else HyperOSNavPushSpring
 
     private val HyperOSNavDepthSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.94f,
-        stiffness = 320f,
-        visibilityThreshold = 0.002f,
+        dampingRatio = 0.95f,
+        stiffness = 480f,
+        visibilityThreshold = 0.005f,
     )
     private val ColorOSNavDepthSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.85f,
-        stiffness = 440f,
-        visibilityThreshold = 0.002f,
+        dampingRatio = 0.88f,
+        stiffness = 580f,
+        visibilityThreshold = 0.005f,
     )
 
-    /** Synchronized depth, dynamic corner morph & frosted blur spring. */
+    /** Synchronized depth spring (pure GPU matrix transform, fast settle on 90Hz). */
     val NavDepthSpring: SpringSpec<Float>
         get() = if (isColorOS) ColorOSNavDepthSpring else HyperOSNavDepthSpring
 
     private val HyperOSOverlayOpenSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.91f,
-        stiffness = 310f,
-        visibilityThreshold = 0.001f,
+        dampingRatio = 0.93f,
+        stiffness = 460f,
+        visibilityThreshold = 0.004f,
     )
     private val ColorOSOverlayOpenSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.80f,
-        stiffness = 410f,
-        visibilityThreshold = 0.001f,
+        dampingRatio = 0.84f,
+        stiffness = 540f,
+        visibilityThreshold = 0.004f,
     )
 
     /** Player <-> Lyrics / Queue overlay open spring matching active HyperOS or ColorOS preset. */
@@ -111,13 +111,13 @@ object MochyMotionTokens {
 
     private val HyperOSOverlayCloseSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.96f,
-        stiffness = 350f,
-        visibilityThreshold = 0.001f,
+        stiffness = 540f,
+        visibilityThreshold = 0.004f,
     )
     private val ColorOSOverlayCloseSpring: SpringSpec<Float> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 460f,
-        visibilityThreshold = 0.001f,
+        dampingRatio = 0.90f,
+        stiffness = 620f,
+        visibilityThreshold = 0.004f,
     )
 
     /** Player <-> Lyrics / Queue overlay close spring matching active HyperOS or ColorOS preset. */
@@ -316,107 +316,107 @@ object MochyMotionTokens {
         return t * t * (3f - 2f * t)
     }
 
-    /** Peer top-level tab enter (HyperOS cross-zoom glide or ColorOS elastic zoom). */
+    /** Peer top-level tab enter (HyperOS silky glide or ColorOS snappy zoom). */
     fun navTabEnter(dir: Int): EnterTransition = if (isColorOS) {
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.92f) +
-            slideInHorizontally(animationSpec = NavPushSpring) { dir * (it / 6) } +
-            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.30f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.95f) +
+            slideInHorizontally(animationSpec = NavPushSpring) { dir * (it / 10) } +
+            fadeIn(tween(110, easing = EaseOut), initialAlpha = 0.35f)
     } else {
-        slideInHorizontally(animationSpec = NavPushSpring) { dir * (it / 7) } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.95f) +
-            fadeIn(tween(160, easing = EaseOut), initialAlpha = 0.35f)
+        slideInHorizontally(animationSpec = NavPushSpring) { dir * (it / 11) } +
+            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.97f) +
+            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.40f)
     }
 
     /** Peer top-level tab exit. */
     fun navTabExit(dir: Int): ExitTransition = if (isColorOS) {
-        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.92f) +
-            slideOutHorizontally(animationSpec = NavPushSpring) { dir * (it / 7) } +
-            fadeOut(tween(110, easing = EaseOut))
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.95f) +
+            slideOutHorizontally(animationSpec = NavPushSpring) { dir * (it / 12) } +
+            fadeOut(tween(90, easing = EaseOut))
     } else {
-        slideOutHorizontally(animationSpec = NavPushSpring) { dir * (it / 7) } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.95f) +
-            fadeOut(tween(140, easing = EaseOut))
+        slideOutHorizontally(animationSpec = NavPushSpring) { dir * (it / 12) } +
+            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.97f) +
+            fadeOut(tween(110, easing = EaseOut))
     }
 
     /** Hierarchical forward push enter. */
     fun navPushEnter(): EnterTransition = if (isColorOS) {
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.88f) +
-            slideInHorizontally(animationSpec = NavPushSpring) { (it * 38) / 100 } +
-            fadeIn(tween(110, easing = EaseOut), initialAlpha = 0.25f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.93f) +
+            slideInHorizontally(animationSpec = NavPushSpring) { (it * 24) / 100 } +
+            fadeIn(tween(100, easing = EaseOut), initialAlpha = 0.30f)
     } else {
-        slideInHorizontally(animationSpec = NavPushSpring) { (it * 60) / 100 } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.94f) +
-            fadeIn(tween(150, easing = EaseOut), initialAlpha = 0.45f)
+        slideInHorizontally(animationSpec = NavPushSpring) { (it * 34) / 100 } +
+            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.96f) +
+            fadeIn(tween(120, easing = EaseOut), initialAlpha = 0.45f)
     }
 
     /** Hierarchical forward push exit. */
     fun navPushExit(): ExitTransition = if (isColorOS) {
-        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.88f) +
-            slideOutHorizontally(animationSpec = NavPushSpring) { -(it / 8) } +
-            fadeOut(tween(180, easing = EaseOut), targetAlpha = 0.78f)
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.93f) +
+            slideOutHorizontally(animationSpec = NavPushSpring) { -(it / 12) } +
+            fadeOut(tween(130, easing = EaseOut), targetAlpha = 0.78f)
     } else {
-        slideOutHorizontally(animationSpec = NavPushSpring) { -(it * 22) / 100 } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.91f) +
-            fadeOut(tween(240, easing = EaseOut), targetAlpha = 0.76f)
+        slideOutHorizontally(animationSpec = NavPushSpring) { -(it / 9) } +
+            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.95f) +
+            fadeOut(tween(150, easing = EaseOut), targetAlpha = 0.78f)
     }
 
     /** Hierarchical back pop enter. */
     fun navPopEnter(): EnterTransition = if (isColorOS) {
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.88f) +
-            slideInHorizontally(animationSpec = NavPushSpring) { -(it / 8) } +
-            fadeIn(tween(180, easing = EaseOut), initialAlpha = 0.78f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.93f) +
+            slideInHorizontally(animationSpec = NavPushSpring) { -(it / 12) } +
+            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.78f)
     } else {
-        slideInHorizontally(animationSpec = NavPushSpring) { -(it * 22) / 100 } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.91f) +
-            fadeIn(tween(240, easing = EaseOut), initialAlpha = 0.76f)
+        slideInHorizontally(animationSpec = NavPushSpring) { -(it / 9) } +
+            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.95f) +
+            fadeIn(tween(150, easing = EaseOut), initialAlpha = 0.78f)
     }
 
     /** Hierarchical back pop exit. */
     fun navPopExit(): ExitTransition = if (isColorOS) {
-        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.88f) +
-            slideOutHorizontally(animationSpec = NavPushSpring) { (it * 44) / 100 } +
-            fadeOut(tween(160, easing = EaseOut), targetAlpha = 0f)
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.93f) +
+            slideOutHorizontally(animationSpec = NavPushSpring) { (it * 28) / 100 } +
+            fadeOut(tween(110, easing = EaseOut), targetAlpha = 0f)
     } else {
-        slideOutHorizontally(animationSpec = NavPushSpring) { (it * 65) / 100 } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.94f) +
-            fadeOut(tween(210, easing = EaseOut), targetAlpha = 0.10f)
+        slideOutHorizontally(animationSpec = NavPushSpring) { (it * 38) / 100 } +
+            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.96f) +
+            fadeOut(tween(140, easing = EaseOut), targetAlpha = 0f)
     }
 
     /** Detail/cover route enter. */
     fun navCoverEnter(): EnterTransition = if (isColorOS) {
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.86f) +
-            fadeIn(tween(140, easing = EaseOut), initialAlpha = 0.25f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.92f) +
+            fadeIn(tween(110, easing = EaseOut), initialAlpha = 0.30f)
     } else {
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.89f) +
-            fadeIn(tween(180, easing = EaseOut), initialAlpha = 0.30f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.94f) +
+            fadeIn(tween(140, easing = EaseOut), initialAlpha = 0.35f)
     }
 
     /** Search route enter/exit. */
     fun navSearchEnter(): EnterTransition = if (isColorOS) {
-        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.90f) +
-            slideInVertically(animationSpec = NavPushSpring) { it / 16 } +
-            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.30f)
+        scaleIn(animationSpec = NavDepthSpring, initialScale = 0.95f) +
+            slideInVertically(animationSpec = NavPushSpring) { it / 20 } +
+            fadeIn(tween(110, easing = EaseOut), initialAlpha = 0.35f)
     } else {
-        slideInVertically(animationSpec = NavPushSpring) { it / 14 } +
-            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.93f) +
-            fadeIn(tween(160, easing = EaseOut), initialAlpha = 0.35f)
+        slideInVertically(animationSpec = NavPushSpring) { it / 18 } +
+            scaleIn(animationSpec = NavDepthSpring, initialScale = 0.96f) +
+            fadeIn(tween(130, easing = EaseOut), initialAlpha = 0.40f)
     }
 
     fun navSearchExit(): ExitTransition = if (isColorOS) {
-        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.90f) +
-            slideOutVertically(animationSpec = NavPushSpring) { it / 18 } +
-            fadeOut(tween(120, easing = EaseOut))
+        scaleOut(animationSpec = NavDepthSpring, targetScale = 0.95f) +
+            slideOutVertically(animationSpec = NavPushSpring) { it / 22 } +
+            fadeOut(tween(100, easing = EaseOut))
     } else {
-        slideOutVertically(animationSpec = NavPushSpring) { it / 16 } +
-            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.93f) +
-            fadeOut(tween(140, easing = EaseOut))
+        slideOutVertically(animationSpec = NavPushSpring) { it / 20 } +
+            scaleOut(animationSpec = NavDepthSpring, targetScale = 0.96f) +
+            fadeOut(tween(120, easing = EaseOut))
     }
 
     fun popupEnter(): EnterTransition =
         if (!AppMotion.appTransitionsActive) {
             fadeIn(tween(ReducedMotionCrossfadeMillis, easing = EaseOut))
         } else {
-            fadeIn(tween(if (isColorOS) 140 else 160, easing = EaseOut)) +
+            fadeIn(tween(if (isColorOS) 130 else 150, easing = EaseOut)) +
                 scaleIn(
                     animationSpec = PopupSheetSpring,
                     initialScale = PopupInitialScale,
@@ -427,7 +427,7 @@ object MochyMotionTokens {
         if (!AppMotion.appTransitionsActive) {
             fadeOut(tween(ReducedMotionCrossfadeMillis, easing = EaseOut))
         } else {
-            val dur = if (isColorOS) 130 else 140
+            val dur = if (isColorOS) 110 else 130
             fadeOut(tween(dur, easing = EaseOut)) +
                 scaleOut(
                     animationSpec = tween(dur, easing = EaseOut),
@@ -436,7 +436,7 @@ object MochyMotionTokens {
         }
 }
 
-// Pre-allocated quantized corner shapes (0dp..38dp in 1dp steps) so 90Hz/120Hz transitions allocate zero shapes/frame.
+// Pre-allocated quantized corner shapes (0dp..38dp in 1dp steps) for lightweight callers.
 private val TransitionPageCornerShapes = Array(39) { dp ->
     if (dp == 0) RectangleShape else RoundedCornerShape(dp.dp)
 }
@@ -446,10 +446,9 @@ internal fun transitionCornerShape(cornerDp: Int): androidx.compose.ui.graphics.
     TransitionPageCornerShapes[cornerDp.coerceIn(0, 38)]
 
 /**
- * Dynamic-corner page transition shell driven directly by NavHost's [AnimatedContentScope.transition].
- * Automatically adapts between HyperOS (30dp rounded frosted sheet, 4dp blur, 22% veil) and
- * ColorOS (38dp floating glass card, 5dp blur, crisp 18% Luminous rim), and turns off cleanly
- * when the App Transitions toggle is disabled.
+ * Ultra-lightweight depth scrim shell for NavHost page transitions.
+ * Zero offscreen blur FBO, zero shadow tessellation, zero rounded-rect clipping — pure GPU
+ * depth veil (<0.05ms) so 90Hz transitions stay rock-solid even inside `glassRoot`.
  */
 @Composable
 fun ColorOSPageTransitionShell(
@@ -463,79 +462,23 @@ fun ColorOSPageTransitionShell(
     }
 
     val isColorOS = AppMotion.motionStyle == com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
-    val maxCornerDp = if (isColorOS) 38f else 30f
-    val maxBlurDp = if (isColorOS) 5f else 4f
-    val dimAlpha = if (isColorOS) 0.18f else 0.22f
-    val rimAlpha = if (isColorOS) 0.18f else 0.12f
-
-    val flightState = transition.animateFloat(
-        transitionSpec = { MochyMotionTokens.NavDepthSpring },
-        label = "app_page_flight",
-    ) { state ->
-        if (state == EnterExitState.Visible) 0f else 1f
-    }
+    val dimAlpha = if (isColorOS) 0.16f else 0.20f
 
     val exitDepthState = transition.animateFloat(
         transitionSpec = { MochyMotionTokens.NavDepthSpring },
-        label = "app_page_depth_blur",
+        label = "app_page_depth_scrim",
     ) { state ->
         if (state == EnterExitState.PostExit) 1f else 0f
     }
 
-    val surfaceBg = MaterialTheme.colorScheme.background
-    val hasCustomWallpaper = UiCustomTheme.applyBgToApp && !UiCustomTheme.customBgPath.isNullOrBlank()
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val rimStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val f = flightState.value.coerceIn(0f, 1f)
-                val dim = exitDepthState.value.coerceIn(0f, 1f)
-                val cornerIdx = (maxCornerDp * f).toInt().coerceIn(0, 38)
-                if (cornerIdx > 0) {
-                    shape = transitionCornerShape(cornerIdx)
-                    clip = true
-                    shadowElevation = if (dim < 0.05f) (22.dp * f).toPx() else 0f
-                } else {
-                    shape = RectangleShape
-                    clip = false
-                    shadowElevation = 0f
-                }
-                renderEffect = if (dim > 0.14f) {
-                    val stepDp = when {
-                        dim > 0.72f -> maxBlurDp
-                        dim > 0.42f -> maxBlurDp * 0.65f
-                        else -> maxBlurDp * 0.35f
-                    }
-                    BlurEffectCache.element(stepDp.dp.toPx(), Shader.TileMode.CLAMP)
-                } else {
-                    null
-                }
-            }
-            .drawBehind {
-                val f = flightState.value.coerceIn(0f, 1f)
-                if (f > 0.01f) {
-                    val maxAlpha = if (hasCustomWallpaper) 0.78f else 1f
-                    val backingAlpha = (f * 2.5f).coerceIn(0f, 1f) * maxAlpha
-                    drawRect(surfaceBg.copy(alpha = backingAlpha))
-                }
-            }
             .drawWithContent {
                 drawContent()
                 val dim = exitDepthState.value.coerceIn(0f, 1f)
                 if (dim > 0.01f) {
                     drawRect(Color.Black.copy(alpha = dimAlpha * dim))
-                }
-                val f = flightState.value.coerceIn(0f, 1f)
-                if (f > 0.015f) {
-                    val cornerPx = (maxCornerDp * f).dp.toPx()
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = rimAlpha * f),
-                        cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        style = rimStroke,
-                    )
                 }
             },
     ) {
@@ -558,46 +501,23 @@ fun Modifier.dialogPopEntrance(): Modifier = composed {
     }
     val reduced = AppMotion.isReducedMotion
     this.graphicsLayer {
-        val t = progress.value.coerceIn(0f, if (isColorOS) 1.12f else 1.04f)
+        val t = progress.value.coerceIn(0f, if (isColorOS) 1.08f else 1.03f)
         alpha = (t * 1.4f).coerceIn(0f, 1f)
         if (!reduced) {
-            val baseScale = if (isColorOS) 0.80f else 0.86f
+            val baseScale = if (isColorOS) 0.86f else 0.90f
             val s = baseScale + (1f - baseScale) * t
             scaleX = s
             scaleY = s
-            translationY = (1f - t) * (if (isColorOS) 14.dp else 12.dp).toPx()
+            translationY = (1f - t) * (if (isColorOS) 12.dp else 10.dp).toPx()
         }
     }
 }
 
 /**
- * Pure GPU-layer sub-page entrance bloom (respects App Transitions toggle and active motion style).
+ * Kept as a zero-overhead pass-through because NavHost already animates the entire destination
+ * on GPU; running a second competing scale/fade on sub-content caused double-transition jank.
  */
-fun Modifier.pageContentEntrance(): Modifier = composed {
-    if (!AppMotion.enabled || !AppMotion.appTransitionsEnabled) return@composed this
-    val isColorOS = AppMotion.motionStyle == com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = MochyMotionTokens.floatSpec(MochyMotionTokens.TabContentSpring),
-        )
-    }
-    val reduced = AppMotion.isReducedMotion
-    this.graphicsLayer {
-        val t = progress.value.coerceIn(0f, 1.05f)
-        alpha = (0.78f + 0.22f * t).coerceIn(0f, 1f)
-        if (!reduced) {
-            val baseScale = if (isColorOS) 0.96f else 0.975f
-            val s = baseScale + (1f - baseScale) * t
-            scaleX = s
-            scaleY = s
-            if (!isColorOS) {
-                translationY = (1f - t) * 8.dp.toPx()
-            }
-        }
-    }
-}
+fun Modifier.pageContentEntrance(): Modifier = this
 
 /**
  * Pure GPU-layer directional glide whenever an in-screen tab or filter [key] changes.
