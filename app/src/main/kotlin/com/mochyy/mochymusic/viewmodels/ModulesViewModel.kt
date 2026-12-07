@@ -144,6 +144,8 @@ class ModulesViewModel @Inject constructor(
 
     fun isOfficialOrBuiltIn(id: String): Boolean = registry.isOfficialOrBuiltIn(id)
 
+    fun isKnownServicePack(id: String): Boolean = registry.isKnownServicePack(id)
+
     fun isOnThisPhone(id: String): Boolean = registry.isOnThisPhone(id)
 
     fun setLocalNetwork(id: String, on: Boolean) = registry.setLocalNetwork(id, on)

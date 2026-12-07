@@ -1379,6 +1379,25 @@ fun HomeScreen(
             val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
             val isRefreshing by viewModel.isRefreshing.collectAsState()
             val pullToRefreshState = rememberPullToRefreshState()
+            var showHomeSourceBar by remember { mutableStateOf(false) }
+
+            LaunchedEffect(pullToRefreshState) {
+                snapshotFlow { pullToRefreshState.distanceFraction }
+                    .collect { dist ->
+                        if (dist >= 0.22f && !showHomeSourceBar) {
+                            showHomeSourceBar = true
+                        }
+                    }
+            }
+            LaunchedEffect(lazylistState) {
+                snapshotFlow {
+                    lazylistState.firstVisibleItemIndex > 0 || lazylistState.firstVisibleItemScrollOffset > 36
+                }.collect { scrolled ->
+                    if (scrolled && showHomeSourceBar) {
+                        showHomeSourceBar = false
+                    }
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -1510,12 +1529,6 @@ fun HomeScreen(
                                 Spacer(Modifier.height(34.dp))
                             }
                         }
-                    }
-                }
-
-                if (!launchHold) {
-                    item(key = "home_source_switcher", contentType = "source_switcher") {
-                        HomeSourceSwitcherRow(navController = navController)
                     }
                 }
 
@@ -2047,6 +2060,19 @@ fun HomeScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = WindowInsets.stableSystemBars.asPaddingValues().calculateTopPadding() + 62.dp),
             )
+
+            HomePullDownSourceBar(
+                visible = showHomeSourceBar && !launchHold,
+                navController = navController,
+                onDismiss = { showHomeSourceBar = false },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = WindowInsets.stableSystemBars.asPaddingValues().calculateTopPadding() + 72.dp,
+                        start = HomeContentInset,
+                        end = HomeContentInset,
+                    ),
+            )
         }
 
 
@@ -2055,16 +2081,25 @@ fun HomeScreen(
     }
 }
 
+private val HomeGlassCapsuleRim = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.28f),
+    0.5f to Color.White.copy(alpha = 0.06f),
+    1f to Color.White.copy(alpha = 0.14f),
+)
+
 private data class HomeSourceChip(
     val id: String,
     val label: String,
-    val accent: Color,
+    val iconRes: Int,
     val signedIn: Boolean,
 )
 
 @Composable
-private fun HomeSourceSwitcherRow(
+private fun HomePullDownSourceBar(
+    visible: Boolean,
     navController: NavController,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
     val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
@@ -2093,17 +2128,17 @@ private fun HomeSourceSwitcherRow(
                 com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> "Navidrome"
                 else -> mod.info.name
             }
-            val accent = when (id) {
-                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> Color(0xFFFF5500)
-                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> Color(0xFF1DB954)
-                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> Color(0xFFFA233B)
-                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> Color(0xFF0084FF)
-                else -> Color(0xFF8E8E93)
+            val iconRes = when (id) {
+                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> R.drawable.integration_soundcloud
+                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> R.drawable.provider_spotify
+                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> R.drawable.provider_apple_music
+                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> R.drawable.provider_navidrome
+                else -> R.drawable.radio
             }
             HomeSourceChip(
                 id = id,
                 label = label,
-                accent = accent,
+                iconRes = iconRes,
                 signedIn = com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isSignedIn(id),
             )
         }
@@ -2115,8 +2150,8 @@ private fun HomeSourceSwitcherRow(
                     add(
                         HomeSourceChip(
                             id = "",
-                            label = "YouTube Music",
-                            accent = Color(0xFFFF2D55),
+                            label = "YouTube",
+                            iconRes = R.drawable.provider_youtube_music,
                             signedIn = true,
                         ),
                     )
@@ -2135,71 +2170,91 @@ private fun HomeSourceSwitcherRow(
         if (raw.isNotBlank() && chips.any { it.id == raw && it.signedIn }) raw else ""
     }
 
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = HomeContentInset),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 18.dp),
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(tween(180)) +
+            androidx.compose.animation.slideInVertically(
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.82f,
+                    stiffness = 420f,
+                ),
+                initialOffsetY = { -it / 2 },
+            ),
+        exit = androidx.compose.animation.fadeOut(tween(140)) +
+            androidx.compose.animation.slideOutVertically(
+                animationSpec = tween(160),
+                targetOffsetY = { -it / 2 },
+            ),
+        modifier = modifier,
     ) {
-        items(
-            items = chips,
-            key = { "home_src_${it.id.ifEmpty { "youtube" }}" },
-        ) { chip ->
-            val selected = chip.id == activeId
-            Row(
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF141418).copy(alpha = 0.88f))
+                .border(0.75.dp, HomeGlassCapsuleRim, RoundedCornerShape(50))
+                .padding(horizontal = 5.dp, vertical = 5.dp),
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (selected) chip.accent.copy(alpha = 0.24f)
-                        else Color.White.copy(alpha = 0.08f),
-                    )
-                    .border(
-                        width = if (selected) 1.dp else 0.75.dp,
-                        color = if (selected) chip.accent.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(50),
-                    )
-                    .clickable {
-                        if (chip.id.isEmpty()) {
-                            setHomeProvider("")
-                            setLegacySpotify(false)
-                        } else if (chip.signedIn) {
-                            setHomeProvider(chip.id)
-                            setLegacySpotify(chip.id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY)
-                        } else {
-                            val route = when (chip.id) {
-                                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY ->
-                                    com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
-                                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC ->
-                                    com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
-                                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME ->
-                                    com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
-                                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD ->
-                                    com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
-                                else -> com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
-                            }
-                            navController.navigate(route)
-                        }
-                    }
-                    .padding(horizontal = 13.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(chip.accent),
-                )
-                Text(
-                    text = chip.label,
-                    fontFamily = InterFontFamily,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 13.sp,
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.84f),
-                    maxLines = 1,
-                )
+                items(
+                    items = chips,
+                    key = { "home_src_${it.id.ifEmpty { "youtube" }}" },
+                ) { chip ->
+                    val selected = chip.id == activeId
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .bounceClick(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) Color.White
+                                else Color.Transparent,
+                            )
+                            .clickable {
+                                onDismiss()
+                                if (chip.id.isEmpty()) {
+                                    setHomeProvider("")
+                                    setLegacySpotify(false)
+                                } else if (chip.signedIn) {
+                                    setHomeProvider(chip.id)
+                                    setLegacySpotify(chip.id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY)
+                                } else {
+                                    val route = when (chip.id) {
+                                        com.mochyy.mochymusic.module.ServiceIds.SPOTIFY ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.NAVIDROME ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
+                                        else -> com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
+                                    }
+                                    navController.navigate(route)
+                                }
+                            }
+                            .padding(horizontal = 13.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(chip.iconRes),
+                            contentDescription = null,
+                            tint = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = chip.label,
+                            fontFamily = InterFontFamily,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = if (selected) Color.Black else Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

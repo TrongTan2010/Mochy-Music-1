@@ -838,6 +838,15 @@ fun rememberAvailableSearchSources(): List<SearchSourceOption> {
     }
 }
 
+private fun searchSourceIcon(id: String?): Int? = when (id) {
+    null -> R.drawable.provider_youtube_music
+    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> R.drawable.integration_soundcloud
+    com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> R.drawable.provider_spotify
+    com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> R.drawable.provider_apple_music
+    com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> R.drawable.provider_navidrome
+    else -> null
+}
+
 @Composable
 fun SearchSourceRow(
     sources: List<SearchSourceOption>,
@@ -856,37 +865,40 @@ fun SearchSourceRow(
             contentType = { _, _ -> "sourceChip" },
         ) { _, source ->
             val selected = source.id == selectedSourceId
+            val iconRes = searchSourceIcon(source.id)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .height(30.dp)
+                    .height(32.dp)
                     .clip(RoundedCornerShape(50))
                     .background(
-                        if (selected) source.accent.copy(alpha = 0.22f)
-                        else SearchColors.Tile.copy(alpha = 0.85f),
+                        if (selected) Color.White
+                        else SearchColors.Tile,
                     )
                     .border(
-                        width = if (selected) 1.dp else 0.75.dp,
-                        color = if (selected) source.accent.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.10f),
+                        width = 0.75.dp,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.08f),
                         shape = RoundedCornerShape(50),
                     )
                     .clickable { onSelect(source.id) }
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 13.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(source.accent),
-                )
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = if (selected) Color.Black else SearchColors.Primary.copy(alpha = 0.78f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
                 Text(
                     text = source.label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.5.sp,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     ),
-                    color = if (selected) Color.White else SearchColors.Primary.copy(alpha = 0.86f),
+                    color = if (selected) Color.Black else SearchColors.Primary.copy(alpha = 0.88f),
                     maxLines = 1,
                 )
             }

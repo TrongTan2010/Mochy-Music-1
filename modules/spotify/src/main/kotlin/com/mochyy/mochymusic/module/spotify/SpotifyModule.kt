@@ -71,7 +71,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
     override val info = ModuleInfo(
         id = Id,
         name = "Spotify",
-        version = "2.0",
+        version = "2.1.0",
         description = "Full Spotify client module: Widevine audio streaming, Search, Made For You recommendations, Top Stats, playlists, albums, history, links, and Canvas",
     )
 
@@ -721,6 +721,33 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                 kind = "tracks",
                 tracks = recs,
             )
+        }
+
+        // 5. Fallback popular & new releases shelves for fresh/light Spotify accounts so Home is never empty
+        if (shelves.size < 2) {
+            val market = candidateMarkets().firstOrNull() ?: "US"
+            val newRelJson = webApiGetJson("$ApiBase/browse/new-releases?limit=12&country=$market")
+            val albumItems = (newRelJson?.path("albums", "items") as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseWebApiAlbum) }
+            if (albumItems.isNotEmpty()) {
+                shelves += IntegrationShelf(
+                    id = "spotify:browse_new_releases",
+                    title = "New Releases on Spotify",
+                    subtitle = "Latest albums & singles",
+                    kind = "albums",
+                    albums = albumItems,
+                )
+            }
+            val topRes = runCatching { search("top hits", limit = 16) }.getOrNull()
+            if (topRes != null && topRes.tracks.size >= 4) {
+                shelves += IntegrationShelf(
+                    id = "spotify:top_hits",
+                    title = "Popular on Spotify",
+                    subtitle = "Trending hits right now",
+                    kind = "tracks",
+                    tracks = topRes.tracks,
+                )
+            }
         }
 
         return shelves

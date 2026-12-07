@@ -282,6 +282,18 @@ class ModuleRegistry @Inject constructor(
         return origin == ModuleOrigin.BuiltIn || (origin is ModuleOrigin.Pack && origin.official)
     }
 
+    /** true for official/built-in modules OR this repo's canonical service packs (matching exact id + packId) */
+    fun isKnownServicePack(id: String): Boolean {
+        if (isOfficialOrBuiltIn(id)) return true
+        val origin = modules.firstOrNull { it.first.info.id == id }?.second as? ModuleOrigin.Pack ?: return false
+        return when (id) {
+            com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> origin.packId == "com.mochyy.pack.spotify"
+            com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> origin.packId == "com.mochyy.pack.applemusic"
+            com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> origin.packId == "com.mochyy.pack.soundcloud"
+            else -> false
+        }
+    }
+
     fun all(): List<MochyModule> = modules.map { it.first }
 
     fun isEnabled(id: String): Boolean = prefs.getBoolean(

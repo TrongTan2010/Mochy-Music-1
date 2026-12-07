@@ -73,11 +73,20 @@ private const val SoundCloudTokenProbeJs = """
 })();
 """
 
-private fun isAllowedSignInUrl(url: String, trusted: Boolean): Boolean {
+private fun isAllowedSignInUrl(url: String, moduleId: String, trusted: Boolean, knownServicePack: Boolean): Boolean {
     if (!url.startsWith("https://", ignoreCase = true)) return false
     if (!ModuleUrlGuard.isSafeRemoteUrl(url)) return false
     if (trusted) return true
     val host = runCatching { java.net.URI(url).host?.lowercase()?.trimEnd('.') }.getOrNull() ?: return false
+    if (knownServicePack) {
+        val ownDomain = when (moduleId) {
+            ServiceIds.SPOTIFY -> "spotify.com"
+            ServiceIds.APPLE_MUSIC -> "apple.com"
+            ServiceIds.SOUNDCLOUD -> "soundcloud.com"
+            else -> null
+        }
+        if (ownDomain != null && (host == ownDomain || host.endsWith(".$ownDomain"))) return true
+    }
     return ProtectedSignInHosts.none { blocked -> host == blocked || host.endsWith(".$blocked") }
 }
 
@@ -87,7 +96,10 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
     val id = module.info.id
     val trusted = (id == ServiceIds.APPLE_MUSIC || id == ServiceIds.SPOTIFY || id == ServiceIds.SOUNDCLOUD) &&
         viewModel.isOfficialOrBuiltIn(id)
-    if (!isAllowedSignInUrl(spec.startUrl, trusted) || spec.sessionOrigins.any { !isAllowedSignInUrl(it, trusted) }) {
+    val knownServicePack = viewModel.isKnownServicePack(id)
+    if (!isAllowedSignInUrl(spec.startUrl, id, trusted, knownServicePack) ||
+        spec.sessionOrigins.any { !isAllowedSignInUrl(it, id, trusted, knownServicePack) }
+    ) {
         onDone(AccountState.Expired("lol nice try"))
         return
     }
