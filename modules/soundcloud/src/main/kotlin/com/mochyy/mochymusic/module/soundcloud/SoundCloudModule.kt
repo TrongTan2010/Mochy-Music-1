@@ -60,7 +60,7 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
     override val info = ModuleInfo(
         id = Id,
         name = "SoundCloud",
-        version = "1.1.0",
+        version = "1.2.0",
         description = "Gói SoundCloud độc lập (.mochypck): phát nhạc MP3 / HLS Opus, Trang chủ đa kệ (Thịnh hành, Top 50, V-Pop/Remix, EDM, Hip-Hop, Discover, Stream), tìm kiếm, gợi ý và đồng bộ tài khoản.",
         author = "TrongTan2010",
     )
@@ -835,8 +835,22 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
             resp = runCatching { host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
         }
         val tracks = resp?.takeIf { it.ok }?.let { parseNestedTracks(it.text) }.orEmpty()
-        tracks.forEach(::rememberDirectTrack)
-        return tracks
+        if (tracks.size >= 4) {
+            tracks.forEach(::rememberDirectTrack)
+            return tracks
+        }
+        // Fallback when regional /charts endpoint returns empty or is geo-restricted
+        val fallbackQuery = when {
+            genreSlug == "all-music" && kind == "trending" -> "new remix 2026"
+            genreSlug == "all-music" -> "top hits"
+            genreSlug == "hiphoprap" -> "hip hop rap"
+            genreSlug == "electronic" -> "electronic edm house"
+            genreSlug == "pop" -> "pop hits"
+            genreSlug == "rbsoul" -> "r&b soul chill"
+            genreSlug == "indie" -> "indie acoustic lofi"
+            else -> genreSlug
+        }
+        return fetchRecentSearchTracks(clientId, fallbackQuery, limit)
     }
 
     private fun fetchRecentSearchTracks(clientId: String, query: String, limit: Int): List<ScTrack> {

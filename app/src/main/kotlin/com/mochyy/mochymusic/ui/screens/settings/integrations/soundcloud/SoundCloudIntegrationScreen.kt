@@ -14,6 +14,7 @@ import com.mochyy.mochymusic.constants.PreferredShareLinkSourceKey
 import com.mochyy.mochymusic.constants.SoundCloudAutoSyncKey
 import com.mochyy.mochymusic.constants.SoundCloudSyncLikesKey
 import com.mochyy.mochymusic.constants.SoundCloudSyncPlaylistsKey
+import com.mochyy.mochymusic.constants.SpotifyClientModeKey
 import com.mochyy.mochymusic.module.ServiceIds
 import com.mochyy.mochymusic.ui.screens.settings.integrations.ServiceIntegrationPage
 import com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordSectionTitle
@@ -28,6 +29,7 @@ private val SoundCloudOrange = Color(0xFFFF5500)
 fun SoundCloudIntegrationScreen(navController: NavController) {
     val name = "SoundCloud"
     val (homeProvider, setHomeProvider) = rememberPreference(HomeSearchProviderKey, defaultValue = "")
+    val (_, setLegacySpotifyMode) = rememberPreference(SpotifyClientModeKey, defaultValue = false)
     val (preferredLinkSource, setPreferredLinkSource) = rememberPreference(
         PreferredShareLinkSourceKey,
         defaultValue = ServiceLinkResolver.SOURCE_AUTO,
@@ -55,6 +57,7 @@ fun SoundCloudIntegrationScreen(navController: NavController) {
                     checked = isSoundCloudHomeActive,
                     onCheckedChange = { on ->
                         setHomeProvider(if (on) ServiceIds.SOUNDCLOUD else "")
+                        setLegacySpotifyMode(false)
                     },
                 )
                 DiscordSwitchCard(

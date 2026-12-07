@@ -97,14 +97,49 @@ jobs:
           path: app/build/outputs/apk/universalFoss/release/*.apk
           retention-days: 7
 
-      - name: Upload .mochypck Packs
+      - name: Upload SoundCloud Pack
         uses: actions/upload-artifact@v4
         with:
-          name: mochy-packs
-          path: apk-generated/packs/*.mochypck
+          name: mochy-soundcloud
+          path: apk-generated/packs/mochy-soundcloud.mochypck
           retention-days: 7
 
-      - name: Publish GitHub Release APK & Packs
+      - name: Upload NhacCuaTui Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-nhaccuatui
+          path: apk-generated/packs/mochy-nhaccuatui.mochypck
+          retention-days: 7
+
+      - name: Upload NetEase Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-netease
+          path: apk-generated/packs/mochy-netease.mochypck
+          retention-days: 7
+
+      - name: Upload Spotify Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-spotify
+          path: apk-generated/packs/mochy-spotify.mochypck
+          retention-days: 7
+
+      - name: Upload Apple Music Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-applemusic
+          path: apk-generated/packs/mochy-applemusic.mochypck
+          retention-days: 7
+
+      - name: Upload Navidrome Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-navidrome
+          path: apk-generated/packs/mochy-navidrome.mochypck
+          retention-days: 7
+
+      - name: Publish GitHub Release APK & Separate Packs Release
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -132,13 +167,37 @@ jobs:
           RELEASE_APK="Mochy-Music-v${VERSION_NAME}-b${VERSION_CODE}-universal-release.apk"
           cp "$APK_SRC" "$RELEASE_APK"
 
-          ASSETS=("$RELEASE_APK")
+          PACK_FILES=()
           for pack in apk-generated/packs/*.mochypck; do
             if [ -f "$pack" ]; then
-              ASSETS+=("$pack")
+              PACK_FILES+=("$pack")
             fi
           done
 
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
+
+          # 1. Publish dedicated separate 'packs' release (always updated, not marked --latest so APK updater stays clean)
+          PACKS_NOTES=$(mktemp)
+          {
+            echo "## Mochy \`.mochypck\` Packs (Latest — built with ${TITLE})"
+            echo ""
+            echo "Tải lẻ từng gói bên dưới rồi cài trong **Cài đặt → Mô-đun**:"
+            echo ""
+            for pack in "${PACK_FILES[@]}"; do
+              base=$(basename "$pack")
+              echo "- [${base}](${REPO_URL}/releases/download/packs/${base})"
+            done
+            echo ""
+          } > "$PACKS_NOTES"
+
+          if gh release view "packs" >/dev/null 2>&1; then
+            gh release upload "packs" "${PACK_FILES[@]}" --clobber
+            gh release edit "packs" --title "Mochy Packs (.mochypck) — Latest (${TITLE})" --notes-file "$PACKS_NOTES" --latest=false
+          else
+            gh release create "packs" "${PACK_FILES[@]}" --target "$GITHUB_SHA" --title "Mochy Packs (.mochypck) — Latest (${TITLE})" --notes-file "$PACKS_NOTES" --latest=false
+          fi
+
+          # 2. Publish clean APK release (marked --latest) with direct links to each separate .mochypck
           NOTES_FILE=$(mktemp)
           {
             echo "## What's Changed"
@@ -146,19 +205,18 @@ jobs:
             git log -n 10 --pretty=format:'- %s (`%h`)'
             echo ""
             echo ""
-            echo "## Included `.mochypck` Packs"
+            echo "## Tải lẻ từng gói \`.mochypck\`"
             echo ""
-            for pack in apk-generated/packs/*.mochypck; do
-              if [ -f "$pack" ]; then
-                echo "- \`$(basename "$pack")\`"
-              fi
+            for pack in "${PACK_FILES[@]}"; do
+              base=$(basename "$pack")
+              echo "- [${base}](${REPO_URL}/releases/download/packs/${base})"
             done
             echo ""
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release upload "$TAG" "$RELEASE_APK" --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
           else
-            gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+            gh release create "$TAG" "$RELEASE_APK" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
           fi

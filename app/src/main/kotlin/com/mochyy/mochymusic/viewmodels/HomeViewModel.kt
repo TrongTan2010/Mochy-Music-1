@@ -1038,17 +1038,31 @@ class HomeViewModel @Inject constructor(
         starterSongs.value = emptyList()
         categoryParts.clear()
 
-        val feed = ServiceHomeProvider.loadHomeFeed(context, database, hideExplicit) ?: return
+        val feed = ServiceHomeProvider.loadHomeFeed(context, database, hideExplicit)
+        val filteredDaily = feed?.dailyDiscover.orEmpty().filterNot { hideAi && (it.recommendation as? SongItem)?.isAiMusic() == true }
+        val filteredCategories = feed?.categories.orEmpty().mapNotNull { row ->
+            row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
+        }
+        val filteredSections = feed?.homePage?.sections.orEmpty().mapNotNull { section ->
+            section.copy(items = section.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
+        }
+
+        // If the selected service returned no shelves (e.g. expired session or empty API response),
+        // fall back to YouTube Music instead of leaving Home blank with only local history
+        if (feed == null || (filteredSections.isEmpty() && filteredCategories.isEmpty() && filteredDaily.isEmpty())) {
+            if (CatalogBackend.isAvailable.value) {
+                context.dataStore.get(InnerTubeCookieKey, "").takeIf { it.isNotEmpty() }?.let { CatalogBackend.cookie = it }
+                loadNetworkDataPhase()
+            }
+            return
+        }
+
         activeHomeServiceName.value = feed.serviceName
 
-        val filteredDaily = feed.dailyDiscover.filterNot { hideAi && (it.recommendation as? SongItem)?.isAiMusic() == true }
         if (filteredDaily.isNotEmpty()) {
             dailyDiscover.value = filteredDaily
         }
 
-        val filteredCategories = feed.categories.mapNotNull { row ->
-            row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
-        }
         if (filteredCategories.isNotEmpty()) {
             filteredCategories.groupBy { it.kind }.forEach { (k, v) -> categoryParts[k] = v }
             homeCategories.value = HomeRecommender.arrange(categoryParts.toMap())
@@ -1056,9 +1070,6 @@ class HomeViewModel @Inject constructor(
             homeCategories.value = emptyList()
         }
 
-        val filteredSections = feed.homePage.sections.mapNotNull { section ->
-            section.copy(items = section.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
-        }
         homePage.value = feed.homePage.copy(sections = filteredSections)
         allTimeHits.value = feed.allTimeHits.withoutAi(hideAi).takeIf { it.isNotEmpty() }
         artistListItems.value = feed.artistGroups.takeIf { it.isNotEmpty() }
@@ -1363,22 +1374,26 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            // Live switch: whenever the user chooses or disables Spotify/Apple Music as Home & Search (or signs in/out),
-            // immediately swap Mochy's Home feed & algorithm cleanly with zero restart required
+            // Live switch: whenever the user chooses or disables Spotify/Apple Music/SoundCloud as Home & Search
+            // (or installs/updates/signs in a pack), immediately swap or reload Mochy's Home feed cleanly
             var seenInitial = false
+            var lastVersion = -1
             combine(
                 context.dataStore.data
                     .map { (it[HomeSearchProviderKey] ?: "") to (it[SpotifyClientModeKey] ?: false) }
                     .distinctUntilChanged(),
                 ServiceIntegrationBackend.stateVersion,
-            ) { pref, ver -> pref to ver }.collect { _ ->
+            ) { pref, ver -> pref to ver }.collect { (_, ver) ->
                 val nextName = ServiceHomeProvider.activeModule(context)?.info?.name
                 if (!seenInitial) {
                     seenInitial = true
+                    lastVersion = ver
                     activeHomeServiceName.value = nextName
                     return@collect
                 }
-                if (nextName != activeHomeServiceName.value) {
+                val packChangedWhileServiceActive = ver != lastVersion && nextName != null
+                lastVersion = ver
+                if (nextName != activeHomeServiceName.value || packChangedWhileServiceActive) {
                     activeHomeServiceName.value = nextName
                     clearOnlineHomeForProviderSwitch()
                     load()

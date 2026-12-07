@@ -55,7 +55,7 @@ class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields, 
     override val info = ModuleInfo(
         id = Id,
         name = "NetEase Cloud Music",
-        version = "1.0.1",
+        version = "1.1.0",
         description = "Tìm kiếm, lời bài hát đồng bộ LRC (hỗ trợ song ngữ & phiên âm), nguồn phát nhạc miễn phí và ảnh bìa chất lượng cao từ NetEase 163.",
         author = "TrongTan2010",
     )

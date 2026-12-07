@@ -53,7 +53,7 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule, ServiceInte
     override val info = ModuleInfo(
         id = Id,
         name = "NhacCuaTui",
-        version = "1.0.1",
+        version = "1.1.0",
         description = "Tìm kiếm, nghe nhạc Việt MP3 320/128 kbps, lời bài hát đồng bộ LRC và thông tin bài hát từ NhacCuaTui. Không cần tài khoản.",
         author = "TrongTan2010",
     )

@@ -1513,6 +1513,12 @@ fun HomeScreen(
                     }
                 }
 
+                if (!launchHold) {
+                    item(key = "home_source_switcher", contentType = "source_switcher") {
+                        HomeSourceSwitcherRow(navController = navController)
+                    }
+                }
+
                 if (!launchHold && !catalogAvailable && activeHomeServiceName == null) {
                     item(key = "byos_offline_banner", contentType = "byos_banner") {
                         ByosOfflineBanner(
@@ -2046,5 +2052,155 @@ fun HomeScreen(
 
         }
     }
+    }
+}
+
+private data class HomeSourceChip(
+    val id: String,
+    val label: String,
+    val accent: Color,
+    val signedIn: Boolean,
+)
+
+@Composable
+private fun HomeSourceSwitcherRow(
+    navController: NavController,
+) {
+    val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
+    val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
+    val (homeProvider, setHomeProvider) = rememberPreference(
+        com.mochyy.mochymusic.constants.HomeSearchProviderKey,
+        defaultValue = "",
+    )
+    val (legacySpotify, setLegacySpotify) = rememberPreference(
+        com.mochyy.mochymusic.constants.SpotifyClientModeKey,
+        defaultValue = false,
+    )
+
+    val chips = remember(svcVersion, catalogAvailable) {
+        val supportedIds = listOf(
+            com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD,
+            com.mochyy.mochymusic.module.ServiceIds.SPOTIFY,
+            com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC,
+            com.mochyy.mochymusic.module.ServiceIds.NAVIDROME,
+        )
+        val installedServices = supportedIds.mapNotNull { id ->
+            val mod = com.mochyy.mochymusic.backend.ServiceIntegrationBackend.module(id) ?: return@mapNotNull null
+            val label = when (id) {
+                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> "SoundCloud"
+                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> "Spotify"
+                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> "Apple Music"
+                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> "Navidrome"
+                else -> mod.info.name
+            }
+            val accent = when (id) {
+                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> Color(0xFFFF5500)
+                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> Color(0xFF1DB954)
+                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> Color(0xFFFA233B)
+                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> Color(0xFF0084FF)
+                else -> Color(0xFF8E8E93)
+            }
+            HomeSourceChip(
+                id = id,
+                label = label,
+                accent = accent,
+                signedIn = com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isSignedIn(id),
+            )
+        }
+        if (installedServices.isEmpty()) {
+            emptyList()
+        } else {
+            buildList {
+                if (catalogAvailable) {
+                    add(
+                        HomeSourceChip(
+                            id = "",
+                            label = "YouTube Music",
+                            accent = Color(0xFFFF2D55),
+                            signedIn = true,
+                        ),
+                    )
+                }
+                addAll(installedServices)
+            }
+        }
+    }
+
+    if (chips.size <= 1) return
+
+    val activeId = remember(homeProvider, legacySpotify, chips) {
+        val raw = homeProvider.ifBlank {
+            if (legacySpotify) com.mochyy.mochymusic.module.ServiceIds.SPOTIFY else ""
+        }
+        if (raw.isNotBlank() && chips.any { it.id == raw && it.signedIn }) raw else ""
+    }
+
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = HomeContentInset),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 18.dp),
+    ) {
+        items(
+            items = chips,
+            key = { "home_src_${it.id.ifEmpty { "youtube" }}" },
+        ) { chip ->
+            val selected = chip.id == activeId
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (selected) chip.accent.copy(alpha = 0.24f)
+                        else Color.White.copy(alpha = 0.08f),
+                    )
+                    .border(
+                        width = if (selected) 1.dp else 0.75.dp,
+                        color = if (selected) chip.accent.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(50),
+                    )
+                    .clickable {
+                        if (chip.id.isEmpty()) {
+                            setHomeProvider("")
+                            setLegacySpotify(false)
+                        } else if (chip.signedIn) {
+                            setHomeProvider(chip.id)
+                            setLegacySpotify(chip.id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY)
+                        } else {
+                            val route = when (chip.id) {
+                                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY ->
+                                    com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
+                                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC ->
+                                    com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
+                                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME ->
+                                    com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
+                                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD ->
+                                    com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
+                                else -> com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
+                            }
+                            navController.navigate(route)
+                        }
+                    }
+                    .padding(horizontal = 13.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(chip.accent),
+                )
+                Text(
+                    text = chip.label,
+                    fontFamily = InterFontFamily,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = if (selected) Color.White else Color.White.copy(alpha = 0.84f),
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }

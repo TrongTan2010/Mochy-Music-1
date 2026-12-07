@@ -1,8 +1,8 @@
 {
   "packId": "com.mochyy.pack.nhaccuatui",
   "name": "NhacCuaTui",
-  "version": "1.0.0",
-  "versionCode": 1,
+  "version": "1.1.0",
+  "versionCode": 2,
   "description": "Standalone NhacCuaTui pack: Vietnamese & Asian MP3 320/128 kbps audio streaming, synced LRC lyrics, and track metadata without requiring an account.",
   "author": "TrongTan2010",
   "moduleApiVersion": 4,
