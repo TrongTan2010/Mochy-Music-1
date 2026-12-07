@@ -19,10 +19,9 @@ import coil3.svg.SvgDecoder
 import coil3.request.CachePolicy
 import coil3.request.allowHardware
 import coil3.request.crossfade
-import com.music.innertube.YouTube
-import com.music.innertube.models.IpVersion
-import com.music.innertube.models.YouTubeLocale
-import com.music.kugou.KuGou
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.module.catalog.CatalogLocale
+import com.mochyy.mochymusic.module.catalog.IpVersion
 import com.mochyy.mochymusic.constants.*
 import com.mochyy.mochymusic.di.ApplicationScope
 import com.mochyy.mochymusic.i18n.AppLanguage
@@ -30,10 +29,8 @@ import com.mochyy.mochymusic.extensions.toEnum
 import com.mochyy.mochymusic.ui.theme.AppFonts
 import com.mochyy.mochymusic.utils.CrashHandler
 import com.mochyy.mochymusic.utils.PreferencesCache
-import com.mochyy.mochymusic.utils.cipher.CipherDeobfuscator
 import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.AppProxy
-import com.mochyy.mochymusic.utils.BotDetectionMitigator
 import com.mochyy.mochymusic.utils.isMainProcess
 import com.mochyy.mochymusic.utils.reportException
 import dagger.hilt.android.HiltAndroidApp
@@ -45,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
+import com.mochyy.mochymusic.link.isLowRamDevice
 import com.mochyy.mochymusic.link.isTelevision
 
 // one character from each system fallback font titles commonly reach for: japanese, chinese, korean, emoji
@@ -71,6 +69,8 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     override fun onCreate() {
+        // the pack sandbox is a locked process with no files, so none of mochy's start-up can run in it
+        if (com.mochyy.mochymusic.modules.pack.sandbox.PackSandbox.isSandboxProcess()) return
         // init random-key vault first so transfer restore and settings can use it right away
         com.mochyy.mochymusic.utils.SecretVault.init(this)
         com.mochyy.mochymusic.importer.transfer.TransferRestore.applyPending(this)
@@ -88,10 +88,6 @@ class App : Application(), SingletonImageLoader.Factory {
         AppLanguage.initialize(this)
         CrashHandler.install(this)
 
-        // share one okhttp connection pool and dispatcher between innertube, coil, and the rest of the app
-        YouTube.configureSharedPool(AppProxy.connectionPool, AppProxy.dispatcher)
-        CipherDeobfuscator.initialize(this)
-
         if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "fast") {
             Timber.plant(Timber.DebugTree())
         }
@@ -101,6 +97,7 @@ class App : Application(), SingletonImageLoader.Factory {
         // tokens saved before the vault existed are sealed on the first start after the update
         applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) { (dataStore as? com.mochyy.mochymusic.utils.SecretPreferences)?.sealLeftovers() }
         com.mochyy.mochymusic.utils.NotRecommended.init(this)
+        com.mochyy.mochymusic.utils.AiMusicFilter.init(this)
 
         applicationScope.launch(Dispatchers.IO) {
             // Wait until after the launch intro and initial Home render so this write transaction doesn't contend with Home's DB reads
@@ -114,22 +111,43 @@ class App : Application(), SingletonImageLoader.Factory {
         }
 
         applicationScope.launch(Dispatchers.IO) {
+            // the plain 5 s crossfade used to be the default and onboarding's pick, and it never mixed a thing: anyone left on it moves to crossmix once
+            try {
+                if (dataStore.data.first()[CrossmixDefaultMovedKey] != true) {
+                    dataStore.edit { prefs ->
+                        if (prefs[CrossmixModeKey] == CrossmixMode.AUTO_CROSSFADE.name) prefs[CrossmixModeKey] = CrossmixMode.CROSSMIX.name
+                        prefs[CrossmixDefaultMovedKey] = true
+                    }
+                }
+            } catch (e: Exception) {
+                reportException(e)
+            }
+        }
+
+        applicationScope.launch(Dispatchers.IO) {
+            // lyrics saved by older versions are cleared once the first time 7.1.0 runs so every song fetches them fresh, only the lyrics table is touched and lyrics someone typed in or edited by hand are kept
+            try {
+                if ((dataStore.data.first()[LyricsCacheWipeKey] ?: 0) < LyricsCacheWipeGeneration) {
+                    musicDatabase.clearFetchedLyrics(
+                        keepProviders = listOf(
+                            com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel.USER_EDITED,
+                            "Manual",
+                        ),
+                    )
+                    dataStore.edit { it[LyricsCacheWipeKey] = LyricsCacheWipeGeneration }
+                }
+            } catch (e: Exception) {
+                reportException(e)
+            }
+        }
+
+        applicationScope.launch {
             initializeSettings()
             observeSettingsChanges()
         }
 
-        // Pre-warm InnerTubeX (off main thread) only after Home's first interactive frames have settled.
-        // PoToken WebView is intentionally NOT booted at startup: creating Chromium WebView runs on the
-        // main thread and freezes the UI, while VISIONOS plays YouTube without a PoToken (web fallback mints lazily).
         applicationScope.launch(Dispatchers.IO) {
-            com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
-            kotlinx.coroutines.delay(4_500L)
-            runCatching { com.mochyy.mochymusic.utils.YTPlayerUtils.preWarmInnerTubeX() }
-        }
-
-        applicationScope.launch(Dispatchers.IO) {
-            // only boot the background link service at process start when the user opted in and a paired tv needs it;
-            // otherwise MainActivity.onStart brings the link up while on screen and tears it down when closed
+            // only boot the background link service at process start when the user opted in and a paired tv needs it, otherwise the main activity brings the link up while on screen and tears it down wehn closed
             if (isTelevision() || !com.mochyy.mochymusic.link.phone.PhoneLinkHost.shouldStartInBackground(this@App)) return@launch
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
             phoneLink.get().refresh()
@@ -137,8 +155,7 @@ class App : Application(), SingletonImageLoader.Factory {
         }
 
         applicationScope.launch(Dispatchers.IO) {
-            // Local songs whose cover file was cleared away get it back from the song's own file.
-            // Staggered after the intro so disk/DB scans never contend with Home's first frames.
+            // local songs whose cover file was cleared away get it back from the song's own file, after the intro so it doesn't share the disk with the first frames
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
             kotlinx.coroutines.delay(3_500L)
             runCatching { com.mochyy.mochymusic.importer.LocalArtwork.repair(this@App, musicDatabase) }
@@ -167,7 +184,7 @@ class App : Application(), SingletonImageLoader.Factory {
         val locale = AppLanguage.systemLocale(this)
         val languageTag = locale.language
 
-        YouTube.locale = YouTubeLocale(
+        CatalogBackend.locale = CatalogLocale(
             gl = settings[ContentCountryKey]?.takeIf { it != SYSTEM_DEFAULT }
                 ?: locale.country.takeIf { it in CountryCodeToName }
                 ?: "US",
@@ -177,19 +194,16 @@ class App : Application(), SingletonImageLoader.Factory {
                 ?: "en"
         )
 
-        if (languageTag == "zh-TW") {
-            KuGou.useTraditionalChinese = true
-        }
-
-        // before anything asks youtube, so the first requests already go through the proxy
         AppProxy.apply(AppProxy.configFrom(settings))
+        // share mochy's pooled okhttp client so last.fm scrobbling doesn't spin a second connection pool and dispatcher
+        com.music.lastfm.Audioscrobbler.httpClient = AppProxy.sharedClient
 
-        YouTube.useLoginForBrowse = settings[UseLoginForBrowse] ?: true
-        YouTube.ipVersion = settings[IpVersionKey]?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
-        com.mochyy.mochymusic.utils.YTPlayerUtils.backend =
-            settings[StreamBackendKey]?.toEnum(defaultValue = StreamBackend.INNERTUBEX) ?: StreamBackend.INNERTUBEX
-        com.mochyy.mochymusic.utils.YTPlayerUtils.accountIsPremium = settings[YtAccountIsPremiumKey]
-        com.mochyy.mochymusic.utils.YTPlayerUtils.onPremiumDetected = { isPremium ->
+        CatalogBackend.useLoginForBrowse = settings[UseLoginForBrowse] ?: true
+        CatalogBackend.ipVersion = settings[IpVersionKey]?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
+        val savedEngine = settings[StreamBackendKey]?.toEnum(defaultValue = StreamBackend.INNERTUBEX) ?: StreamBackend.INNERTUBEX
+        CatalogBackend.streamEngine = if (savedEngine == StreamBackend.CLASSIC) "legacy" else "innertubex"
+        CatalogBackend.accountIsPremium = settings[YtAccountIsPremiumKey]
+        CatalogBackend.onPremiumDetected = { isPremium ->
             applicationScope.launch(Dispatchers.IO) {
                 runCatching { dataStore.edit { it[YtAccountIsPremiumKey] = isPremium } }
             }
@@ -239,55 +253,43 @@ class App : Application(), SingletonImageLoader.Factory {
         }
     }
 
+    // one shared datastore collector replaces nine separate background coroutines watching the same preferences flow
     private fun observeSettingsChanges() {
         // Consolidate all 9 preference observers into one DataStore collector so writing any
         // single preference wakes 1 coroutine instead of 9, dispatching only keys that changed.
         applicationScope.launch(Dispatchers.IO) {
-            val unset = Any()
-            var lastOffline: Any? = unset
-            var lastVisitorData: Any? = unset
-            var lastDataSyncId: Any? = unset
-            var lastCookie: Any? = unset
-            var lastAccountPremium: Any? = unset
-            var lastLocalePair: Any? = unset
-            var lastProxyConfig: Any? = unset
-            var lastIpVersion: Any? = unset
-            var lastStreamBackend: Any? = unset
-            var visitorFetchJob: Job? = null
+            var initialized = false
+            var lastOffline: Boolean? = null
+            var lastVisitor: String? = null
+            var lastDataSyncId: String? = null
+            var lastCookie: String? = null
+            var lastPremium: Boolean? = null
+            var lastLocaleKey: Pair<String?, String?>? = null
+            var lastProxy: Any? = null
+            var lastIpVersion: String? = null
+            var lastStreamBackend: StreamBackend? = null
 
             dataStore.data.collect { prefs ->
                 val offline = prefs[OfflineModeKey] ?: false
-                if (offline != lastOffline) {
+                if (!initialized || offline != lastOffline) {
                     lastOffline = offline
                     com.mochyy.mochymusic.utils.OfflineMode.set(offline)
                 }
 
                 val visitorData = prefs[VisitorDataKey]
-                if (visitorData != lastVisitorData) {
-                    lastVisitorData = visitorData
-                    val validVisitor = visitorData?.takeIf { it != "null" }
-                    if (validVisitor != null) {
-                        visitorFetchJob?.cancel()
-                        YouTube.visitorData = validVisitor
-                    } else if (visitorFetchJob?.isActive != true) {
-                        visitorFetchJob = applicationScope.launch(Dispatchers.IO) {
-                            val fetched = runCatching { YouTube.visitorData().getOrNull() }.getOrNull()
-                            if (fetched != null) {
-                                YouTube.visitorData = fetched
-                                runCatching {
-                                    dataStore.edit { settings ->
-                                        settings[VisitorDataKey] = fetched
-                                    }
-                                }
-                            }
+                if (!initialized || visitorData != lastVisitor) {
+                    lastVisitor = visitorData
+                    val cleaned = visitorData?.takeIf { it != "null" && it.isNotBlank() }
+                    CatalogBackend.visitorData = cleaned
+                        ?: CatalogBackend.refreshVisitorData().getOrNull()?.also { newVisitorData ->
+                            dataStore.edit { settings -> settings[VisitorDataKey] = newVisitorData }
                         }
-                    }
                 }
 
                 val dataSyncId = prefs[DataSyncIdKey]
-                if (dataSyncId != lastDataSyncId) {
+                if (!initialized || dataSyncId != lastDataSyncId) {
                     lastDataSyncId = dataSyncId
-                    YouTube.dataSyncId = dataSyncId?.let {
+                    CatalogBackend.dataSyncId = dataSyncId?.let {
                         it.takeIf { !it.contains("||") }
                             ?: it.takeIf { it.endsWith("||") }?.substringBefore("||")
                             ?: it.substringAfter("||")
@@ -295,10 +297,10 @@ class App : Application(), SingletonImageLoader.Factory {
                 }
 
                 val cookie = prefs[InnerTubeCookieKey]
-                if (cookie != lastCookie) {
+                if (!initialized || cookie != lastCookie) {
                     lastCookie = cookie
                     try {
-                        YouTube.cookie = cookie?.takeIf { it.isNotBlank() }
+                        CatalogBackend.cookie = cookie?.takeIf { it.isNotBlank() }
                     } catch (e: Exception) {
                         Timber.e(e, "Could not parse cookie. Clearing existing cookie.")
                         forgetAccount(this@App)
@@ -306,18 +308,17 @@ class App : Application(), SingletonImageLoader.Factory {
                 }
 
                 val isPremium = prefs[YtAccountIsPremiumKey]
-                if (isPremium != lastAccountPremium) {
-                    lastAccountPremium = isPremium
-                    com.mochyy.mochymusic.utils.YTPlayerUtils.accountIsPremium = isPremium
+                if (!initialized || isPremium != lastPremium) {
+                    lastPremium = isPremium
+                    CatalogBackend.accountIsPremium = isPremium
                 }
 
-                val localePair = prefs[ContentCountryKey] to prefs[ContentLanguageKey]
-                if (localePair != lastLocalePair) {
-                    lastLocalePair = localePair
-                    val (contentCountry, contentLanguage) = localePair
-                    // UI language must not silently change content preferences.
+                val localeKey = prefs[ContentCountryKey] to prefs[ContentLanguageKey]
+                if (!initialized || localeKey != lastLocaleKey) {
+                    lastLocaleKey = localeKey
+                    val (contentCountry, contentLanguage) = localeKey
                     val systemLocale = AppLanguage.systemLocale(this@App)
-                    YouTube.locale = YouTubeLocale(
+                    CatalogBackend.locale = CatalogLocale(
                         gl = contentCountry?.takeIf { it != SYSTEM_DEFAULT }
                             ?: systemLocale.country.takeIf { it in CountryCodeToName }
                             ?: "US",
@@ -329,23 +330,24 @@ class App : Application(), SingletonImageLoader.Factory {
                 }
 
                 val proxyConfig = AppProxy.configFrom(prefs)
-                if (proxyConfig != lastProxyConfig) {
-                    lastProxyConfig = proxyConfig
-                    // a new way out gets a fresh guest session too, the old one may be what youtube flagged
-                    if (AppProxy.apply(proxyConfig) && YouTube.cookie == null) BotDetectionMitigator.rotateGuestSession()
+                if (!initialized || proxyConfig != lastProxy) {
+                    lastProxy = proxyConfig
+                    if (AppProxy.apply(proxyConfig) && CatalogBackend.cookie == null) CatalogBackend.clearGuestSession()
                 }
 
                 val ipVersion = prefs[IpVersionKey]
-                if (ipVersion != lastIpVersion) {
+                if (!initialized || ipVersion != lastIpVersion) {
                     lastIpVersion = ipVersion
-                    YouTube.ipVersion = ipVersion?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
+                    CatalogBackend.ipVersion = ipVersion?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
                 }
 
-                val streamBackend = prefs[StreamBackendKey]?.toEnum(defaultValue = StreamBackend.INNERTUBEX) ?: StreamBackend.INNERTUBEX
-                if (streamBackend != lastStreamBackend) {
-                    lastStreamBackend = streamBackend
-                    com.mochyy.mochymusic.utils.YTPlayerUtils.backend = streamBackend
+                val backend = prefs[StreamBackendKey]?.toEnum(defaultValue = StreamBackend.INNERTUBEX) ?: StreamBackend.INNERTUBEX
+                if (!initialized || backend != lastStreamBackend) {
+                    lastStreamBackend = backend
+                    CatalogBackend.streamEngine = if (backend == StreamBackend.CLASSIC) "legacy" else "innertubex"
                 }
+
+                initialized = true
             }
         }
     }
@@ -359,7 +361,10 @@ class App : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         // read from the already-warmed preferences cache so the first image never blocks the main thread
-        val cacheSize = com.mochyy.mochymusic.utils.PreferencesCache.current(dataStore)[MaxImageCacheSizeKey] ?: 512
+        val tv = isTelevision()
+        val lowRam = tv || isLowRamDevice()
+        val defaultDiskCacheMb = if (tv) 128 else 512
+        val cacheSize = com.mochyy.mochymusic.utils.PreferencesCache.current(dataStore)[MaxImageCacheSizeKey] ?: defaultDiskCacheMb
         return ImageLoader.Builder(this).apply {
             components {
                 add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { AppProxy.sharedClient }))
@@ -372,10 +377,15 @@ class App : Application(), SingletonImageLoader.Factory {
             allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
 
             memoryCache {
+                // scale coil's bitmap pool by device ram tier so tv boxes, low-ram and mid-tier phones stay well below ram caps
+                val am = getSystemService(android.app.ActivityManager::class.java)
+                val percent = when {
+                    lowRam -> 0.08
+                    (am?.memoryClass ?: 256) <= 256 -> 0.10
+                    else -> 0.12
+                }
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.18)
-                    .strongReferencesEnabled(true)
-                    .weakReferencesEnabled(true)
+                    .maxSizePercent(context, percent)
                     .build()
             }
             if (cacheSize == 0) {
@@ -408,35 +418,33 @@ class App : Application(), SingletonImageLoader.Factory {
                 settings.remove(YtSyncHoldKey)
                 settings.remove(SelectedYtmPlaylistsKey)
                 settings.remove(YtSyncSourcesTaggedKey)
+                settings.remove(YtHistoryLastSeenKey)
             }
             Timber.d("forgetAccount: DataStore preferences cleared")
 
             Timber.d("forgetAccount: Clearing YouTube object auth state")
-            YouTube.cookie = null
-            YouTube.visitorData = null
-            YouTube.dataSyncId = null
-            com.mochyy.mochymusic.utils.YTPlayerUtils.accountIsPremium = null
+            CatalogBackend.cookie = null
+            CatalogBackend.visitorData = null
+            CatalogBackend.dataSyncId = null
+            CatalogBackend.accountIsPremium = null
             com.mochyy.mochymusic.importer.YouTubeLikesMemory.clear(context)
             com.mochyy.mochymusic.importer.PendingYouTubeLikes.clear(context)
+            com.mochyy.mochymusic.importer.PendingYouTubePlaylists.clear(context)
             com.mochyy.mochymusic.importer.PlaylistAddedHere.clearAll(context)
+            com.mochyy.mochymusic.importer.SyncUndo.clear(context)
+            com.mochyy.mochymusic.playback.YouTubePlayReporter.clearSentPlays()
 
-            Timber.d("forgetAccount: Clearing WebView CookieManager & WebStorage")
+            Timber.d("forgetAccount: Clearing only YouTube/Google WebView session (preserving Spotify/Apple/Tidal)")
             withContext(Dispatchers.Main) {
-                android.webkit.CookieManager.getInstance().apply {
-                    removeAllCookies { removed ->
-                        Timber.d("forgetAccount: CookieManager.removeAllCookies callback: removed=$removed")
-                    }
-                    flush()
-                }
-                android.webkit.WebStorage.getInstance().apply {
+                com.mochyy.mochymusic.ui.screens.settings.importsync.clearWebSession(
                     listOf(
                         "https://music.youtube.com",
                         "https://www.youtube.com",
                         "https://youtube.com",
                         "https://accounts.google.com",
                         "https://google.com",
-                    ).forEach { origin -> runCatching { deleteOrigin(origin) } }
-                }
+                    ),
+                )
             }
             Timber.d("forgetAccount: Logout process complete")
         }

@@ -35,6 +35,8 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.ui.theme.LookTheme
+import com.mochyy.mochymusic.ui.theme.flickerOf
 import com.mochyy.mochymusic.ui.utils.AppMotion
 import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import kotlinx.coroutines.launch
@@ -48,11 +50,7 @@ private val PressRimBrush = Brush.verticalGradient(
     1f to Color.White.copy(alpha = 0.12f),
 )
 
-/**
- * a soft rounded box that fades in behind whatever is pressed, in place of material's square
- * ripple. it's drawn under the content so nothing gets clipped, and it can spill past the bounds
- * (or sit inside them, with a negative spill) so a card or a row gets some room around it.
- */
+// a soft rounded box that fades in behind whatever is pressed in place of material's square ripple, darwn under the content so nothing gets clipped and it can spill past the bounds or sit inside them so a card or row gets some room around it
 @Immutable
 class RoundedHighlight(
     private val cornerRadius: Dp,
@@ -133,7 +131,8 @@ private class RoundedHighlightNode(
 
     override fun ContentDrawScope.draw() {
         val s = strength.value
-        val sc = if (!isFocused && !AppMotion.isReducedMotion) pressScale.value else 1f
+        val flash = if (LookTheme.flickerPress) LookTheme.press else null
+        val sc = if (!isFocused && !AppMotion.isReducedMotion && flash == null) pressScale.value else 1f
         if (s <= 0f && sc == 1f) {
             drawContent()
             return
@@ -144,32 +143,47 @@ private class RoundedHighlightNode(
                 val dy = spillY.toPx()
                 val topLeft = Offset(-dx, -dy)
                 val rectSize = Size(size.width + dx * 2f, size.height + dy * 2f)
-                val radius = CornerRadius(cornerRadius.toPx())
-                drawRoundRect(
-                    color = color.copy(alpha = color.alpha * s),
-                    topLeft = topLeft,
-                    size = rectSize,
-                    cornerRadius = radius,
-                )
-                // crisp top-lit luminous rim on press (GPU-only, zero per-frame allocations)
-                val strokePx = 1.dp.toPx()
-                if (strokePx != cachedStrokePx) {
-                    cachedStrokePx = strokePx
-                    cachedStroke = Stroke(strokePx)
+                if (flash != null) {
+                    // a look theme's tap: a square flash in its own colour that catches and drops like an old screen on the way in and out
+                    drawRect(
+                        color = flash.copy(alpha = FlickerFlashAlpha * flickerOf(s)),
+                        topLeft = topLeft,
+                        size = rectSize,
+                    )
+                } else {
+                    val radius = CornerRadius(cornerRadius.toPx())
+                    drawRoundRect(
+                        color = color.copy(alpha = color.alpha * s),
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = radius,
+                    )
+                    // crisp top-lit luminous rim on press (GPU-only, zero per-frame allocations)
+                    val strokePx = 1.dp.toPx()
+                    if (strokePx != cachedStrokePx) {
+                        cachedStrokePx = strokePx
+                        cachedStroke = Stroke(strokePx)
+                    }
+                    drawRoundRect(
+                        brush = PressRimBrush,
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = radius,
+                        style = cachedStroke,
+                        alpha = s,
+                    )
                 }
-                drawRoundRect(
-                    brush = PressRimBrush,
-                    topLeft = topLeft,
-                    size = rectSize,
-                    cornerRadius = radius,
-                    style = cachedStroke,
-                    alpha = s,
-                )
             }
             this@draw.drawContent()
         }
     }
 }
+
+// strong enough to read as the screen lighting up under the finger, faint enough that the words stay readable
+private const val FlickerFlashAlpha = 0.34f
+
+/** the highlight every plain tap gets while a look's theme flickers them, mochy's own rows already flicker through [RoundedHighlight] */
+val FlickerTap: IndicationNodeFactory = RoundedHighlight(cornerRadius = 0.dp)
 
 /** a soft wash and a thin outline on whatever the tv remote rests on, fingers never focus so phones never see it */
 object RemoteFocus : IndicationNodeFactory {
@@ -221,10 +235,7 @@ private val RemoteFocusStroke = 2.dp
 fun Modifier.backdropClick(onClick: () -> Unit = {}): Modifier =
     focusProperties { canFocus = false }.clickable(interactionSource = null, indication = null, onClick = onClick)
 
-/**
- * squishes under the finger and springs back with a little overshoot. a quick tap inside a list
- * reports its press and release together, so the release plays the squish first when it never showed.
- */
+// squishes under the finger and springs back with a little overshoot, a quick tap inside a list reports its press and release together so the release plays the squish first when it never showed
 @Composable
 fun Modifier.pressBounce(
     interactionSource: InteractionSource,

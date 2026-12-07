@@ -24,8 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.backend.ServiceLinkResolver
 import com.mochyy.mochymusic.lyrics.LyricsUtils
 import com.mochyy.mochymusic.ui.component.AppSwitch
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
@@ -61,12 +66,20 @@ import com.mochyy.mochymusic.ui.player.share.song.export.copySongLink
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // from a menu: the song on a card, its lyrics, or just the link
 internal fun PopupSheetState.showKindPage(session: SongShareSession): PopupSheetHandle {
     val popup = this
     return showWithHandle(buttonBar = { GoBackButton(popup::dismiss) }) {
         val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var preferredProvider by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(session.song.id) {
+            preferredProvider = ServiceLinkResolver.preferredSourceLabel(context)
+        }
         ShareTitle(stringResource(R.string.song_share_music_title))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 20.dp)) {
             ChoiceTile(
@@ -93,20 +106,50 @@ internal fun PopupSheetState.showKindPage(session: SongShareSession): PopupSheet
             ) { TilePicture(session, SongShareKind.Lyrics, ShareStyle.Card) }
             val activeSource = session.linkSource
             val isSoundCloudActive = activeSource == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud
+            val providerHint = if (isSoundCloudActive) {
+                "SoundCloud"
+            } else {
+                session.linkProvider?.takeIf { it != "YouTube Music" } ?: preferredProvider
+            }
             ChoiceTile(
                 title = stringResource(R.string.song_share_type_link),
                 subtitle = when {
                     session.linkLoading -> "Đang lấy link ${activeSource?.label ?: "nhạc"}…"
-                    session.link != null -> "Tự nhận diện nguồn: ${activeSource?.label ?: "YouTube Music"}"
-                    else -> stringResource(R.string.song_share_type_link_missing)
+                    isSoundCloudActive && session.link != null -> "Tự nhận diện nguồn: SoundCloud"
+                    session.link == null && preferredProvider == null -> stringResource(R.string.song_share_type_link_missing)
+                    providerHint != null -> stringResource(R.string.song_share_type_link_service_hint, providerHint)
+                    else -> "Tự nhận diện nguồn: ${activeSource?.label ?: "YouTube Music"}"
                 },
-                enabled = session.link != null,
+                enabled = session.link != null || preferredProvider != null,
                 onClick = {
-                    if (copySongLink(context, session)) {
-                        val label = activeSource?.label ?: "nhạc"
-                        TopToaster.show("Đã sao chép link $label", thumbnail = session.song.thumbnailUrl)
+                    if (isSoundCloudActive) {
+                        if (copySongLink(context, session)) {
+                            TopToaster.show("Đã sao chép link SoundCloud", thumbnail = session.song.thumbnailUrl)
+                        }
+                        popup.dismissAll()
+                    } else {
+                        scope.launch {
+                            val resolved = withContext(Dispatchers.IO) {
+                                ServiceLinkResolver.resolvePreferredSongLink(context, session.song)
+                            } ?: session.link
+                            if (resolved != null) {
+                                session.link = resolved
+                                val provider = ServiceLinkResolver.providerDisplayName(resolved)
+                                session.linkProvider = provider
+                                if (ServiceLinkResolver.copyToClipboard(context, session.share.title, resolved)) {
+                                    val toastText = if (provider != null && provider != "YouTube Music") {
+                                        context.getString(R.string.song_share_service_link_copied, provider)
+                                    } else {
+                                        "Đã sao chép link YouTube Music"
+                                    }
+                                    TopToaster.show(toastText, thumbnail = session.song.thumbnailUrl)
+                                }
+                            } else if (copySongLink(context, session)) {
+                                TopToaster.show("Đã sao chép link YouTube Music", thumbnail = session.song.thumbnailUrl)
+                            }
+                            popup.dismissAll()
+                        }
                     }
-                    popup.dismissAll()
                 },
             ) {
                 Icon(

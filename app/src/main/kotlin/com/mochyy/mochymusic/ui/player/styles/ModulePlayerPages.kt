@@ -4,7 +4,9 @@ package com.mochyy.mochymusic.ui.player.styles
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,8 @@ import com.mochyy.mochymusic.modules.skin.ActiveSkin
 import com.mochyy.mochymusic.modules.skin.ModuleStyle
 import com.mochyy.mochymusic.modules.skin.SkinBackground
 import com.mochyy.mochymusic.modules.skin.SkinPlayer
+import com.mochyy.mochymusic.ui.theme.LookTheme
+import com.mochyy.mochymusic.ui.theme.applyLookTransition
 import com.mochyy.mochymusic.ui.utils.stableStatusBarsPadding
 
 /** whether the module player on now asks for the white bar at the top of the player to go */
@@ -120,13 +124,17 @@ private fun ModulePlayerPage(
                 androidx.compose.runtime.withFrameNanos { }
                 androidx.compose.runtime.withFrameNanos { }
             }
-            val spec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
-                if (open) {
-                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring
-                } else {
-                    com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring
-                },
-            )
+            val spec = if (LookTheme.flickerMotion) {
+                tween(if (open) 320 else 200, easing = LinearEasing)
+            } else {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                    if (open) {
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring
+                    } else {
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring
+                    },
+                )
+            }
             shown.animateTo(if (open) 1f else 0f, spec) {
                 currentProgressState?.floatValue = value.coerceIn(0f, 1f)
             }
@@ -136,7 +144,8 @@ private fun ModulePlayerPage(
     androidx.compose.runtime.DisposableEffect(progressState) {
         onDispose { progressState?.floatValue = 0f }
     }
-    BackHandler(enabled = open, onBack = onClose)
+    // composed only while the page is up so it registers after the sheet's own back handler and wins over it and back closes the page to the cover first, always composed with enabled set to open it kept the place it took when the player first composed and once the sheet had been collapsed and opened again the sheet's handler came later and collapsed the player instead
+    if (open) BackHandler(onBack = onClose)
     // a page that lets the player show through (a tones background) never covers it, so the player keeps drawing
     val opaque = page.background != SkinBackground.Tones
     val currentOnCovered by rememberUpdatedState(onCoveredChange)
@@ -159,18 +168,22 @@ private fun ModulePlayerPage(
             .fillMaxSize()
             .graphicsLayer {
                 val p = shown.value.coerceIn(0f, 1f)
-                alpha = (p * 1.4f).coerceIn(0f, 1f)
-                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive && p < 0.999f) {
-                    val baseScale = if (isColorOS) 0.90f else 0.93f
-                    val s = baseScale + (1f - baseScale) * p
-                    scaleX = s
-                    scaleY = s
-                    val travel = if (isColorOS) 36.dp else 48.dp
-                    translationY = (1f - p) * travel.toPx()
+                if (LookTheme.flickerMotion) {
+                    applyLookTransition(p)
                 } else {
-                    scaleX = 1f
-                    scaleY = 1f
-                    translationY = 0f
+                    alpha = (p * 1.4f).coerceIn(0f, 1f)
+                    if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive && p < 0.999f) {
+                        val baseScale = if (isColorOS) 0.90f else 0.93f
+                        val s = baseScale + (1f - baseScale) * p
+                        scaleX = s
+                        scaleY = s
+                        val travel = if (isColorOS) 36.dp else 48.dp
+                        translationY = (1f - p) * travel.toPx()
+                    } else {
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationY = 0f
+                    }
                 }
                 // each draw fades on its own instead of the whole page going through one buffer
                 compositingStrategy = CompositingStrategy.ModulateAlpha

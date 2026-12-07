@@ -3,6 +3,7 @@
 package com.mochyy.mochymusic.ui.component
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -28,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.constants.ChromeGlassStyle
 import com.mochyy.mochymusic.constants.ChromeGlassStyleKey
 import com.mochyy.mochymusic.constants.DisableBlurKey
+import com.mochyy.mochymusic.ui.theme.LookShapes
+import com.mochyy.mochymusic.ui.theme.LookTheme
 import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
@@ -73,12 +76,9 @@ private val LiquidGlassSheenBrush = Brush.verticalGradient(
 val ChromeShadow = Shadow(radius = 22.dp, color = Color.Black.copy(alpha = 0.42f), spread = 2.dp)
 
 /** The lit tab's pill in the nav bar, and the round press behind the mini player's buttons. */
-val ChromeHighlightColor = Color.White.copy(alpha = 0.18f)
+val ChromeHighlightColor: Color get() = if (LookTheme.pureOutline || LookTheme.noGrey) Color.Transparent else Color.White.copy(alpha = 0.18f)
 
-/**
- * A faint grain over the glass. A dark blur only has a few shades to work with, so without it the
- * glass shows bands; this breaks them up and is too faint to see as grain.
- */
+// a faint grain over the glass, a dark blur only has a few shades to work with so without it the glass shows bands, this breaks them up and is too faint to see as grain
 private const val FrostGrainAlpha = 0.035f
 private const val FrostGrainTileSize = 64
 
@@ -95,14 +95,7 @@ private val FrostGrainBrush: ShaderBrush by lazy {
     ShaderBrush(ImageShader(tile.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
 }
 
-/**
- * The frosted glass behind the nav bar and the mini player.
- *
- * The blur reads a margin of the app around the glass (see `bleed` on [GlassPillBackground]). It
- * used to see only what was right under the glass and repeat the edge row past it, so anything
- * bright touching an edge was smeared across the whole bar: streaks while scrolling, and a flash
- * of glow each time a cover or a title crossed in. The parent has to clip it to its shape.
- */
+// the frosted glass behind the nav bar and the mini player, the blur reads a margin of the app around the glass becuase it used to repeat the edge row and smear anything bright touching an edge across the whole bar, the parent has to clip it to its shape
 @Composable
 fun FrostedChromeGlass(
     state: GlassState,
@@ -113,9 +106,15 @@ fun FrostedChromeGlass(
     surface: ChromeSurface = ChromeSurface.NavBar,
     // the lit tab's pill for a glass that draws it, given the bar's size; read while drawing
     pill: ((Size) -> ChromePill?)? = null,
-    // enables gpu fallback blur on android 10-11 for module bars while keeping default chrome zero-overhead
-    fallbackBlur: Boolean = false,
+    // enables live gpu fallback blur on android 10-11 whenever blur is on
+    fallbackBlur: Boolean = true,
+    // lets chrome bars outside LocalAppContentObscured pause fallback captures behind the open player
+    obscured: (() -> Boolean)? = null,
 ) {
+    if (LookTheme.noBlur) {
+        Box(modifier = modifier.fillMaxSize().background(LookTheme.cardFill(Color.Black)))
+        return
+    }
     val moduleGlass = rememberChromeModuleGlass()
     if (moduleGlass != null) {
         if (moduleGlass.isNative && moduleGlass.shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -136,6 +135,7 @@ fun FrostedChromeGlass(
                     onFailed = { glFailed = true },
                     modifier = modifier,
                     pill = pill,
+                    obscuredOverride = obscured,
                 )
                 return
             }
@@ -174,6 +174,7 @@ fun FrostedChromeGlass(
             tileMode = android.graphics.Shader.TileMode.CLAMP,
             bleed = true,
             fallbackBlur = fallbackBlur,
+            obscured = obscured,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -185,7 +186,7 @@ internal fun rememberChromeModuleGlass(): com.mochyy.mochymusic.modules.skin.Act
     // android 13+ runs native agsl, 10-12 runs the gles 3.0 fallback, and 7-9 uses an optional static fallback; blur off keeps plain chrome
     val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.LIQUID_GLASS)
     val (blurOff) = rememberPreference(DisableBlurKey, defaultValue = false)
-    if (blurOff) return null
+    if (blurOff || LookTheme.noBlur) return null
 
     val glass = when (style) {
         ChromeGlassStyle.LIQUID_GLASS -> BuiltInLiquidGlass.rememberActiveGlass()
@@ -214,13 +215,25 @@ fun DrawScope.drawChromeOutline(
     alpha: Float = 1f,
 ) {
     val safeAlpha = alpha.coerceIn(0f, 1f)
-    val outlineWidthPx = ChromeOutlineWidth.toPx()
+    val line = LookTheme.line?.takeIf { LookTheme.outline > 0.dp }
+    val outlineWidthPx = if (line != null) LookTheme.outline.toPx() else ChromeOutlineWidth.toPx()
     if (safeAlpha <= 0f || size.width <= outlineWidthPx || size.height <= outlineWidthPx) return
     val half = outlineWidthPx / 2f
-    val outlineStroke = chromeOutlineStrokeFor(outlineWidthPx)
+    val outlineStroke = if (line != null) Stroke(outlineWidthPx) else chromeOutlineStrokeFor(outlineWidthPx)
     val outlineTopLeft = Offset(topLeft.x + half, topLeft.y + half)
     val outlineSize = Size(size.width - outlineWidthPx, size.height - outlineWidthPx)
-    val outlineCorner = CornerRadius((cornerRadius - half).coerceAtLeast(0f))
+    val outlineCorner = CornerRadius(if (LookShapes.square) 0f else (cornerRadius - half).coerceAtLeast(0f))
+    if (line != null) {
+        drawRoundRect(
+            color = line,
+            topLeft = outlineTopLeft,
+            size = outlineSize,
+            cornerRadius = outlineCorner,
+            style = outlineStroke,
+            alpha = safeAlpha,
+        )
+        return
+    }
     drawRoundRect(
         brush = ChromeOutlineBrush,
         topLeft = outlineTopLeft,

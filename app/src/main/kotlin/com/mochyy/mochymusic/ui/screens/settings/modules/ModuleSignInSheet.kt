@@ -13,24 +13,26 @@ import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.importer.account.AccountService
 import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.MochyModule
-import com.mochyy.mochymusic.module.applemusic.AppleMusicModule
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
+import com.mochyy.mochymusic.module.ServiceHeaders
+import com.mochyy.mochymusic.module.ServiceIds
 import com.mochyy.mochymusic.modules.security.ModuleUrlGuard
+import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.screens.settings.importsync.CaptureWebContent
 import com.mochyy.mochymusic.ui.screens.settings.importsync.isDesktopSite
 import com.mochyy.mochymusic.ui.screens.settings.importsync.onSignInTick
 import com.mochyy.mochymusic.ui.screens.settings.importsync.showBrowserSignInSheet
+import com.mochyy.mochymusic.ui.screens.settings.importsync.spotifySignedInCookie
 import com.mochyy.mochymusic.ui.screens.settings.importsync.useDesktopSite
 import com.mochyy.mochymusic.ui.screens.settings.importsync.useMobileSite
 import com.mochyy.mochymusic.ui.screens.setup.onboarding.ProviderSquircle
 import com.mochyy.mochymusic.viewmodels.ModulesViewModel
 
-// domains belonging to mochy's own logins that a third-party module can't hijack via shared webview cookies
+// domains belonging to mochy's own logins that an untrusted third-party module can't hijack via shared webview cookies
 private val ProtectedSignInHosts = setOf(
     "google.com", "youtube.com", "googleapis.com", "discord.com", "discordapp.com",
     "spotify.com", "dropbox.com", "onedrive.live.com", "live.com", "microsoftonline.com",
-    "last.fm", "libre.fm", "listenbrainz.org", "musicbrainz.org", "mochy-module-feed.mochyy.workers.dev",
+    "last.fm", "libre.fm", "listenbrainz.org", "musicbrainz.org", "feed.mochy.fun", "mochy-module-feed.mochyy.workers.dev",
 )
 
 private const val SoundCloudDesktopLibraryUrl = "https://soundcloud.com/you/library"
@@ -72,10 +74,10 @@ private const val SoundCloudTokenProbeJs = """
 })();
 """
 
-private fun isAllowedSignInUrl(url: String, builtIn: Boolean): Boolean {
+private fun isAllowedSignInUrl(url: String, trusted: Boolean): Boolean {
     if (!url.startsWith("https://", ignoreCase = true)) return false
     if (!ModuleUrlGuard.isSafeRemoteUrl(url)) return false
-    if (builtIn) return true
+    if (trusted) return true
     val host = runCatching { java.net.URI(url).host?.lowercase()?.trimEnd('.') }.getOrNull() ?: return false
     return ProtectedSignInHosts.none { blocked -> host == blocked || host.endsWith(".$blocked") }
 }
@@ -83,14 +85,18 @@ private fun isAllowedSignInUrl(url: String, builtIn: Boolean): Boolean {
 /** opens the module's sign-in; [onDone] hears how it went once the account is in, the sheet closes itself */
 fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: ModulesViewModel, onDone: (AccountState) -> Unit) {
     val spec = module.signIn ?: return
-    val builtIn = module.info.id == AppleMusicModule.Id || module.info.id == SoundCloudModule.Id
-    if (!isAllowedSignInUrl(spec.startUrl, builtIn) || spec.sessionOrigins.any { !isAllowedSignInUrl(it, builtIn) }) {
+    val id = module.info.id
+    val trusted = id == SoundCloudModule.Id ||
+        ((id == ServiceIds.APPLE_MUSIC || id == ServiceIds.SPOTIFY) && viewModel.isOfficialOrBuiltIn(id))
+    if (!isAllowedSignInUrl(spec.startUrl, trusted) || spec.sessionOrigins.any { !isAllowedSignInUrl(it, trusted) }) {
         onDone(AccountState.Expired("lol nice try"))
         return
     }
-    val id = module.info.id
-    // apple music is the import's apple music: same page, same scripts pressing sign in and reading musickit's tokens
-    val importService = if (id == AppleMusicModule.Id) AccountService.APPLE_MUSIC else null
+    val importService = when (id) {
+        ServiceIds.APPLE_MUSIC -> AccountService.APPLE_MUSIC
+        ServiceIds.SPOTIFY -> AccountService.SPOTIFY
+        else -> null
+    }
     val apiHosts = if (id == SoundCloudModule.Id) setOf("soundcloud.com") else importService?.apiHosts.orEmpty()
     showBrowserSignInSheet(
         title = { stringResource(R.string.module_sign_in_to, module.info.name) },
@@ -157,11 +163,6 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
                         }
                     }
 
-                    // SoundCloud's mobile web redirects finished logins to
-                    // `m.soundcloud.com/signin/post-signin-redirect` (or app-upsell pages) which try
-                    // to bounce to the Play Store and spin forever inside a WebView. Switch to Desktop
-                    // UA and open `soundcloud.com/you/library` so the desktop SPA completes auth and
-                    // sends `Authorization: OAuth ...` to api-v2.soundcloud.com.
                     val now = System.currentTimeMillis()
                     val onPostSignInDeadEnd = isSoundCloudPostSignInPath(path)
                     val onMobilePostLogin = host == "m.soundcloud.com" && (
@@ -178,12 +179,16 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
                             view.loadUrl(SoundCloudDesktopLibraryUrl)
                         }
                     } else if (view.isDesktopSite() && host.endsWith("soundcloud.com") && isSoundCloudLoginFormPath(path)) {
-                        // Bounced back to the login form on desktop UA -> switch back to mobile UA so the form fits.
                         postSignInFirstSeenAtMs = 0L
                         view.useMobileSite()
                         view.reload()
                     } else if (!onPostSignInDeadEnd) {
                         postSignInFirstSeenAtMs = 0L
+                    }
+                }
+                if (id == ServiceIds.SPOTIFY) {
+                    spotifySignedInCookie()?.let { spDc ->
+                        viewModel.onSignInHeader(id, ServiceHeaders.SPOTIFY_COOKIE, spDc, "https://open.spotify.com/", finish)
                     }
                 }
             },

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -41,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import kotlinx.coroutines.delay
 import kotlin.math.min
 
@@ -61,13 +61,10 @@ private const val BurstWindowMs = 120L
 private const val BurstStepMs = 24
 private const val BurstMaxSteps = 4
 
-/** colour of a loading bone, before the wave modulates it */
-val BoneColor = Color(0xFFD9D9D9).copy(alpha = 0.22f)
+/** colour of a loading bone, before the wave modulates it (no grey under a look theme) */
+val BoneColor: Color get() = com.mochyy.mochymusic.ui.theme.LookTheme.placeholderFill(Color(0xFFD9D9D9).copy(alpha = 0.22f))
 
-/**
- * which keys already played their reveal. kept with rememberSaveable so coming back to a screen
- * (or scrolling a row back in) doesn't animate everything a second time.
- */
+// which keys already played their reveal, kept with remember saveable so coming back to a screen or scrolling a row back in doesn't animate everything a second time
 @Stable
 class RevealSeenState(initial: Collection<String> = emptyList()) {
     private val seen = HashSet(initial)

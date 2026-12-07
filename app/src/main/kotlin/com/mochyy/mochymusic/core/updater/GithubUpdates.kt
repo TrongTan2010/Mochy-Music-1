@@ -97,7 +97,7 @@ fun parseFullVersion(text: String): FullVersion {
 
 private const val CacheTtlMillis = 15L * 60L * 1000L
 
-// from 10.0.0 on the releases are the new mochy (byos, com.mochy.mochymusic), a separate app this one can't update into
+// Fork releases stay on 1.2.2-bNNN under com.mochyy.mochymusic
 private val FirstNewMochyRelease = FullVersion(major = 10, minor = 0, patch = 0)
 
 /** A release with the version it was parsed to, so it can be compared without parsing again. */
@@ -150,10 +150,7 @@ suspend fun getLatestRelease(channel: UpdateChannel, force: Boolean = false): Re
 suspend fun getNewMochyRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> =
     Result.success(null)
 
-/**
- * What "Downgrade to" offers, null when there's none: on release, the newest release before the
- * installed version; on nightly, the nightly before this one.
- */
+// what downgrade to offers or null when there's none, on release the newest release before the installed version where an older build of the same version doesn't count, on nightly the nightly before this one, and a nightly never steps down to a release since that can break the library
 suspend fun getPreviousRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> {
     val installed = installedFullVersion()
     return getReleases(force).map { list ->
@@ -286,14 +283,13 @@ fun isNewerThanInstalled(candidateVersionText: String): Boolean =
 suspend fun downloadApk(
     context: Context,
     release: GithubRelease,
-    other: ApkVerifier.OtherApp? = null,
     onProgress: (Float) -> Unit,
 ): Result<File> = withContext(Dispatchers.IO) {
     runCatching {
         val url = release.apkUrl ?: error("This release has no APK attached")
         val target = apkFileFor(context, release)
 
-        if (isDownloaded(context, release, other) && ApkVerifier.verifyUpdateApk(context, target, other)) {
+        if (isDownloaded(context, release) && ApkVerifier.verifyUpdateApk(context, target)) {
             onProgress(1f)
             return@runCatching target
         }
@@ -338,7 +334,7 @@ suspend fun downloadApk(
             temp.copyTo(target, overwrite = true)
             temp.delete()
         }
-        if (!ApkVerifier.verifyUpdateApk(context, target, other)) {
+        if (!ApkVerifier.verifyUpdateApk(context, target)) {
             target.delete()
             error("Update APK signature verification failed")
         }
@@ -350,11 +346,11 @@ suspend fun downloadApk(
 fun apkFileFor(context: Context, release: GithubRelease): File =
     ApkVerifier.safeApkFile(context, release.apkName)
 
-fun isDownloaded(context: Context, release: GithubRelease, other: ApkVerifier.OtherApp? = null): Boolean {
+fun isDownloaded(context: Context, release: GithubRelease): Boolean {
     val f = apkFileFor(context, release)
     if (!f.exists() || f.length() <= 0L) return false
     val sizeMatches = release.apkSizeBytes <= 0L || f.length() == release.apkSizeBytes
-    return sizeMatches && ApkVerifier.verifyUpdateApk(context, f, other)
+    return sizeMatches && ApkVerifier.verifyUpdateApk(context, f)
 }
 
 fun canInstallPackages(context: Context): Boolean =
@@ -374,8 +370,8 @@ fun requestInstallPermission(context: Context) {
     }
 }
 
-fun installApk(context: Context, apk: File, other: ApkVerifier.OtherApp? = null): Boolean {
-    if (!ApkVerifier.verifyUpdateApk(context, apk, other)) {
+fun installApk(context: Context, apk: File): Boolean {
+    if (!ApkVerifier.verifyUpdateApk(context, apk)) {
         runCatching { apk.delete() }
         return false
     }

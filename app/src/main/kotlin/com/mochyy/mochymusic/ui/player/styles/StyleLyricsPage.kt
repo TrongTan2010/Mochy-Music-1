@@ -2,6 +2,7 @@ package com.mochyy.mochymusic.ui.player.styles
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -93,9 +94,12 @@ import com.mochyy.mochymusic.ui.player.QueueScreen
 import com.mochyy.mochymusic.ui.player.customize.PlayerBackgroundPreview
 import com.mochyy.mochymusic.ui.player.takesSoftLight
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
+import com.mochyy.mochymusic.ui.theme.LookTheme
+import com.mochyy.mochymusic.ui.theme.applyLookTransition
 import com.mochyy.mochymusic.ui.utils.isLandscapeWindow
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.ui.utils.stableStatusBarsPadding
+import com.mochyy.mochymusic.ui.utils.stableSystemBars
 import com.mochyy.mochymusic.utils.makeTimeString
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 
@@ -127,7 +131,19 @@ fun StyleLyricsPage(
         onCoveredChange = onCoveredChange,
         progressState = progressState,
         modulateAlpha = true,
+        hideHeader = LookTheme.terminalLyrics,
     ) { pageWidth, pageHeight, nav, backgroundStyle ->
+        if (LookTheme.terminalLyrics) {
+            LyricsScreen(
+                onClose = onClose,
+                screenHeight = screenHeight,
+                contentBottomInset = nav + 28.dp,
+                onSwitchSource = onSwitchSource,
+                onCoverBackdrop = backgroundStyle.takesSoftLight,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@StyleOverlayShell
+        }
         val connection = LocalPlayerConnection.current ?: return@StyleOverlayShell
         val track by connection.uiState.trackInfo.collectAsState()
         val transport by connection.uiState.transportState.collectAsState()
@@ -493,7 +509,7 @@ fun StyleLyricsPage(
                         onPrevious = { connection.seekToPrevious() },
                         onPlayPause = { connection.togglePlayPause() },
                         onNext = { connection.seekToNext() },
-                        onToggleRepeat = { connection.player.toggleRepeatMode() },
+                        onToggleRepeat = { connection.toggleRepeat() },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(6.dp))
@@ -567,7 +583,7 @@ private fun CompactLyricsSeekBar(
         animationSpec = if (dragging) {
             androidx.compose.animation.core.snap()
         } else {
-            tween(durationMillis = 120, easing = androidx.compose.animation.core.LinearEasing)
+            tween(durationMillis = 120, easing = LinearEasing)
         },
         label = "compactLyricsSeekProgress",
     )
@@ -841,6 +857,7 @@ fun StyleQueuePage(
         modifier = modifier,
         onCoveredChange = onCoveredChange,
         progressState = progressState,
+        hideHeader = LookTheme.treeQueue,
     ) { nav, _ ->
         QueueScreen(
             onClose = onClose,
@@ -859,6 +876,7 @@ private fun StyleOverlayShell(
     onCoveredChange: (Boolean) -> Unit,
     progressState: androidx.compose.runtime.MutableFloatState? = null,
     modulateAlpha: Boolean = false,
+    hideHeader: Boolean = false,
     content: @Composable (pageWidth: Dp, pageHeight: Dp, nav: Dp, backgroundStyle: PlayerBackgroundStyle) -> Unit,
 ) {
     val shown = remember { Animatable(0f) }
@@ -870,6 +888,11 @@ private fun StyleOverlayShell(
             val target = if (open) 1f else 0f
             shown.snapTo(target)
             currentProgressState?.floatValue = target
+        } else if (LookTheme.flickerMotion) {
+            shown.animateTo(if (open) 1f else 0f, tween(if (open) 320 else 200, easing = LinearEasing)) {
+                currentProgressState?.floatValue = value.coerceIn(0f, 1f)
+            }
+            currentProgressState?.floatValue = shown.value.coerceIn(0f, 1f)
         } else {
             if (open && shown.value < 0.01f) {
                 // Pre-mount 2 frames so heavy LyricsScreen/QueueScreen layout finishes before the spring moves.
@@ -892,7 +915,8 @@ private fun StyleOverlayShell(
     androidx.compose.runtime.DisposableEffect(progressState) {
         onDispose { progressState?.floatValue = 0f }
     }
-    BackHandler(enabled = open, onBack = onClose)
+    // composed only while the page is up, so it registers after the sheet's back handler and wins over it
+    if (open) BackHandler(onBack = onClose)
     val currentOnCovered by rememberUpdatedState(onCoveredChange)
     val coveredNow by remember { derivedStateOf { shown.value >= 0.995f } }
     LaunchedEffect(coveredNow) {
@@ -904,7 +928,7 @@ private fun StyleOverlayShell(
 
     val connection = LocalPlayerConnection.current ?: return
     val track by connection.uiState.trackInfo.collectAsState()
-    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val nav = WindowInsets.stableSystemBars.asPaddingValues().calculateBottomPadding()
 
     val backgroundStyle by rememberEnumPreference(
         PlayerBackgroundStyleKey,
@@ -919,19 +943,23 @@ private fun StyleOverlayShell(
             .graphicsLayer {
                 val p = shown.value
                 val clamped = p.coerceIn(0f, 1f)
-                alpha = (clamped * 1.45f).coerceIn(0f, 1f)
-                if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive && clamped < 0.999f) {
-                    val baseScale = if (isColorOS) 0.90f else 0.93f
-                    val s = baseScale + (1f - baseScale) * p.coerceIn(0f, 1.03f)
-                    scaleX = s
-                    scaleY = s
-                    val travel = if (isColorOS) 36.dp else 48.dp
-                    translationY = (1f - clamped) * travel.toPx()
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.54f)
+                if (LookTheme.flickerMotion) {
+                    applyLookTransition(clamped)
                 } else {
-                    scaleX = 1f
-                    scaleY = 1f
-                    translationY = 0f
+                    alpha = (clamped * 1.45f).coerceIn(0f, 1f)
+                    if (com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive && clamped < 0.999f) {
+                        val baseScale = if (isColorOS) 0.90f else 0.93f
+                        val s = baseScale + (1f - baseScale) * p.coerceIn(0f, 1.03f)
+                        scaleX = s
+                        scaleY = s
+                        val travel = if (isColorOS) 36.dp else 48.dp
+                        translationY = (1f - clamped) * travel.toPx()
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.54f)
+                    } else {
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationY = 0f
+                    }
                 }
             },
     ) {
@@ -941,14 +969,18 @@ private fun StyleOverlayShell(
         Box(
             Modifier.fillMaxSize(),
         ) {
-            PlayerBackgroundPreview(
-                style = backgroundStyle,
-                thumbnailUrl = track.thumbnailUrl,
-                width = pageWidth,
-                height = pageHeight,
-                animate = coveredNow,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (hideHeader || LookTheme.noCoverTint || LookTheme.noGrey) {
+                Box(Modifier.fillMaxSize().background(LookTheme.background ?: Color.Black))
+            } else {
+                PlayerBackgroundPreview(
+                    style = backgroundStyle,
+                    thumbnailUrl = track.thumbnailUrl,
+                    width = pageWidth,
+                    height = pageHeight,
+                    animate = coveredNow,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -974,6 +1006,7 @@ private fun StyleOverlayPage(
     progressState: androidx.compose.runtime.MutableFloatState? = null,
     // the rows fade one by one instead of in one buffer, which would cut soft-lit lyrics off from the background
     modulateAlpha: Boolean = false,
+    hideHeader: Boolean = false,
     content: @Composable (nav: Dp, backgroundStyle: PlayerBackgroundStyle) -> Unit,
 ) {
     StyleOverlayShell(
@@ -983,41 +1016,44 @@ private fun StyleOverlayPage(
         onCoveredChange = onCoveredChange,
         progressState = progressState,
         modulateAlpha = modulateAlpha,
+        hideHeader = hideHeader,
     ) { _, _, nav, backgroundStyle ->
         val connection = LocalPlayerConnection.current ?: return@StyleOverlayShell
         val track by connection.uiState.trackInfo.collectAsState()
-        // where the flagship's cover morphs to on its lyrics page; the page's own hit box over it closes
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .stableStatusBarsPadding()
-                .padding(start = LyricsHeaderArtX, top = LyricsHeaderArtTopFromStatusBar, end = 24.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(
-                    model = track.thumbnailUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(LyricsHeaderArtSize)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.08f)),
-                )
-                Spacer(Modifier.size(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        track.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.03).em, color = Color.White),
+        if (!hideHeader) {
+            // where the flagship's cover morphs to on its lyrics page; the page's own hit box over it closes
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .stableStatusBarsPadding()
+                    .padding(start = LyricsHeaderArtX, top = LyricsHeaderArtTopFromStatusBar, end = 24.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(
+                        model = track.thumbnailUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(LyricsHeaderArtSize)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LookTheme.placeholderFill(Color.White.copy(alpha = 0.08f))),
                     )
-                    if (track.artist.isNotBlank()) {
+                    Spacer(Modifier.size(18.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            track.artist,
+                            track.title,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.02).em, color = Color.White.copy(alpha = 0.6f)),
+                            style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.03).em, color = LookTheme.ink ?: Color.White),
                         )
+                        if (track.artist.isNotBlank()) {
+                            Text(
+                                track.artist,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.02).em, color = LookTheme.muted ?: Color.White.copy(alpha = 0.6f)),
+                            )
+                        }
                     }
                 }
             }

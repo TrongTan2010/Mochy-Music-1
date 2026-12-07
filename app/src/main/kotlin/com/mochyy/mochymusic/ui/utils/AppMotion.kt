@@ -20,6 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.MotionDurationScale
 import androidx.navigation.NavBackStackEntry
+import com.mochyy.mochymusic.ui.theme.FlickerEnter
+import com.mochyy.mochymusic.ui.theme.FlickerExit
+import com.mochyy.mochymusic.ui.theme.LookTheme
 
 // the speeds the animation slider stops at, slowest to fastest
 val AnimationSpeeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -41,7 +44,10 @@ object AppMotion {
     var speed by mutableFloatStateOf(1f)
 
     /** false: lyric lines, title morphs, menus and page wipes stay sharp, glass blur isn't touched */
-    var elementBlur by mutableStateOf(true)
+    private var _elementBlur by mutableStateOf(true)
+    var elementBlur: Boolean
+        get() = _elementBlur && !LookTheme.noBlur
+        set(value) { _elementBlur = value }
 
     private var systemScale by mutableFloatStateOf(1f)
 
@@ -101,38 +107,42 @@ private fun reducedFadeIn(): EnterTransition =
 private fun reducedFadeOut(): ExitTransition =
     fadeOut(tween(MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = FastOutSlowInEasing))
 
-/** [transition], a fast 120ms crossfade under system reduced motion, or none while app transitions are off */
+/** [transition], a look theme's flicker, a fast 120ms crossfade under system reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.motionEnter(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition?,
 ): EnterTransition? = when {
     !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> EnterTransition.None
+    LookTheme.flickerMotion -> FlickerEnter
     AppMotion.isSystemReducedMotion -> reducedFadeIn()
     else -> transition()
 }
 
-/** [transition], a fast 120ms crossfade under system reduced motion, or none while app transitions are off */
+/** [transition], a look theme's flicker, a fast 120ms crossfade under system reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.motionExit(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition?,
 ): ExitTransition? = when {
     !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> ExitTransition.None
+    LookTheme.flickerMotion -> FlickerExit
     AppMotion.isSystemReducedMotion -> reducedFadeOut()
     else -> transition()
 }
 
-/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while app transitions are off */
+/** The NavHost's own defaults, which can't be null: [transition], a look theme's flicker, 120ms crossfade on reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.defaultMotionEnter(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition,
 ): EnterTransition = when {
     !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> EnterTransition.None
+    LookTheme.flickerMotion -> FlickerEnter
     AppMotion.isSystemReducedMotion -> reducedFadeIn()
     else -> transition()
 }
 
-/** The NavHost's own defaults, which can't be null: [transition], 120ms crossfade on reduced motion, or none while app transitions are off */
+/** The NavHost's own defaults, which can't be null: [transition], a look theme's flicker, 120ms crossfade on reduced motion, or none while app transitions are off */
 fun AnimatedContentTransitionScope<NavBackStackEntry>.defaultMotionExit(
     transition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition,
 ): ExitTransition = when {
     !AppMotion.enabled || !AppMotion.appTransitionsEnabled -> ExitTransition.None
+    LookTheme.flickerMotion -> FlickerExit
     AppMotion.isSystemReducedMotion -> reducedFadeOut()
     else -> transition()
 }

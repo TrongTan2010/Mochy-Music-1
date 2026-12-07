@@ -2,6 +2,7 @@
 
 package com.mochyy.mochymusic.ui.player.menu
 
+import com.mochyy.mochymusic.ui.screens.devices.rememberDevicesLink
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,8 +20,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,8 +53,10 @@ import com.mochyy.mochymusic.models.MediaMetadata
 import com.mochyy.mochymusic.ui.player.info.AboutPreviewCard
 import com.mochyy.mochymusic.ui.player.info.SongAbout
 import com.mochyy.mochymusic.ui.player.info.SongAboutLoader
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.utils.resize
-import com.music.innertube.YouTube
+import com.mochyy.mochymusic.backend.CatalogBackend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -79,6 +80,11 @@ fun SongDetailsSheet(
     val streaming by remember(song.id) {
         playerConnection.service.playingFrom.map { it.containsKey(song.id) }.distinctUntilChanged()
     }.collectAsState(initial = false)
+    // while this phone steers a device the song plays there, so the stream info is the one that device sent
+    val devicesLink = rememberDevicesLink()
+    val steering by devicesLink.remote.target.collectAsState()
+    val steeredNow by devicesLink.remote.now.collectAsState()
+    val remoteStream = steeredNow?.stream?.takeIf { steering != null && it.songId == song.id }
     val database = LocalDatabase.current
     val context = LocalContext.current
     val soundCloudModule = remember(playerConnection) {
@@ -98,8 +104,7 @@ fun SongDetailsSheet(
 
     var showAbout by remember { mutableStateOf(false) }
     var showStream by remember { mutableStateOf(false) }
-    // Shared by this sheet and the about sheet, so the about sheet stacks on this one (it shrinks
-    // back and peeks its handle above) instead of opening over it as a second dimmed sheet.
+    // shared by this sheet and the about sheet so the about sheet stacks on this one, shrinking back and peeking its handle above, instead of opening over it as a second dimmed sheet
     val stack = rememberMenuSheetStack()
 
     CompositionLocalProvider(LocalMenuSheetStack provides stack) {
@@ -112,8 +117,7 @@ fun SongDetailsSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Every artist credited, each its own row: a duet or a feature lists two or
-                    // three. One with no id (a local file) has no page to open, so it isn't offered.
+                    // every artist credited each in its own row, a duet or a feature lists two or three, and one with no id like a local file has no page to open so it isn't offered
                     song.artists.filter { !it.id.isNullOrBlank() }.forEach { artist ->
                         val artistId = artist.id!!
                         val avatar by rememberArtistAvatar(artistId, soundCloudModule)
@@ -148,7 +152,7 @@ fun SongDetailsSheet(
                     }
                     DetailRow(
                         title = stringResource(R.string.ps_details_stream_info),
-                        enabled = streaming,
+                        enabled = streaming || remoteStream != null,
                         onClick = { showStream = true },
                     ) {
                         DetailGlyph(R.drawable.graphic_eq)
@@ -169,7 +173,12 @@ fun SongDetailsSheet(
             )
         }
         if (showStream) {
-            com.mochyy.mochymusic.ui.player.info.StreamInfoSheet(onDismiss = { showStream = false })
+            val steeredName = steering?.name
+            if (remoteStream != null && steeredName != null) {
+                com.mochyy.mochymusic.ui.player.info.RemoteStreamInfoSheet(song, steeredName, remoteStream, onDismiss = { showStream = false })
+            } else {
+                com.mochyy.mochymusic.ui.player.info.StreamInfoSheet(onDismiss = { showStream = false })
+            }
         }
     }
 }
@@ -338,10 +347,7 @@ private fun DoneButton(onClick: () -> Unit) {
 /** Artist id -> photo url, for this run: the sheet asks again every time it opens. */
 private val ArtistAvatars = ConcurrentHashMap<String, String>()
 
-/**
- * The artist's own photo for [artistId]: the library's copy if the artist is in it, otherwise
- * SoundCloud (for SC_ARTIST_ ids) or YouTube Music. null until (or unless) one is found.
- */
+// the artist's own photo: library copy, SoundCloud (for SC_ARTIST_), or CatalogBackend; null until found
 @Composable
 private fun rememberArtistAvatar(
     artistId: String,
@@ -355,7 +361,7 @@ private fun rememberArtistAvatar(
                 ?: if (artistId.startsWith("SC_ARTIST_")) {
                     soundCloudModule?.fetchArtistAvatar(artistId.removePrefix("SC_ARTIST_"))
                 } else {
-                    YouTube.artist(artistId).getOrNull()?.artist?.thumbnail
+                    CatalogBackend.artist(artistId).getOrNull()?.artist?.thumbnail
                 }
         }?.resize(120, 120)
         if (url != null) {

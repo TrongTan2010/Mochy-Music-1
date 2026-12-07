@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,8 +48,13 @@ import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.LocalGridItemSize
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.constants.GridItemSize
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.LookTheme
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.theme.lookFill
 import com.mochyy.mochymusic.ui.theme.globalTextStyle
 import com.mochyy.mochymusic.ui.theme.headingTextStyle
+import com.mochyy.mochymusic.ui.theme.squarable
 import com.mochyy.mochymusic.ui.theme.subheadingTextStyle
 import coil3.compose.AsyncImage
 
@@ -87,7 +90,7 @@ private val HomeRankStyleCache = headingTextStyle(
 private val HomeRankStyle: TextStyle get() = HomeRankStyleCache.current()
 
 private val SectionLabelColor = Color.White.copy(alpha = 0.96f)
-private val HomeRowShape = RoundedCornerShape(18.dp)
+private val HomeRowShape by squarable { RoundedCornerShape(18.dp) }
 private val HomeRowGlassFill = Brush.verticalGradient(
     0f to Color(0xFF242736).copy(alpha = 0.54f),
     1f to Color(0xFF151722).copy(alpha = 0.62f),
@@ -105,10 +108,7 @@ private val CoverRimBrush = Brush.verticalGradient(
 val HomeRowHeight = 66.dp
 private val HomeRowCoverSize = 52.dp
 
-/**
- * A song row's height: [HomeRowHeight], or taller when a big system font size makes the title and
- * artist lines need more room. A fixed 54dp cut both lines off at the top and bottom.
- */
+// a song row's height, the home row height or taller when a big system font makes the title and artist lines need more room, a fixed 54dp cut both lines off at the top and bottom
 @Composable
 fun homeRowHeight(): Dp {
     val linesHeight = with(LocalDensity.current) { (HomeRowTitleLineHeight.value + HomeCardSubtitleStyle.lineHeight.value).sp.toDp() }
@@ -130,10 +130,7 @@ val HomeCardHighlight = RoundedHighlight(cornerRadius = HomeCardCornerRadius + 6
 fun homeCardSize(): Dp =
     if (LocalGridItemSize.current == GridItemSize.BIG) 137.dp else 104.dp
 
-/**
- * "Recently Played >" style header. the whole line is the tap target, so pressing it lights a
- * pill from one side of the screen to the other; the dots play the whole section on their own.
- */
+// recently played style header, the whole line is the tap target so pressing it lights a pill from one side of the screen to the other, and the dots play the whole section on their own
 @Composable
 fun HomeSectionTitle(
     title: String,
@@ -413,10 +410,7 @@ fun HomeVideoCard(
     }
 }
 
-/**
- * the "list" and "Rank" rows: 54dp cover, two lines, a small more button. [rank] adds the big number.
- * No [onMoreClick], no button: the Library's lists use these rows and open the menu on long press.
- */
+// the list and rank rows with a 54dp cover, two lines and a small more button, rank adds the big number, with no more click there's no button and the library's lists use these rows and open the menu on long press
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeTrackRow(
@@ -635,8 +629,15 @@ fun HomeHopInCard(
         modifier = modifier
             .height(HopInCardHeight)
             .clip(shape)
-            .background(LiquidGlassCardFillBrush, shape)
-            .border(0.75.dp, LiquidGlassCardRimBrush, shape)
+            .then(
+                if (LookTheme.noBlur || LookTheme.border != null) {
+                    Modifier.lookFill(LookTheme.cardFill(Color(0xFF1A1B24)), shape)
+                } else {
+                    Modifier
+                        .background(LiquidGlassCardFillBrush, shape)
+                        .border(0.75.dp, LiquidGlassCardRimBrush, shape)
+                }
+            )
             .combinedClickable(
                 interactionSource = null,
                 indication = HomeCardHighlight,

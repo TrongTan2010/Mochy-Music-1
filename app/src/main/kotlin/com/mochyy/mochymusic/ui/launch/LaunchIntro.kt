@@ -66,20 +66,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-/*
- * A cold start, in order:
- *
- *  1. The system splash shows the filled mark (an anime launcher icon on android 13+: the icon
- *     itself). On the app's first frame [LaunchIntroOverlay] draws the very same thing in the very
- *     same spot and the splash goes (see SplashScreenExit). The anime icon then zooms out with a
- *     bounce into the filled mark, a ripple running out from it, before step 3.
- *  2. The mark holds still while the essentials come up underneath it: the player service, the
- *     theme, and Home (its logo and bones). Anything slow here is invisible, nothing moves.
- *  3. The mark flies into Home's logo, crossfading from the filled splash mark into the outline
- *     one with a blur through the middle, while the skeleton rises in ([launchRise]).
- *  4. Only then does the heavy work get the main thread: Home swaps its bones for content, the
- *     PoToken WebView boots, auto-sync runs ([LaunchGate.awaitIntro]).
- */
+// a cold start in order, the system splash shows the filled mark and the overlay draws the same thing in the same spot, the mark holds still while the player service, theme and home come up, then flies into home's logo, and only then does the heavy work get the main thread
 
 /** process-wide: heavy startup work waits here until the launch intro has landed */
 object LaunchGate {
@@ -117,10 +104,7 @@ object LaunchGate {
         withTimeoutOrNull(timeoutMillis) { splashGone.first { it } }
     }
 
-    /**
-     * Suspends until the intro has landed. Never longer than [timeoutMillis]: a process started
-     * for the player service alone has no intro, and its work shouldn't sit waiting for one.
-     */
+    // suspends until the intro has landed but nevr longer than the timeout, a process started for the player service alone has no intro and shouldn't wait for one
     suspend fun awaitIntro(timeoutMillis: Long = 8_000L) {
         withTimeoutOrNull(timeoutMillis) { introDone.first { it } }
     }
@@ -222,10 +206,7 @@ val LocalLaunchIntro = staticCompositionLocalOf<LaunchIntroState?> { null }
 @Composable
 fun rememberLaunchIntroState(plays: Boolean): LaunchIntroState = remember { LaunchIntroState(plays) }
 
-/**
- * Home's logo: the spot the launch mark lands on. It reports where it is and stays hidden until
- * the flying mark gets there, then takes over in the same frame.
- */
+// home's logo is the spot the launch mark lands on, it reports where it is and stays hidden until the flying mark gets there and then takes over in the same frame
 @Composable
 fun Modifier.launchMarkTarget(): Modifier {
     val state = LocalLaunchIntro.current ?: return this
@@ -235,10 +216,7 @@ fun Modifier.launchMarkTarget(): Modifier {
         .graphicsLayer { alpha = if (state.landed) 1f else 0f }
 }
 
-/**
- * A piece of the skeleton that rises into place during the intro; [order] staggers it after the
- * pieces above it. Read in the draw phase only, so the rise never recomposes anything.
- */
+// a piece of the skeleton that rises into place during the intro, order staggers it after the pieces above, read in the draw phase only so the rise never recomposes anything
 @Composable
 fun Modifier.launchRise(order: Int, distance: Dp = RiseDistance): Modifier {
     val state = LocalLaunchIntro.current ?: return this
@@ -263,10 +241,7 @@ fun ReportLaunchHomeComposed() {
     LaunchedEffect(state) { state.homeComposed = true }
 }
 
-/**
- * Home holds its skeleton while this is true: the first Home after a launch starts from bones,
- * so its content always arrives with its reveal instead of popping in under the intro.
- */
+// home holds its skeleton while this is true, the first home after a launch starts from bones so its content always arrives with its reveal instead of popping in under the intro
 @Composable
 fun rememberLaunchHold(): Boolean {
     var held by remember { mutableStateOf(LaunchGate.holdHome) }
@@ -291,10 +266,7 @@ private class MarkFrame {
     var layerTopLeft = Offset.Zero
 }
 
-/**
- * Sits on top of the whole app for the intro: the black of the splash, and the mark flying from
- * the splash's spot into Home's logo. [essentialsReady] is what the mark waits for before it moves.
- */
+// sits on top of the whole app for the intro, the black of the splash and the mark flying from the splash's spot into home's logo, the mark waits for the essentials before it moves
 @Composable
 fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean, hold: Boolean = false) {
     if (state.done) return

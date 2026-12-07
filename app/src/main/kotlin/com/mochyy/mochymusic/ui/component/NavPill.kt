@@ -33,6 +33,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.ui.theme.LookShapes
+import com.mochyy.mochymusic.ui.theme.LookTheme
 import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import com.mochyy.mochymusic.ui.utils.smoothFrames
 import kotlinx.coroutines.Job
@@ -196,13 +198,31 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, drawn: () 
     val lift = pill.lift.value.coerceIn(0f, 1.25f)
     val shown = pill.shown.value.coerceIn(0f, 1f)
     if (shown <= 0.005f) return@drawBehind
+
+    val line = LookTheme.line
+    val outlineWidth = LookTheme.outline.toPx()
+    if (line != null && outlineWidth > 0f) {
+        val grow = lift * 3.dp.toPx()
+        val corner = if (LookShapes.square) 0f else rect.height / 2f + grow
+        // a theme that draws things as lines gets the lit tab as a box round it, kept inside so the bar's clip can't shave it
+        drawRoundRect(
+            color = line,
+            topLeft = Offset(rect.left - grow + outlineWidth / 2f, rect.top - grow + outlineWidth / 2f),
+            size = Size(rect.width + grow * 2f - outlineWidth, rect.height + grow * 2f - outlineWidth),
+            cornerRadius = CornerRadius(corner),
+            style = Stroke(outlineWidth),
+            alpha = shown,
+        )
+        return@drawBehind
+    }
+
     val vel = abs(pill.dragVelocity.value).coerceIn(0f, 1.2f)
     // Keep active / dragged pill at exact concentric inset bounds without zooming or expanding on press
     val stretch = abs(pill.end.value - pill.start.value).coerceIn(0f, 1.0f)
     val energy = (lift * 0.45f + stretch * 0.25f + vel * 0.18f).coerceIn(0f, 0.85f)
     val topLeft = Offset(rect.left, rect.top)
     val pillSize = Size(rect.width, rect.height)
-    val cr = CornerRadius(pillSize.height / 2f)
+    val cr = CornerRadius(if (LookShapes.square) 0f else pillSize.height / 2f)
     val atRest = energy < 0.01f
 
     // 1. Neutral iOS 26 / ColorOS 17 crystal frosted glass interior (zero-alloc cached brush at rest)

@@ -6,28 +6,27 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.music.innertube.YouTube
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.Artist
-import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.PlaylistItem
-import com.music.innertube.models.SongItem
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.backend.ServiceIntegrationBackend
+import com.mochyy.mochymusic.constants.HomeSearchProviderKey
+import com.mochyy.mochymusic.constants.SpotifyClientModeKey
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.CatalogArtistRef as Artist
+import com.mochyy.mochymusic.module.catalog.ArtistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.SongItem
 import kotlinx.coroutines.flow.combine
-import com.music.innertube.models.WatchEndpoint
-import com.music.innertube.models.BrowseEndpoint
-import com.music.innertube.models.YTItem
-import com.music.innertube.models.filterExplicit
-import com.music.innertube.models.filterVideoSongs
-import com.music.innertube.models.filterYoutubeShorts
-import com.music.innertube.models.filterAiGenerated
-import com.music.innertube.models.isAiGeneratedText
-import com.music.innertube.models.looksAiGenerated
-import com.music.innertube.pages.ChartsPage
-import com.music.innertube.pages.ExplorePage
-import com.music.innertube.pages.HomePage
-import com.music.innertube.pages.ArtistPage
-import com.music.innertube.utils.completed
-import com.mochyy.mochymusic.constants.DisableAiFilterKey
+import com.mochyy.mochymusic.module.catalog.WatchEndpoint
+import com.mochyy.mochymusic.module.catalog.BrowseEndpoint
+import com.mochyy.mochymusic.module.catalog.CatalogItem
+import com.mochyy.mochymusic.module.catalog.filterExplicit
+import com.mochyy.mochymusic.module.catalog.filterVideoSongs
+import com.mochyy.mochymusic.module.catalog.filterYoutubeShorts
+import com.mochyy.mochymusic.module.catalog.ChartsPage
+import com.mochyy.mochymusic.module.catalog.ExplorePage
+import com.mochyy.mochymusic.module.catalog.HomePage
+import com.mochyy.mochymusic.module.catalog.ArtistPage
+import com.mochyy.mochymusic.backend.completed
 import com.mochyy.mochymusic.constants.HideExplicitKey
 import com.mochyy.mochymusic.constants.HideVideoSongsKey
 import com.mochyy.mochymusic.constants.HideYoutubeShortsKey
@@ -51,7 +50,10 @@ import com.mochyy.mochymusic.playback.PlayerConnection
 import com.mochyy.mochymusic.utils.ArtistVideos
 import com.mochyy.mochymusic.utils.FeedVideoKind
 import com.mochyy.mochymusic.utils.HomeVideo
+import com.mochyy.mochymusic.utils.AiMusicFilter
 import com.mochyy.mochymusic.utils.NotRecommended
+import com.mochyy.mochymusic.utils.isAiMusic
+import com.mochyy.mochymusic.utils.withoutAi
 import com.mochyy.mochymusic.utils.SongVersions
 import com.mochyy.mochymusic.utils.SyncUtils
 import com.mochyy.mochymusic.utils.dataStore
@@ -91,7 +93,7 @@ import javax.inject.Inject
 
 data class DailyDiscoverItem(
     val seed: Song,
-    val recommendation: YTItem,
+    val recommendation: CatalogItem,
     val relatedEndpoint: BrowseEndpoint?
 )
 
@@ -125,11 +127,7 @@ class HomeViewModel @Inject constructor(
     val accountPlaylists = MutableStateFlow<List<PlaylistItem>?>(null)
     val localPlaylists = MutableStateFlow<List<com.mochyy.mochymusic.db.entities.Playlist>?>(null)
 
-    /**
-     * A new install's hero: one song from each artist picked in onboarding, until there's history.
-     * Null while it's still being asked for (the hero keeps its bones), empty when there's nothing
-     * to ask (history already, offline) or the asking failed.
-     */
+    // a new install's hero, one song from each artist picked in onboarding until there's history, null while it's being asked for, empty when there's nothing to ask or the asking failed
     val starterSongs = MutableStateFlow<List<StarterSong>?>(null)
 
     /** Library artists (onboarding's picks on a new install), for the hero before there's any history. */
@@ -151,7 +149,7 @@ class HomeViewModel @Inject constructor(
 
     val artistListItems = MutableStateFlow<List<ArtistGroup>?>(null)
 
-    val allTimeHits = MutableStateFlow<List<YTItem>?>(null)
+    val allTimeHits = MutableStateFlow<List<CatalogItem>?>(null)
 
     val liveShows = MutableStateFlow<List<HomeVideo>?>(null)
     val musicVideos = MutableStateFlow<List<HomeVideo>?>(null)
@@ -159,6 +157,9 @@ class HomeViewModel @Inject constructor(
     /** "Because you like", "More like", genre and new-release rows, in the order Home shows them */
     val homeCategories = MutableStateFlow<List<HomeCategory>?>(null)
     private val categoryParts = ConcurrentHashMap<HomeCategory.Kind, List<HomeCategory>>()
+
+    /** name of the installed service module currently replacing Home & algorithm (e.g. "Spotify", "Apple Music"), or null for default catalog */
+    val activeHomeServiceName = MutableStateFlow<String?>(null)
 
     /** YouTube's own all-video shelves in the feed, by section index */
     val feedVideoKinds: StateFlow<Map<Int, FeedVideoKind>> = homePage
@@ -185,8 +186,7 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    // YouTube's "Live performances" and "Music videos for you" fold into Home's rows of the same
-    // name, so each shows once
+    // youtube's live performances and music videos for you fold into home's rows of the same name so each shows once
     val liveRow: StateFlow<List<HomeVideo>?> = combine(liveShows, homePage, feedVideoKinds) { own, page, kinds ->
         ArtistVideos.merge(own, feedVideos(page, kinds, FeedVideoKind.Live))
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -205,7 +205,7 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun artistPage(id: String): ArtistPage? {
         val page = artistPages.computeIfAbsent(id) {
-            viewModelScope.async(Dispatchers.IO) { YouTube.artist(id).getOrNull() }
+            viewModelScope.async(Dispatchers.IO) { CatalogBackend.artist(id).getOrNull() }
         }.await()
         // a failed fetch shouldn't stick for the rest of the load
         if (page == null) artistPages.remove(id)
@@ -221,7 +221,7 @@ class HomeViewModel @Inject constructor(
     private val signals = ListeningSignals(context)
 
     val allLocalItems = MutableStateFlow<List<LocalItem>>(emptyList())
-    val allYtItems = MutableStateFlow<List<YTItem>>(emptyList())
+    val allYtItems = MutableStateFlow<List<CatalogItem>>(emptyList())
 
     val lastPlayedSong = database.recentEvents(1)
         .map { it.firstOrNull()?.song?.toMediaMetadata() }
@@ -229,7 +229,7 @@ class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
     // what you pinned, the same pins Library shows; Home lists them in their own row
-    val pinnedItems: StateFlow<List<YTItem>> = database.pinnedItems()
+    val pinnedItems: StateFlow<List<CatalogItem>> = database.pinnedItems()
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
@@ -239,7 +239,7 @@ class HomeViewModel @Inject constructor(
         .distinctUntilChanged()
 
     // your pins first, then youtube's speed dial; only a short one gets topped up from what you play
-    val speedDialItems: StateFlow<List<YTItem>> =
+    val speedDialItems: StateFlow<List<CatalogItem>> =
         combine(
             pinnedItems,
             youTubeSpeedDial,
@@ -272,7 +272,7 @@ class HomeViewModel @Inject constructor(
                                 year = item.album.year,
                                 thumbnail = item.thumbnailUrl ?: ""
                             )
-                            is com.mochyy.mochymusic.db.entities.Playlist -> com.music.innertube.models.PlaylistItem(
+                            is com.mochyy.mochymusic.db.entities.Playlist -> com.mochyy.mochymusic.module.catalog.PlaylistItem(
                                 id = item.id,
                                 title = item.title,
                                 author = Artist(name = "Local Playlist", id = null),
@@ -304,7 +304,7 @@ class HomeViewModel @Inject constructor(
                                 thumbnail = item.thumbnailUrl ?: "",
                                 explicit = false
                             )
-                            is com.mochyy.mochymusic.db.entities.Playlist -> com.music.innertube.models.PlaylistItem(
+                            is com.mochyy.mochymusic.db.entities.Playlist -> com.mochyy.mochymusic.module.catalog.PlaylistItem(
                                 id = item.id,
                                 title = item.title,
                                 author = Artist(name = "Local Playlist", id = null),
@@ -327,7 +327,7 @@ class HomeViewModel @Inject constructor(
     val accountName = MutableStateFlow("Guest")
     val accountImageUrl = MutableStateFlow<String?>(null)
 
-    fun togglePin(item: YTItem) {
+    fun togglePin(item: CatalogItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val speedDialItem = SpeedDialItem.fromYTItem(item)
             val isPinned = database.speedDialDao.isPinned(speedDialItem.id).first()
@@ -349,8 +349,7 @@ class HomeViewModel @Inject constructor(
         val likedSongs = database.likedSongsByCreateDateAsc().first()
         if (recent.isEmpty() && likedSongs.isEmpty()) return
 
-        // seeds from three directions, so the cards don't all orbit one song: something you liked,
-        // something you play all the time, something you played just now. one seed per artist.
+        // seeds from three directions so the cards don't all orbit one song, somthing you liked, something you play all the time and something you played just now, one seed per artist
         val hidden = NotRecommended.songs
         val seeds = buildList<Song> {
             fun takeFrom(songs: List<Song>, count: Int) {
@@ -377,14 +376,14 @@ class HomeViewModel @Inject constructor(
         kotlinx.coroutines.coroutineScope {
             seeds.map { seed ->
                 launch(Dispatchers.IO) {
-                    val endpoint = YouTube.next(WatchEndpoint(videoId = seed.id)).getOrNull()?.relatedEndpoint
+                    val endpoint = CatalogBackend.next(WatchEndpoint(videoId = seed.id)).getOrNull()?.relatedEndpoint
                     if (endpoint != null) {
-                        YouTube.related(endpoint).onSuccess { page ->
+                        CatalogBackend.related(endpoint).onSuccess { page ->
                             val candidates = page.songs.filter { item ->
                                 item.id != seed.id && item.id !in hidden &&
                                     !(hideVideoSongs && item.isVideoSong) &&
                                     !(hideExplicit && item.explicit) &&
-                                    !(hideAi && item.looksAiGenerated())
+                                    !(hideAi && item.isAiMusic())
                             }
                             val recommendation = candidates.filter { it.id !in heard }.shuffled().firstOrNull()
                                 ?: candidates.shuffled().firstOrNull()
@@ -404,8 +403,7 @@ class HomeViewModel @Inject constructor(
             }.forEach { it.join() }
         }
 
-        // an empty result means the requests failed, not that there is nothing to show. one card
-        // per artist, so a single act can't take over the hero.
+        // an empty result means the requests failed not that there's nothing to show, one card per artist so a single act can't take over the hero
         val found = items.toList()
             .distinctBy { it.recommendation.id }
             .distinctBy { (it.recommendation as? SongItem)?.artists?.firstOrNull()?.name ?: it.recommendation.id }
@@ -429,7 +427,7 @@ class HomeViewModel @Inject constructor(
                 if (song != null && database.hasRelatedSongs(song.id)) {
                     val hideAi = hidesAi()
                     quickPicks.value = database.getRelatedSongs(song.id).first().filterVideoSongs(hideVideoSongs)
-                        .filterNot { it.id in NotRecommended || (hideAi && it.looksAiGenerated()) }.shuffled().take(20)
+                        .filterNot { it.id in NotRecommended || (hideAi && it.isAiMusic()) }.shuffled().take(20)
                 }
             }
         }
@@ -468,9 +466,9 @@ class HomeViewModel @Inject constructor(
 
             songSeeds.map { seed ->
                 launch(Dispatchers.IO) {
-                    val endpoint = YouTube.next(WatchEndpoint(videoId = seed.id)).getOrNull()?.relatedEndpoint
+                    val endpoint = CatalogBackend.next(WatchEndpoint(videoId = seed.id)).getOrNull()?.relatedEndpoint
                     if (endpoint != null) {
-                        YouTube.related(endpoint).onSuccess { page ->
+                        CatalogBackend.related(endpoint).onSuccess { page ->
                             page.playlists.forEach { playlist ->
                                 if (playlist.author?.name != "YouTube Music" &&
                                     playlist.author?.name != "YouTube" &&
@@ -494,7 +492,7 @@ class HomeViewModel @Inject constructor(
         kotlinx.coroutines.coroutineScope {
             uniqueCandidates.map { playlist ->
                 launch(Dispatchers.IO) {
-                    YouTube.playlist(playlist.id).onSuccess { page ->
+                    CatalogBackend.playlist(playlist.id).onSuccess { page ->
                         val songs = page.songs.take(10)
                         if (songs.isNotEmpty()) {
 
@@ -507,12 +505,11 @@ class HomeViewModel @Inject constructor(
             }.forEach { it.join() }
         }
 
-        // a failed fetch used to overwrite the cached section (and the cache itself) with nothing,
-        // which is how "From the community" vanished until the next lucky refresh
+        // a failed fetch used to overwrite the cached section with nothing, which is how from the community vanished until the next lucky refresh
         val hideAi = hidesAi()
         val kept = playlists.mapNotNull { item ->
-            if (hideAi && item.playlist.looksAiGenerated()) return@mapNotNull null
-            item.copy(songs = item.songs.filterAiGenerated(hideAi)).takeIf { it.songs.isNotEmpty() }
+            if (hideAi && item.playlist.isAiMusic()) return@mapNotNull null
+            item.copy(songs = item.songs.withoutAi(hideAi)).takeIf { it.songs.isNotEmpty() }
         }
         if (kept.isNotEmpty()) {
             val fresh = kept.shuffled()
@@ -567,27 +564,24 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun loadAllTimeHits() {
 
-        var page = YouTube.getChartsPage().onFailure { reportException(it) }.getOrNull()
+        var page = CatalogBackend.getChartsPage().onFailure { reportException(it) }.getOrNull()
         var section = page?.sections?.firstOrNull { it.chartType == ChartsPage.ChartType.TOP }
             ?: page?.sections?.firstOrNull { it.items.isNotEmpty() }
         if (section == null) {
             delay(1500)
-            page = YouTube.getChartsPage().onFailure { reportException(it) }.getOrNull()
+            page = CatalogBackend.getChartsPage().onFailure { reportException(it) }.getOrNull()
             section = page?.sections?.firstOrNull { it.chartType == ChartsPage.ChartType.TOP }
                 ?: page?.sections?.firstOrNull { it.items.isNotEmpty() }
         }
         // a chart is a list of songs here, even when YouTube ranks the videos
-        val hits = section?.items?.distinctBy { it.id }?.filterAiGenerated(hidesAi())?.take(20)?.let { SongVersions.preferSongs(it) }
+        val hits = section?.items?.distinctBy { it.id }?.withoutAi(hidesAi())?.take(20)?.let { SongVersions.preferSongs(it) }
         if (!hits.isNullOrEmpty()) {
             allTimeHits.value = hits
             homeFeedCache.saveAllTimeHits(hits)
         }
     }
 
-    /**
-     * "Live Shows" and "Music Videos for You": the Videos and Live performances shelves off the pages
-     * of the artists you've played most this month, a few each, dealt out one artist at a time
-     */
+    // live shows and music videos for you, the videos and live performances shelves off the pages of the artists you've played most this month, dealt out one artist at a time
     private suspend fun loadArtistVideos() {
         // the same switch that keeps video versions out of every other list
         if (context.dataStore.get(HideVideoSongsKey, false)) {
@@ -672,7 +666,7 @@ class HomeViewModel @Inject constructor(
     @Synchronized
     private fun publishCategories(kind: HomeCategory.Kind, found: List<HomeCategory>) {
         val hideAi = hidesAi()
-        val rows = found.mapNotNull { row -> row.copy(items = row.items.filterAiGenerated(hideAi)).takeIf { it.items.isNotEmpty() } }
+        val rows = found.mapNotNull { row -> row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() } }
         if (rows.isEmpty()) return
         categoryParts[kind] = rows
         homeCategories.value = HomeRecommender.arrange(categoryParts.toMap())
@@ -741,7 +735,7 @@ class HomeViewModel @Inject constructor(
                 .shuffled().take(4)
                 .map { artist ->
                     async(Dispatchers.IO) {
-                        val items = mutableListOf<YTItem>()
+                        val items = mutableListOf<CatalogItem>()
                         artistPage(artist.id)?.let { page ->
                             page.sections.takeLast(3).forEach { section -> items += section.items }
                         }
@@ -764,9 +758,9 @@ class HomeViewModel @Inject constructor(
                 .shuffled().take(3)
                 .map { song ->
                     async(Dispatchers.IO) {
-                        val endpoint = YouTube.next(WatchEndpoint(videoId = song.id)).getOrNull()?.relatedEndpoint
+                        val endpoint = CatalogBackend.next(WatchEndpoint(videoId = song.id)).getOrNull()?.relatedEndpoint
                             ?: return@async null
-                        val page = YouTube.related(endpoint).getOrNull() ?: return@async null
+                        val page = CatalogBackend.related(endpoint).getOrNull() ?: return@async null
                         SimilarRecommendation(
                             title = song,
                             items = (page.songs.shuffled().take(10) +
@@ -788,8 +782,8 @@ class HomeViewModel @Inject constructor(
                 .shuffled().take(2)
                 .map { album ->
                     async(Dispatchers.IO) {
-                        val items = mutableListOf<YTItem>()
-                        YouTube.album(album.id).onSuccess { page ->
+                        val items = mutableListOf<CatalogItem>()
+                        CatalogBackend.album(album.id).onSuccess { page ->
                             page.otherVersions.let { items += it }
                         }
                         album.artists.firstOrNull()?.id?.let { artistId ->
@@ -817,7 +811,7 @@ class HomeViewModel @Inject constructor(
             if (nonNullResults.isEmpty()) return@coroutineScope
             val hideAi = hidesAi()
             similarRecommendations.value = nonNullResults
-                .mapNotNull { row -> row.copy(items = row.items.filterAiGenerated(hideAi)).takeIf { it.items.isNotEmpty() } }
+                .mapNotNull { row -> row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() } }
                 .ifEmpty { return@coroutineScope }
                 .shuffled()
 
@@ -825,11 +819,11 @@ class HomeViewModel @Inject constructor(
                 var artistId: String?,
                 var artistName: String,
                 var artistThumbnailUrl: String?,
-                val items: MutableList<YTItem> = mutableListOf(),
+                val items: MutableList<CatalogItem> = mutableListOf(),
             )
 
             val groups = linkedMapOf<String, GroupAccumulator>()
-            fun addToGroup(key: String, name: String, thumbnailUrl: String?, id: String?, item: YTItem?) {
+            fun addToGroup(key: String, name: String, thumbnailUrl: String?, id: String?, item: CatalogItem?) {
                 val group = groups.getOrPut(key) { GroupAccumulator(id, name, thumbnailUrl) }
                 if (thumbnailUrl != null && group.artistThumbnailUrl == null) group.artistThumbnailUrl = thumbnailUrl
                 if (item != null && group.items.none { it.id == item.id }) group.items.add(item)
@@ -883,8 +877,7 @@ class HomeViewModel @Inject constructor(
             starterSongs.value = coroutineScope {
                 picked.map { artist ->
                     async {
-                        // an artist page leads with its top songs; one of the first few, so a
-                        // reinstall doesn't greet you with the very same card
+                        // an artist page leads with its top songs, one of the first few so a reinstall doesn't greet you with the very same card
                         val top = artistPage(artist.id)?.sections.orEmpty().firstNotNullOfOrNull { section ->
                             section.items.filterIsInstance<SongItem>().filterExplicit(hideExplicit).takeIf { it.isNotEmpty() }
                         } ?: return@async null
@@ -902,12 +895,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    // the setting stores the filter being switched off, so it's on until someone turns it off
-    private fun hidesAi() = !context.dataStore.get(DisableAiFilterKey, false)
-
-    // the same check for a song already in the database, which has names rather than a youtube item
-    private fun Song.looksAiGenerated() =
-        isAiGeneratedText(song.title) || isAiGeneratedText(song.albumName) || artists.any { isAiGeneratedText(it.name) }
+    private fun hidesAi() = AiMusicFilter.isOn
 
     private fun isCommunityOrTrendingSection(title: String): Boolean {
         val titleLower = title.lowercase()
@@ -921,22 +909,21 @@ class HomeViewModel @Inject constructor(
         val hideAi = hidesAi()
         val hidden = NotRecommended.songs
 
-        // each source on its own: one failing request must not cancel the others (that took whole
-        // sections down with it), and an unexpected throw shouldn't reach the crash handler
+        // each source on its own, one failing request must not cancel the others which took whole sections down, and an unexpected throw shouldn't reach the crash handler
         supervisorScope {
             launchSafely { loadStarterSongs() }
             launchSafely { getDailyDiscover() }
             launchSafely { getCommunityPlaylists() }
             launchSafely { loadSimilarRecommendations() }
             launchSafely {
-                YouTube.home().onSuccess { page ->
+                CatalogBackend.home().onSuccess { page ->
                     val filteredSections = page.sections.mapNotNull { section ->
                         if (isCommunityOrTrendingSection(section.title)) return@mapNotNull null
                         val filteredItems = section.items
                             .filterExplicit(hideExplicit)
                             .filterVideoSongs(hideVideoSongs)
                             .filterYoutubeShorts(hideYoutubeShorts)
-                            .filterAiGenerated(hideAi).distinctBy { it.id }
+                            .withoutAi(hideAi).distinctBy { it.id }
                             .filterNot { it.id in hidden }
                         if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
                     }
@@ -947,7 +934,7 @@ class HomeViewModel @Inject constructor(
                 }.onFailure { reportException(it) }
             }
             launchSafely {
-                YouTube.explore().onSuccess { page ->
+                CatalogBackend.explore().onSuccess { page ->
                     explorePage.value = page.copy(
                         newReleaseAlbums = page.newReleaseAlbums.filterExplicit(hideExplicit)
                     )
@@ -957,7 +944,7 @@ class HomeViewModel @Inject constructor(
             launchSafely { loadAllTimeHits() }
             launchSafely { loadArtistVideos() }
             launchSafely { loadCategories() }
-            if (YouTube.cookie != null) {
+            if (CatalogBackend.cookie != null) {
                 launchSafely { loadAccountPlaylists() }
             }
         }
@@ -984,10 +971,7 @@ class HomeViewModel @Inject constructor(
     @Volatile
     private var reloadRequested = false
 
-    /**
-     * init, pull-to-refresh and the network-back reload can all ask at once. overlapping runs used to
-     * race each other's writes, so a request that lands mid-load now just queues one more pass.
-     */
+    // init, pull to refresh and the network back reload can all ask at once, overlapping runs used to race each other's writes so a request mid load now just queues one more pass
     private suspend fun load() {
         if (!loadMutex.tryLock()) {
             reloadRequested = true
@@ -1019,11 +1003,15 @@ class HomeViewModel @Inject constructor(
         }
 
         val offlineMode = context.dataStore.get(OfflineModeKey, false)
+        val hasCatalog = CatalogBackend.isAvailable.value
+        val activeService = ServiceHomeProvider.activeModule(context)
+        activeHomeServiceName.value = activeService?.info?.name
         try {
-            if (!offlineMode) {
-                // set the cookie here rather than trusting the account collector to have run first;
-                // when it lost that race the account playlists were silently skipped
-                context.dataStore.get(InnerTubeCookieKey, "").takeIf { it.isNotEmpty() }?.let { YouTube.cookie = it }
+            if (!offlineMode && activeService != null) {
+                loadServiceHomePhase()
+            } else if (!offlineMode && hasCatalog) {
+                // set the cookie here rather than trusting the account collector to have run first, when it lost that race the account playlists were silently skipped
+                context.dataStore.get(InnerTubeCookieKey, "").takeIf { it.isNotEmpty() }?.let { CatalogBackend.cookie = it }
                 loadNetworkDataPhase()
             } else if (starterSongs.value == null) {
                 starterSongs.value = emptyList()
@@ -1035,11 +1023,68 @@ class HomeViewModel @Inject constructor(
         lastLoadAt = SystemClock.elapsedRealtime()
     }
 
+    /** Completely replaces Mochy's online Home feed, Hero carousel & algorithm rows with the active service module (Spotify, Apple Music, etc.) */
+    private suspend fun loadServiceHomePhase() {
+        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+        val hideAi = hidesAi()
+
+        // Clear any YouTube-only shelves so the Home screen belongs purely to the active service module
+        communityPlaylists.value = null
+        liveShows.value = null
+        musicVideos.value = null
+        explorePage.value = null
+        accountPlaylists.value = null
+        similarRecommendations.value = null
+        starterSongs.value = emptyList()
+        categoryParts.clear()
+
+        val feed = ServiceHomeProvider.loadHomeFeed(context, database, hideExplicit) ?: return
+        activeHomeServiceName.value = feed.serviceName
+
+        val filteredDaily = feed.dailyDiscover.filterNot { hideAi && (it.recommendation as? SongItem)?.isAiMusic() == true }
+        if (filteredDaily.isNotEmpty()) {
+            dailyDiscover.value = filteredDaily
+        }
+
+        val filteredCategories = feed.categories.mapNotNull { row ->
+            row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
+        }
+        if (filteredCategories.isNotEmpty()) {
+            filteredCategories.groupBy { it.kind }.forEach { (k, v) -> categoryParts[k] = v }
+            homeCategories.value = HomeRecommender.arrange(categoryParts.toMap())
+        } else {
+            homeCategories.value = emptyList()
+        }
+
+        val filteredSections = feed.homePage.sections.mapNotNull { section ->
+            section.copy(items = section.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
+        }
+        homePage.value = feed.homePage.copy(sections = filteredSections)
+        allTimeHits.value = feed.allTimeHits.withoutAi(hideAi).takeIf { it.isNotEmpty() }
+        artistListItems.value = feed.artistGroups.takeIf { it.isNotEmpty() }
+        allYtItems.value = filteredSections.flatMap { it.items } + filteredCategories.flatMap { it.items }
+    }
+
+    private fun clearOnlineHomeForProviderSwitch() {
+        homePage.value = null
+        explorePage.value = null
+        dailyDiscover.value = null
+        communityPlaylists.value = null
+        liveShows.value = null
+        musicVideos.value = null
+        allTimeHits.value = null
+        artistListItems.value = null
+        similarRecommendations.value = null
+        accountPlaylists.value = null
+        categoryParts.clear()
+        homeCategories.value = null
+    }
+
     private val _isLoadingMore = MutableStateFlow(false)
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore
 
     fun loadMoreYouTubeItems(continuation: String?) {
-        if (continuation == null || _isLoadingMore.value) return
+        if (continuation == null || _isLoadingMore.value || activeHomeServiceName.value != null) return
         val hideExplicit = context.dataStore.get(HideExplicitKey, false)
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
         val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
@@ -1047,7 +1092,7 @@ class HomeViewModel @Inject constructor(
 
         viewModelScope.launch(Dispatchers.IO) {
             _isLoadingMore.value = true
-            val nextSections = YouTube.home(continuation).getOrNull() ?: run {
+            val nextSections = CatalogBackend.home(continuation).getOrNull() ?: run {
                 _isLoadingMore.value = false
                 return@launch
             }
@@ -1058,7 +1103,7 @@ class HomeViewModel @Inject constructor(
                 sections = (homePage.value?.sections.orEmpty() + nextPage).mapNotNull { section ->
                     if (isCommunityOrTrendingSection(section.title)) return@mapNotNull null
                     val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
-                        .filterAiGenerated(hideAi).distinctBy { it.id }
+                        .withoutAi(hideAi).distinctBy { it.id }
                     if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
                 }
             )
@@ -1083,7 +1128,7 @@ class HomeViewModel @Inject constructor(
             val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
             val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
             val hideAi = hidesAi()
-            val nextSections = YouTube.home(params = chip.endpoint?.params).getOrNull() ?: return@launch
+            val nextSections = CatalogBackend.home(params = chip.endpoint?.params).getOrNull() ?: return@launch
 
             homePage.value = nextSections.copy(
                 chips = homePage.value?.chips,
@@ -1091,7 +1136,7 @@ class HomeViewModel @Inject constructor(
                     nextSections.sections.map { section ->
                         section.copy(
                             items = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
-                                .filterAiGenerated(hideAi).distinctBy { it.id },
+                                .withoutAi(hideAi).distinctBy { it.id },
                         )
                     }
                 )
@@ -1116,10 +1161,7 @@ class HomeViewModel @Inject constructor(
     @Volatile
     private var lastLoadAt = 0L
 
-    /**
-     * Refreshes Home automatically when your listening says it's worth it. Runs when the player is
-     * closed and when Home comes back into view; never interrupts an active pull-to-refresh.
-     */
+    // home has no pull to refresh, it refreshes itself when your listening says it's worth it, two skips or four songs rebuild the listening rows, half an hour away reloads the page, never more than once a minute or on top of a running load
     fun onListeningBreak() {
         val sinceLoad = SystemClock.elapsedRealtime() - lastLoadAt
         if (isRefreshing.value || lastLoadAt == 0L || sinceLoad < 60_000L || loadMutex.isLocked) return
@@ -1131,8 +1173,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    // only what grows from your listening: your own rows, the hero's picks, the recommendation and
-    // video rows. YouTube's feed and the charts don't change with a skip, so they're left alone.
+    // only what grows from your listening, your own rows, the hero's picks and the recommendation and video rows, youtube's feed and the charts don't change with a skip
     private suspend fun refreshFromListening() {
         if (!loadMutex.tryLock()) return
         try {
@@ -1141,6 +1182,10 @@ class HomeViewModel @Inject constructor(
             clearArtistPages()
             loadLocalDataPhase()
             if (context.dataStore.get(OfflineModeKey, false)) return
+            if (ServiceHomeProvider.isActive(context)) {
+                loadServiceHomePhase()
+                return
+            }
             supervisorScope {
                 launchSafely { getDailyDiscover() }
                 launchSafely { loadCategories() }
@@ -1198,7 +1243,7 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun loadAccountPlaylists() {
         val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
-        YouTube.library("FEmusic_liked_playlists").completed().onSuccess {
+        CatalogBackend.library("FEmusic_liked_playlists").completed().onSuccess {
             accountPlaylists.value = it.items.filterIsInstance<PlaylistItem>().distinctBy { it.id }
                 .filterNot { it.id == "SE" }
                 .filterYoutubeShorts(hideYoutubeShorts).distinctBy { it.id }
@@ -1239,6 +1284,8 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            // Only preload cached YouTube home feed when no external service module is replacing Home
+            if (ServiceHomeProvider.isActive(context)) return@launch
             homeFeedCache.loadHomePage()?.let { homePage.value = it }
             homeFeedCache.loadCommunityPlaylists()?.let { communityPlaylists.value = it }
             homeFeedCache.loadAllTimeHits()?.let { allTimeHits.value = it }
@@ -1269,8 +1316,7 @@ class HomeViewModel @Inject constructor(
             syncUtils.tryAutoSync()
         }
 
-        // distinct, so any other preference write no longer re-fetches the account. collectLatest,
-        // so a cookie change mid-fetch wins instead of being dropped like it was before.
+        // distinct so any other preference write no longer re-fetches the account, collectlatest so a cookie change mid fetch wins instead of being dropped
         viewModelScope.launch(Dispatchers.IO) {
             var isFirstCookie = true
             context.dataStore.data
@@ -1281,9 +1327,9 @@ class HomeViewModel @Inject constructor(
                     isFirstCookie = false
 
                     if (!cookie.isNullOrEmpty()) {
-                        YouTube.cookie = cookie
+                        CatalogBackend.cookie = cookie
 
-                        YouTube.accountInfo().onSuccess { info ->
+                        CatalogBackend.accountInfo().onSuccess { info ->
                             accountName.value = info.name
                             accountImageUrl.value = info.thumbnailUrl
                         }.onFailure {
@@ -1300,11 +1346,52 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            // automatically load catalog shelves as soon as a user installs a .mochypck catalog backend
+            var seenInitial = false
+            CatalogBackend.isAvailable.collect { available ->
+                if (!seenInitial) {
+                    seenInitial = true
+                    return@collect
+                }
+                if (available) {
+                    load()
+                } else {
+                    homePage.value = null
+                    explorePage.value = null
+                }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            // Live switch: whenever the user chooses or disables Spotify/Apple Music as Home & Search (or signs in/out),
+            // immediately swap Mochy's Home feed & algorithm cleanly with zero restart required
+            var seenInitial = false
+            combine(
+                context.dataStore.data
+                    .map { (it[HomeSearchProviderKey] ?: "") to (it[SpotifyClientModeKey] ?: false) }
+                    .distinctUntilChanged(),
+                ServiceIntegrationBackend.stateVersion,
+            ) { pref, ver -> pref to ver }.collect { _ ->
+                val nextName = ServiceHomeProvider.activeModule(context)?.info?.name
+                if (!seenInitial) {
+                    seenInitial = true
+                    activeHomeServiceName.value = nextName
+                    return@collect
+                }
+                if (nextName != activeHomeServiceName.value) {
+                    activeHomeServiceName.value = nextName
+                    clearOnlineHomeForProviderSwitch()
+                    load()
+                }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
             context.dataStore.data
                 .map { it[HideYoutubeShortsKey] ?: true }
                 .distinctUntilChanged()
                 .collect {
-                    if (YouTube.cookie != null && accountPlaylists.value != null) {
+                    if (CatalogBackend.cookie != null && accountPlaylists.value != null) {
                         loadAccountPlaylists()
                     }
                 }

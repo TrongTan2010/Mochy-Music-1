@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import com.mochyy.mochymusic.constants.LyricsMotionStyle
+import com.mochyy.mochymusic.backend.ServiceLinkResolver
 import com.mochyy.mochymusic.lyrics.LyricsEntry
 import com.mochyy.mochymusic.models.MediaMetadata
 import com.mochyy.mochymusic.ui.player.LineReading
@@ -121,8 +122,9 @@ internal class SongShareSession(
 ) {
     val share = ShareSong(song.title, song.artists.joinToString { it.name }, song.thumbnailUrl)
 
-    // Smartly resolved based on the active playback source (SoundCloud vs YouTube Music); null for local files.
-    var link by mutableStateOf<String?>(initialLink?.url)
+    // Smartly resolved based on the active playback source (SoundCloud vs YouTube Music), plus upstream Spotify/Apple Music upgrade.
+    var link by mutableStateOf<String?>(initialLink?.url ?: ServiceLinkResolver.youtubeFallback(song))
+    var linkProvider by mutableStateOf<String?>(initialLink?.source?.label)
     var linkSource by mutableStateOf<com.mochyy.mochymusic.utils.ResolvedLinkSource?>(initialLink?.source ?: initialSource)
     var linkLoading by mutableStateOf(initialLink == null && initialSource != null)
     var soundCloudLink by mutableStateOf<String?>(
