@@ -649,10 +649,15 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(
-        route = "search/{query}",
+        route = "search/{query}?source={source}",
         arguments = listOf(
             navArgument("query") {
                 type = NavType.StringType
+            },
+            navArgument("source") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
             },
         ),
         enterTransition = {
@@ -679,6 +684,10 @@ fun NavGraphBuilder.navigationBuilder(
         CompositionLocalProvider(LocalNavAnimatedContentScope provides this) {
             OnlineSearchResult(navController)
         }
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudHubRoute) {
+        com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudHubScreen(navController)
     }
 
     composable(

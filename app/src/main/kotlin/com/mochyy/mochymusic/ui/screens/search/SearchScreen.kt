@@ -138,12 +138,30 @@ fun SearchScreen(
     val homeProviderPref by rememberPreference(com.mochyy.mochymusic.constants.HomeSearchProviderKey, defaultValue = "")
     val legacySpotifyPref by rememberPreference(com.mochyy.mochymusic.constants.SpotifyClientModeKey, defaultValue = false)
     val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
-    val activeServiceName = remember(homeProviderPref, legacySpotifyPref, svcVersion) {
+    val searchSources = rememberAvailableSearchSources()
+    val defaultHomeSourceId = remember(homeProviderPref, legacySpotifyPref, svcVersion) {
         val id = homeProviderPref.ifBlank { if (legacySpotifyPref) com.mochyy.mochymusic.module.ServiceIds.SPOTIFY else "" }
         id.takeIf { it.isNotBlank() && com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isSignedIn(it) }
-            ?.let { com.mochyy.mochymusic.backend.ServiceIntegrationBackend.module(it)?.info?.name }
     }
-    val localOnlySearch = offlineMode || (!catalogAvailable && activeServiceName == null)
+    var selectedSourceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var initializedDefaultSource by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(defaultHomeSourceId, searchSources) {
+        if (!initializedDefaultSource) {
+            selectedSourceId = defaultHomeSourceId ?: searchSources.firstOrNull()?.id
+            initializedDefaultSource = true
+        } else if (selectedSourceId != null && searchSources.none { it.id == selectedSourceId }) {
+            selectedSourceId = searchSources.firstOrNull()?.id
+        }
+    }
+    val selectedSource = remember(selectedSourceId, searchSources) {
+        searchSources.firstOrNull { it.id == selectedSourceId } ?: searchSources.firstOrNull()
+    }
+    val activeServiceName = remember(selectedSource) {
+        selectedSource?.takeIf { it.id != null }?.label
+    }
+    val hasMultipleSources = searchSources.size > 1
+    val sourceBarExtra = if (hasMultipleSources) 38.dp else 0.dp
+    val localOnlySearch = offlineMode || (!catalogAvailable && selectedSource?.id == null)
     val profilePicStr by rememberPreference(ProfilePicUriKey, defaultValue = "")
 
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -177,7 +195,7 @@ fun SearchScreen(
         { maxOf(collapse.value, activeProgress.value) }
     }
 
-    val commit: (String) -> Unit = remember(navController, pauseSearchHistory, localOnlySearch) {
+    val commit: (String) -> Unit = remember(navController, pauseSearchHistory, localOnlySearch, selectedSourceId) {
         { raw ->
             val text = raw.trim()
             if (localOnlySearch && text.isNotEmpty()) {
@@ -200,7 +218,7 @@ fun SearchScreen(
                         navController.navigate("online_playlist/${parsed.id}")
 
                     null ->
-                        navController.navigate(searchRoute(text))
+                        navController.navigate(searchRoute(text, selectedSourceId))
                 }
                 if (!pauseSearchHistory) {
                     coroutineScope.launch(Dispatchers.IO) {
@@ -272,6 +290,7 @@ fun SearchScreen(
                     SearchBrowseContent(
                         listState = browseListState,
                         navController = navController,
+                        topPadding = searchTopBarHeight(withTitle = true, extra = sourceBarExtra),
                         activeServiceName = activeServiceName,
                     )
                 }
@@ -296,6 +315,7 @@ fun SearchScreen(
                             }
                         },
                         navController = navController,
+                        topPadding = searchTopBarHeight(withTitle = true, extra = sourceBarExtra),
                     )
                 }
             }
@@ -308,6 +328,17 @@ fun SearchScreen(
             title = stringResource(R.string.search),
             trailing = {
                 SearchAvatar(imageUrl = profilePicStr.ifBlank { null }, onClick = { navController.navigateToTab("settings") })
+            },
+            below = if (hasMultipleSources) {
+                {
+                    SearchSourceRow(
+                        sources = searchSources,
+                        selectedSourceId = selectedSourceId,
+                        onSelect = { selectedSourceId = it },
+                    )
+                }
+            } else {
+                null
             },
         ) {
             SearchField(

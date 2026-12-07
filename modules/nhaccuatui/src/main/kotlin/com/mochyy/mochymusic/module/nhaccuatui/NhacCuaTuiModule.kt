@@ -4,6 +4,9 @@ import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.CatalogTrack
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.HttpRequest
+import com.mochyy.mochymusic.module.IntegrationCapability
+import com.mochyy.mochymusic.module.IntegrationSearchResult
+import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.LyricsModule
 import com.mochyy.mochymusic.module.MatchedTrack
 import com.mochyy.mochymusic.module.MetadataModule
@@ -13,6 +16,7 @@ import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleInfo
 import com.mochyy.mochymusic.module.NO_ACCOUNT_LABEL
 import com.mochyy.mochymusic.module.ResolveResult
+import com.mochyy.mochymusic.module.ServiceIntegrationModule
 import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.SourceStream
 import com.mochyy.mochymusic.module.StreamFormat
@@ -39,16 +43,17 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Standalone NhacCuaTui .mochypck module:
  * - Audio streams (MP3 320 / 128 kbps free tiers, no account needed)
+ * - Direct catalog search via ServiceIntegrationModule
  * - Synced Vietnamese LRC lyrics (with plain text fallback)
  * - Track metadata (genre, release date, album, publisher, high-res cover)
  */
-class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule {
+class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule, ServiceIntegrationModule {
 
     override val info = ModuleInfo(
         id = Id,
         name = "NhacCuaTui",
-        version = "1.0.0",
-        description = "Nghe nhạc Việt MP3 320/128 kbps, lời bài hát đồng bộ LRC và thông tin bài hát từ NhacCuaTui. Không cần tài khoản.",
+        version = "1.0.1",
+        description = "Tìm kiếm, nghe nhạc Việt MP3 320/128 kbps, lời bài hát đồng bộ LRC và thông tin bài hát từ NhacCuaTui. Không cần tài khoản.",
         author = "TrongTan2010",
     )
 
@@ -58,9 +63,15 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule {
         ModuleFeature.Metadata,
     )
 
+    override val integrationCapabilities: Set<IntegrationCapability> = setOf(
+        IntegrationCapability.Search,
+        IntegrationCapability.Playback,
+    )
+
     private lateinit var host: ModuleHost
     private val json = Json { ignoreUnknownKeys = true }
     private val songCache = ConcurrentHashMap<String, CachedSong>()
+    private val directSongs = ConcurrentHashMap<String, CachedSong>()
     private val lyricCache = ConcurrentHashMap<String, String>()
     private val lyricMisses = ConcurrentHashMap<String, Long>()
     private val searchMisses = ConcurrentHashMap<String, Long>()
@@ -103,10 +114,44 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule {
     }
 
     override fun signOut() {
+        trimMemory()
+    }
+
+    override fun trimMemory() {
         songCache.clear()
+        directSongs.clear()
         lyricCache.clear()
         lyricMisses.clear()
         searchMisses.clear()
+    }
+
+    override suspend fun search(query: String, limit: Int): IntegrationSearchResult {
+        val q = query.trim()
+        if (q.isEmpty()) return IntegrationSearchResult()
+        val resp = runCatching { host.http(HttpRequest(searchUrl(q), headers = webHeaders)) }.getOrNull()
+            ?: return IntegrationSearchResult()
+        if (!resp.ok) return IntegrationSearchResult()
+        host.storage.set("unreachable", null)
+        val now = System.currentTimeMillis()
+        val songs = parseSearchSongs(resp.text).take(limit.coerceIn(1, 40))
+        songs.forEach { song ->
+            if (directSongs.size >= MaxCacheEntries) directSongs.clear()
+            directSongs[song.catalog.id] = CachedSong(song, now)
+        }
+        return IntegrationSearchResult(
+            tracks = songs.map { song ->
+                IntegrationTrack(
+                    id = song.catalog.id,
+                    title = song.catalog.title,
+                    artist = song.catalog.artist,
+                    album = song.catalog.album,
+                    durationMs = song.catalog.durationMs,
+                    artworkUrl = song.coverUrl?.let(::upgradeCoverUrl),
+                    shareUrl = "$WebBase/song/${enc(song.catalog.id)}",
+                    sourceId = Id,
+                )
+            },
+        )
     }
 
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
@@ -117,26 +162,41 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule {
         picks: Map<String, String>,
         report: (DiagnosticStep) -> Unit,
     ): ResolveResult {
-        val cacheKey = trackKey(track)
-        val missedAt = searchMisses[cacheKey]
-        if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) {
-            report(DiagnosticStep("Tìm bài hát", false, "Không có trên NhacCuaTui"))
-            return ResolveResult.NotFound("Không tìm thấy trên NhacCuaTui")
+        val directKey = track.videoId?.takeIf { it.startsWith("svc:nhaccuatui:") }
+            ?.removePrefix("svc:nhaccuatui:")
+            ?.takeIf { it.isNotBlank() }
+
+        val cacheKey = if (directKey != null) "id:$directKey" else trackKey(track)
+        if (directKey == null) {
+            val missedAt = searchMisses[cacheKey]
+            if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) {
+                report(DiagnosticStep("Tìm bài hát", false, "Không có trên NhacCuaTui"))
+                return ResolveResult.NotFound("Không tìm thấy trên NhacCuaTui")
+            }
         }
 
         report(DiagnosticStep("Tìm bài hát", null, "Đang tìm trên NhacCuaTui…"))
-        var cached = songCache[cacheKey]
+        var cached = if (directKey != null) directSongs[directKey] else songCache[cacheKey]
         var song = cached?.song
         if (song == null) {
-            val found = searchBestSong(track)
+            val found = if (directKey != null) {
+                fetchSongDetail(directKey)?.song
+            } else {
+                searchBestSong(track)
+            }
             if (found == null) {
-                rememberMiss(searchMisses, cacheKey)
+                if (directKey == null) rememberMiss(searchMisses, cacheKey)
                 report(DiagnosticStep("Tìm bài hát", false, "Không tìm thấy bản khớp cho “${track.title}”"))
                 return ResolveResult.NotFound("Không tìm thấy bài hát phù hợp trên NhacCuaTui")
             }
             song = found
             cached = CachedSong(found, System.currentTimeMillis())
-            rememberSong(cacheKey, cached)
+            if (directKey != null) {
+                if (directSongs.size >= MaxCacheEntries) directSongs.clear()
+                directSongs[directKey] = cached
+            } else {
+                rememberSong(cacheKey, cached)
+            }
         }
         report(DiagnosticStep("Tìm bài hát", true, "${song.catalog.title} · ${song.catalog.artist}"))
 
@@ -148,7 +208,8 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule {
             val refreshed = fetchSongDetail(song.catalog.id)?.song
             if (refreshed != null && refreshed.streams.any { !it.onlyVip && it.url.startsWith("http") }) {
                 song = refreshed
-                rememberSong(cacheKey, CachedSong(refreshed, System.currentTimeMillis()))
+                val updated = CachedSong(refreshed, System.currentTimeMillis())
+                if (directKey != null) directSongs[directKey] = updated else rememberSong(cacheKey, updated)
             }
         }
 
@@ -184,19 +245,22 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule {
     }
 
     override suspend fun lyrics(track: TrackQuery): String? {
-        val cacheKey = trackKey(track)
+        val directKey = track.videoId?.takeIf { it.startsWith("svc:nhaccuatui:") }
+            ?.removePrefix("svc:nhaccuatui:")
+            ?.takeIf { it.isNotBlank() }
+        val cacheKey = if (directKey != null) "id:$directKey" else trackKey(track)
         lyricCache[cacheKey]?.let { return it }
         val missedAt = lyricMisses[cacheKey]
         if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) return null
 
-        val song = songCache[cacheKey]?.song ?: searchBestSong(track)?.also {
+        val songId = directKey ?: (songCache[cacheKey]?.song ?: searchBestSong(track)?.also {
             rememberSong(cacheKey, CachedSong(it, System.currentTimeMillis()))
-        } ?: run {
+        })?.catalog?.id ?: run {
             rememberMiss(lyricMisses, cacheKey)
             return null
         }
 
-        val detail = fetchSongDetail(song.catalog.id) ?: run {
+        val detail = fetchSongDetail(songId) ?: run {
             rememberMiss(lyricMisses, cacheKey)
             return null
         }

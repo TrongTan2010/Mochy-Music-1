@@ -2379,7 +2379,7 @@ class MusicService :
                 }
             }
         }
-        if (mediaId.startsWith("SC_")) return
+        if (mediaId.startsWith("SC_") || mediaId.startsWith("svc:")) return
         if (!database.hasRelatedSongs(mediaId)) {
             val relatedEndpoint =
                 CatalogBackend.next(WatchEndpoint(videoId = mediaId)).getOrNull()?.relatedEndpoint
@@ -5980,6 +5980,44 @@ class MusicService :
                 }
             }
             throw com.mochyy.mochymusic.playback.custom.NoProviderException("Cần cài gói mochy-soundcloud.mochypck để phát bài hát SoundCloud này")
+        }
+        if (mediaId.startsWith("svc:")) {
+            val rest = mediaId.removePrefix("svc:")
+            val sep = rest.indexOf(':')
+            val serviceId = if (sep > 0) rest.substring(0, sep) else ""
+            val mod = serviceId.takeIf { it.isNotBlank() }?.let {
+                sourceModules.module(it) as? com.mochyy.mochymusic.module.SourceModule
+            }
+            if (mod != null) {
+                val query = trackQueryOf(mediaId)?.copy(videoId = mediaId)
+                    ?: com.mochyy.mochymusic.module.TrackQuery(title = "", artists = emptyList(), videoId = mediaId)
+                val resolved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        mod.resolve(
+                            query,
+                            sourceModules.playbackPicks(mod.info.id, mod),
+                        )
+                    }.getOrNull()
+                }
+                when (resolved) {
+                    is com.mochyy.mochymusic.module.ResolveResult.Found -> {
+                        val safe = com.mochyy.mochymusic.modules.security.ModuleUrlGuard.sanitizeStream(resolved.stream)
+                        if (safe != null) return moduleStream(mediaId, mod, safe)
+                    }
+                    is com.mochyy.mochymusic.module.ResolveResult.Unavailable -> {
+                        throw com.mochyy.mochymusic.playback.custom.NoProviderException(
+                            resolved.reason.ifBlank { "Nguồn ${mod.info.name} không thể phát bài hát này" },
+                        )
+                    }
+                    else -> Unit
+                }
+                throw com.mochyy.mochymusic.playback.custom.NoProviderException(
+                    "Không lấy được luồng phát từ ${mod.info.name}",
+                )
+            }
+            throw com.mochyy.mochymusic.playback.custom.NoProviderException(
+                "Cần cài gói nguồn $serviceId để phát bài hát này",
+            )
         }
         val skip = recentFailures(mediaId)
         // a fresh lookup: a notice from one that never got to play no longer holds

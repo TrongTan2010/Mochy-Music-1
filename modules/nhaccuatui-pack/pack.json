@@ -13,7 +13,7 @@
       "displayName": "NhacCuaTui",
       "description": "Nghe nhạc MP3 320/128 kbps, lời bài hát đồng bộ LRC và thông tin bài hát từ NhacCuaTui",
       "entryClass": "com.mochyy.mochymusic.module.nhaccuatui.NhacCuaTuiModule",
-      "capabilities": ["audio", "lyrics", "metadata"],
+      "capabilities": ["audio", "lyrics", "metadata", "search", "integration"],
       "defaultPriority": 60,
       "requiresAccount": false,
       "enabledByDefault": true

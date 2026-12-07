@@ -1378,6 +1378,13 @@ fun HomeScreen(
             val homeGlassState = remember { GlassState() }
             val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
             val isRefreshing by viewModel.isRefreshing.collectAsState()
+            val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
+            val hasSoundCloudPack = remember(svcVersion) {
+                com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isInstalled(
+                    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD,
+                )
+            }
+            var soundCloudRefreshNonce by remember { mutableIntStateOf(0) }
             val pullToRefreshState = rememberPullToRefreshState()
 
             Box(
@@ -1389,6 +1396,7 @@ fun HomeScreen(
                         enabled = !launchHold,
                         onRefresh = {
                             viewModel.refresh()
+                            if (hasSoundCloudPack) soundCloudRefreshNonce++
                         },
                     )
             ) {
@@ -1525,6 +1533,18 @@ fun HomeScreen(
                 }
 
                 // nothing but bones while the launch intro plays; the rows reveal once it lands
+                if (!launchHold && hasSoundCloudPack && activeHomeServiceName != "SoundCloud") {
+                    item(key = "home_soundcloud_shelf", contentType = "soundcloud_shelf") {
+                        HomeSoundCloudShelf(
+                            isPlayingNow = isPlayingNow,
+                            onOpenSoundCloud = {
+                                navController.navigate(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudHubRoute)
+                            },
+                            externalReloadNonce = soundCloudRefreshNonce,
+                        )
+                        Spacer(modifier = Modifier.height(28.dp))
+                    }
+                }
                 if (!launchHold) homeSections.forEach { section ->
                     when (section) {
                         HomeSection.Pinned -> {
@@ -1985,6 +2005,32 @@ fun HomeScreen(
                             }
                             .height(44.dp),
                     ) {
+                        if (hasSoundCloudPack) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .bounceClick(pressedScale = 0.88f)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(
+                                        width = 0.75.dp,
+                                        brush = HomeOrbRimBrush,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        navController.navigate(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudHubRoute)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.radio),
+                                    contentDescription = "SoundCloud",
+                                    tint = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .height(44.dp)
@@ -2046,5 +2092,336 @@ fun HomeScreen(
 
         }
     }
+    }
+}
+
+private val HomeOrbRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.42f),
+    0.5f to Color.White.copy(alpha = 0.10f),
+    1f to Color.White.copy(alpha = 0.20f),
+)
+
+private object HomeSoundCloudCache {
+    const val TtlMs = 15L * 60L * 1000L
+
+    data class Snapshot(
+        val signedIn: Boolean,
+        val tracks: List<com.mochyy.mochymusic.module.IntegrationTrack>,
+        val subtitle: String?,
+        val fetchedAtMs: Long,
+    )
+
+    @Volatile
+    var snapshot: Snapshot? = null
+
+    fun fresh(signedIn: Boolean): Snapshot? {
+        val snap = snapshot ?: return null
+        if (snap.signedIn != signedIn) return null
+        if (System.currentTimeMillis() - snap.fetchedAtMs > TtlMs) return null
+        return snap
+    }
+}
+
+@Composable
+private fun HomeSoundCloudShelf(
+    isPlayingNow: () -> Boolean,
+    onOpenSoundCloud: () -> Unit,
+    externalReloadNonce: Int = 0,
+) {
+    val playerConnection = LocalPlayerConnection.current
+    val database = com.mochyy.mochymusic.LocalDatabase.current
+    val mediaMetadataState = playerConnection?.mediaMetadata?.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    val mod = remember {
+        com.mochyy.mochymusic.backend.ServiceIntegrationBackend.module(
+            com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD,
+        )
+    }
+    val signedIn = remember(mod) { mod?.profile()?.displayName?.isNotBlank() == true }
+    val initialSnap = remember(signedIn) { HomeSoundCloudCache.fresh(signedIn) }
+
+    var tracks by remember { mutableStateOf(initialSnap?.tracks.orEmpty()) }
+    var subtitle by remember { mutableStateOf(initialSnap?.subtitle) }
+    var loading by remember { mutableStateOf(initialSnap == null) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var lastExternalNonce by remember { mutableIntStateOf(externalReloadNonce) }
+
+    LaunchedEffect(externalReloadNonce) {
+        if (externalReloadNonce != lastExternalNonce) {
+            lastExternalNonce = externalReloadNonce
+            HomeSoundCloudCache.snapshot = null
+            reloadNonce++
+        }
+    }
+
+    LaunchedEffect(signedIn, reloadNonce) {
+        val cached = if (reloadNonce == 0) HomeSoundCloudCache.fresh(signedIn) else null
+        if (cached != null) {
+            tracks = cached.tracks
+            subtitle = cached.subtitle
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        try {
+            val shelves = withContext(Dispatchers.IO) {
+                com.mochyy.mochymusic.backend.ServiceIntegrationBackend.personalizedShelves(
+                    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD,
+                )
+            }
+            val likesShelf = shelves.firstOrNull { it.id == "sc_likes" && it.tracks.isNotEmpty() }
+            val trendingShelf = shelves.firstOrNull { it.id == "sc_trending" && it.tracks.isNotEmpty() }
+                ?: shelves.firstOrNull { it.tracks.isNotEmpty() }
+            val picked = if (signedIn && likesShelf != null) likesShelf else (trendingShelf ?: likesShelf)
+            val resolvedTracks = picked?.tracks?.filter { !it.id.isNullOrBlank() }.orEmpty().take(16)
+            val resolvedSubtitle = when {
+                picked?.id == "sc_likes" -> "Bài hát đã thích trên SoundCloud"
+                picked?.subtitle?.isNotBlank() == true -> picked.subtitle
+                else -> "Mới & Thịnh hành"
+            }
+            tracks = resolvedTracks
+            subtitle = resolvedSubtitle
+            if (resolvedTracks.isNotEmpty()) {
+                HomeSoundCloudCache.snapshot = HomeSoundCloudCache.Snapshot(
+                    signedIn = signedIn,
+                    tracks = resolvedTracks,
+                    subtitle = resolvedSubtitle,
+                    fetchedAtMs = System.currentTimeMillis(),
+                )
+            }
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = HomeContentInset)
+                .padding(bottom = 12.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenSoundCloud),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "SoundCloud",
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = Color(0xFFFF7A33),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                    Text(
+                        text = sub,
+                        fontFamily = InterFontFamily,
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.56f),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(enabled = !loading) {
+                        HomeSoundCloudCache.snapshot = null
+                        reloadNonce++
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (loading) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = Color(0xFFFF7A33),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.refresh),
+                        contentDescription = "Tải lại SoundCloud",
+                        tint = Color.White.copy(alpha = 0.82f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        when {
+            tracks.isNotEmpty() -> {
+                LazyRow(
+                    state = rememberCardRowState(),
+                    contentPadding = PaddingValues(horizontal = HomeContentInset),
+                    horizontalArrangement = Arrangement.spacedBy(HomeCardSpacing),
+                ) {
+                    itemsIndexed(
+                        items = tracks,
+                        key = { idx, item -> "home_sc_${item.id ?: idx}" },
+                        contentType = { _, _ -> "home_sc_card" },
+                    ) { index, item ->
+                        HomeCoverCard(
+                            title = item.title,
+                            subtitle = item.artist,
+                            thumbnailUrl = item.artworkUrl,
+                            isActive = item.id != null && "SC_${item.id}" == mediaMetadataState?.value?.id,
+                            isPlaying = isPlayingNow,
+                            modifier = Modifier.clickable(
+                                interactionSource = null,
+                                indication = HomeCardHighlight,
+                            ) {
+                                val conn = playerConnection ?: return@clickable
+                                val metadataList = tracks.map { t ->
+                                    com.mochyy.mochymusic.models.MediaMetadata(
+                                        id = "SC_${t.id}",
+                                        title = t.title,
+                                        artists = listOf(
+                                            com.mochyy.mochymusic.models.MediaMetadata.Artist(
+                                                id = null,
+                                                name = t.artist.ifBlank { "SoundCloud" },
+                                            ),
+                                        ),
+                                        duration = t.durationMs?.let { (it / 1000L).toInt().coerceAtLeast(0) } ?: 0,
+                                        thumbnailUrl = t.artworkUrl,
+                                    )
+                                }
+                                scope.launch(Dispatchers.IO) {
+                                    metadataList.getOrNull(index)?.let { chosen ->
+                                        runCatching { database.query { insert(chosen) } }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        conn.playQueue(
+                                            ListQueue(
+                                                title = "SoundCloud",
+                                                items = metadataList.map { it.toMediaItem() },
+                                                startIndex = index,
+                                            ),
+                                        )
+                                    }
+                                    metadataList.forEachIndexed { idx, meta ->
+                                        if (idx != index) runCatching { database.query { insert(meta) } }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            loading -> {
+                val cardSize = com.mochyy.mochymusic.ui.component.homeCardSize()
+                val coverShape = RoundedCornerShape(HomeCardCornerRadius)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = HomeContentInset),
+                    horizontalArrangement = Arrangement.spacedBy(HomeCardSpacing),
+                    userScrollEnabled = false,
+                ) {
+                    items(
+                        count = 4,
+                        key = { "sc_skeleton_$it" },
+                        contentType = { "sc_skeleton" },
+                    ) {
+                        Column(modifier = Modifier.width(cardSize)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(cardSize)
+                                    .clip(coverShape)
+                                    .background(Color(0xFF1C1C1E)),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.75f)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF1C1C1E)),
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.50f)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0xFF1C1C1E).copy(alpha = 0.7f)),
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = HomeContentInset)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF1C1C1E))
+                        .clickable(onClick = onOpenSoundCloud)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF26262A)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.radio),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mở SoundCloud",
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Tìm nhạc, bảng xếp hạng & bài đã thích",
+                            fontFamily = InterFontFamily,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.58f),
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
     }
 }

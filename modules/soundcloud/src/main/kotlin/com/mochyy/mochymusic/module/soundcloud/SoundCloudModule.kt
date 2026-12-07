@@ -216,7 +216,13 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
         picks: Map<String, String>,
         report: (DiagnosticStep) -> Unit,
     ): ResolveResult {
-        val directId = track.videoId?.takeIf { it.startsWith("SC_") }?.removePrefix("SC_")?.takeIf { it.isNotBlank() }
+        val directId = track.videoId?.let { id ->
+            when {
+                id.startsWith("SC_") -> id.removePrefix("SC_")
+                id.startsWith("svc:soundcloud:") -> id.removePrefix("svc:soundcloud:")
+                else -> null
+            }
+        }?.takeIf { it.isNotBlank() }
         if (directId != null) {
             return resolveDirectTrackId(directId, picks, report)
         }

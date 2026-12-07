@@ -5,6 +5,9 @@ import com.mochyy.mochymusic.module.CatalogTrack
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
+import com.mochyy.mochymusic.module.IntegrationCapability
+import com.mochyy.mochymusic.module.IntegrationSearchResult
+import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.LyricsModule
 import com.mochyy.mochymusic.module.MatchedTrack
 import com.mochyy.mochymusic.module.MetadataModule
@@ -16,6 +19,7 @@ import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleInfo
 import com.mochyy.mochymusic.module.NO_ACCOUNT_LABEL
 import com.mochyy.mochymusic.module.ResolveResult
+import com.mochyy.mochymusic.module.ServiceIntegrationModule
 import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.SourceStream
 import com.mochyy.mochymusic.module.StreamFormat
@@ -40,17 +44,18 @@ import kotlin.math.abs
 
 /**
  * Standalone NetEase Cloud Music 163 .mochypck module:
+ * - Direct catalog search via ServiceIntegrationModule
  * - Synced LRC lyrics with optional bilingual translation & romanization merge (C-Pop / J-Pop / K-Pop / US-UK / V-Pop)
  * - Free public audio stream resolution (skips VIP-locked / 30s preview / geo-blocked tracks cleanly)
  * - Track metadata (album, release date, high-res cover art)
  */
-class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
+class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields, ServiceIntegrationModule {
 
     override val info = ModuleInfo(
         id = Id,
         name = "NetEase Cloud Music",
-        version = "1.0.0",
-        description = "Lời bài hát đồng bộ LRC (hỗ trợ song ngữ & phiên âm), nguồn phát nhạc miễn phí và ảnh bìa chất lượng cao từ NetEase 163.",
+        version = "1.0.1",
+        description = "Tìm kiếm, lời bài hát đồng bộ LRC (hỗ trợ song ngữ & phiên âm), nguồn phát nhạc miễn phí và ảnh bìa chất lượng cao từ NetEase 163.",
         author = "TrongTan2010",
     )
 
@@ -60,9 +65,15 @@ class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
         ModuleFeature.Metadata,
     )
 
+    override val integrationCapabilities: Set<IntegrationCapability> = setOf(
+        IntegrationCapability.Search,
+        IntegrationCapability.Playback,
+    )
+
     private lateinit var host: ModuleHost
     private val json = Json { ignoreUnknownKeys = true }
     private val songCache = ConcurrentHashMap<String, NetEaseSong>()
+    private val directSongs = ConcurrentHashMap<String, NetEaseSong>()
     private val lyricCache = ConcurrentHashMap<String, String>()
     private val searchMisses = ConcurrentHashMap<String, Long>()
     private val lyricMisses = ConcurrentHashMap<String, Long>()
@@ -134,10 +145,50 @@ class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
     }
 
     override fun signOut() {
+        trimMemory()
+    }
+
+    override fun trimMemory() {
         songCache.clear()
+        directSongs.clear()
         lyricCache.clear()
         searchMisses.clear()
         lyricMisses.clear()
+    }
+
+    override suspend fun search(query: String, limit: Int): IntegrationSearchResult {
+        val q = query.trim()
+        if (q.isEmpty()) return IntegrationSearchResult()
+        val maxItems = limit.coerceIn(1, 30)
+        var resp = runCatching {
+            host.http(HttpRequest(cloudSearchUrl(q, maxItems), method = "POST", headers = apiHeaders))
+        }.getOrNull()
+        if (resp == null || !resp.ok || !resp.text.contains("\"songs\"")) {
+            resp = runCatching {
+                host.http(HttpRequest(legacySearchUrl(q, maxItems), method = "POST", headers = apiHeaders))
+            }.getOrNull()
+        }
+        if (resp == null || !resp.ok) return IntegrationSearchResult()
+        host.storage.set("unreachable", null)
+        val songs = parseSearchSongs(resp.text).take(maxItems)
+        songs.forEach { song ->
+            if (directSongs.size >= MaxCacheEntries) directSongs.clear()
+            directSongs[song.catalog.id] = song
+        }
+        return IntegrationSearchResult(
+            tracks = songs.map { song ->
+                IntegrationTrack(
+                    id = song.catalog.id,
+                    title = song.catalog.title,
+                    artist = song.catalog.artist,
+                    album = song.catalog.album,
+                    durationMs = song.catalog.durationMs,
+                    artworkUrl = song.coverUrl,
+                    shareUrl = "$ApiBase/#/song?id=${enc(song.catalog.id)}",
+                    sourceId = Id,
+                )
+            },
+        )
     }
 
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
@@ -148,20 +199,42 @@ class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
         picks: Map<String, String>,
         report: (DiagnosticStep) -> Unit,
     ): ResolveResult {
-        val key = trackKey(track)
-        val missedAt = searchMisses[key]
-        if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) {
-            report(DiagnosticStep("Tìm bài hát", false, "Không có trên NetEase 163"))
-            return ResolveResult.NotFound("Không tìm thấy trên NetEase 163")
+        val directId = track.videoId?.takeIf { it.startsWith("svc:netease:") }
+            ?.removePrefix("svc:netease:")
+            ?.takeIf { it.isNotBlank() }
+
+        val key = if (directId != null) "id:$directId" else trackKey(track)
+        if (directId == null) {
+            val missedAt = searchMisses[key]
+            if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) {
+                report(DiagnosticStep("Tìm bài hát", false, "Không có trên NetEase 163"))
+                return ResolveResult.NotFound("Không tìm thấy trên NetEase 163")
+            }
         }
 
         report(DiagnosticStep("Tìm bài hát", null, "Đang tìm trên NetEase 163…"))
-        val song = songCache[key] ?: searchBestSong(track)?.also {
-            rememberSong(key, it)
-        } ?: run {
-            rememberMiss(searchMisses, key)
-            report(DiagnosticStep("Tìm bài hát", false, "Không tìm thấy bản khớp cho “${track.title}”"))
-            return ResolveResult.NotFound("Không tìm thấy bài hát phù hợp trên NetEase 163")
+        val song = if (directId != null) {
+            directSongs[directId] ?: NetEaseSong(
+                catalog = CatalogTrack(
+                    id = directId,
+                    title = track.title.ifBlank { "NetEase Track" },
+                    artist = track.artists.joinToString(", "),
+                    album = track.album,
+                    durationMs = track.durationMs,
+                ),
+                coverUrl = null,
+                publishTimeMs = null,
+                fee = 0,
+                alias = null,
+            )
+        } else {
+            songCache[key] ?: searchBestSong(track)?.also {
+                rememberSong(key, it)
+            } ?: run {
+                rememberMiss(searchMisses, key)
+                report(DiagnosticStep("Tìm bài hát", false, "Không tìm thấy bản khớp cho “${track.title}”"))
+                return ResolveResult.NotFound("Không tìm thấy bài hát phù hợp trên NetEase 163")
+            }
         }
         report(DiagnosticStep("Tìm bài hát", true, "${song.catalog.title} · ${song.catalog.artist}"))
 
@@ -205,21 +278,24 @@ class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields {
     }
 
     override suspend fun lyrics(track: TrackQuery): String? {
+        val directId = track.videoId?.takeIf { it.startsWith("svc:netease:") }
+            ?.removePrefix("svc:netease:")
+            ?.takeIf { it.isNotBlank() }
         val mode = lyricsMode
-        val cacheKey = "${trackKey(track)}|$mode"
+        val baseKey = if (directId != null) "id:$directId" else trackKey(track)
+        val cacheKey = "$baseKey|$mode"
         lyricCache[cacheKey]?.let { return it }
         val missedAt = lyricMisses[cacheKey]
         if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) return null
 
-        val songKey = trackKey(track)
-        val song = songCache[songKey] ?: searchBestSong(track)?.also {
-            rememberSong(songKey, it)
-        } ?: run {
+        val songId = directId ?: (songCache[baseKey] ?: searchBestSong(track)?.also {
+            rememberSong(baseKey, it)
+        })?.catalog?.id ?: run {
             rememberMiss(lyricMisses, cacheKey)
             return null
         }
 
-        val url = "$ApiBase/api/song/lyric?id=${enc(song.catalog.id)}&lv=-1&kv=-1&tv=-1&rv=-1"
+        val url = "$ApiBase/api/song/lyric?id=${enc(songId)}&lv=-1&kv=-1&tv=-1&rv=-1"
         val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders)) }.getOrNull() ?: return null
         if (!resp.ok) return null
 

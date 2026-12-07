@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -749,6 +750,143 @@ fun SearchCategoryRow(
                         fontWeight = FontWeight.Medium,
                     ),
                     color = if (selected) Color.Black else SearchColors.Primary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+data class SearchSourceOption(
+    /** null means the default YouTube Music catalog; non-null is a ServiceIntegrationModule serviceId */
+    val id: String?,
+    val label: String,
+    val accent: Color,
+)
+
+private val SearchSourceOrder = listOf(
+    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD,
+    com.mochyy.mochymusic.module.ServiceIds.NHACCUATUI,
+    com.mochyy.mochymusic.module.ServiceIds.NETEASE,
+    com.mochyy.mochymusic.module.ServiceIds.SPOTIFY,
+    com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC,
+    com.mochyy.mochymusic.module.ServiceIds.NAVIDROME,
+)
+
+private fun searchSourceLabel(id: String, fallbackName: String): String = when (id) {
+    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> "SoundCloud"
+    com.mochyy.mochymusic.module.ServiceIds.NHACCUATUI -> "NhacCuaTui"
+    com.mochyy.mochymusic.module.ServiceIds.NETEASE -> "NetEase 163"
+    com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> "Spotify"
+    com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> "Apple Music"
+    com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> "Navidrome"
+    else -> fallbackName
+}
+
+private fun searchSourceAccent(id: String): Color = when (id) {
+    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> Color(0xFFFF5500)
+    com.mochyy.mochymusic.module.ServiceIds.NHACCUATUI -> Color(0xFF00B8D4)
+    com.mochyy.mochymusic.module.ServiceIds.NETEASE -> Color(0xFFE60026)
+    com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> Color(0xFF1DB954)
+    com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> Color(0xFFFA233B)
+    com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> Color(0xFF0084FF)
+    else -> Color(0xFF98989D)
+}
+
+@Composable
+fun rememberAvailableSearchSources(): List<SearchSourceOption> {
+    val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
+    val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
+    return remember(catalogAvailable, svcVersion) {
+        buildList {
+            if (catalogAvailable) {
+                add(
+                    SearchSourceOption(
+                        id = null,
+                        label = "YouTube Music",
+                        accent = Color(0xFFFF2D55),
+                    ),
+                )
+            }
+            val mods = com.mochyy.mochymusic.backend.ServiceIntegrationBackend.all()
+                .filter { com.mochyy.mochymusic.module.IntegrationCapability.Search in it.integrationCapabilities }
+                .sortedWith(
+                    compareBy<com.mochyy.mochymusic.module.ServiceIntegrationModule> { mod ->
+                        val idx = SearchSourceOrder.indexOf(mod.serviceId)
+                        if (idx >= 0) idx else Int.MAX_VALUE
+                    }.thenBy { it.info.name },
+                )
+            mods.forEach { mod ->
+                add(
+                    SearchSourceOption(
+                        id = mod.serviceId,
+                        label = searchSourceLabel(mod.serviceId, mod.info.name),
+                        accent = searchSourceAccent(mod.serviceId),
+                    ),
+                )
+            }
+            if (isEmpty()) {
+                add(
+                    SearchSourceOption(
+                        id = null,
+                        label = "YouTube Music",
+                        accent = Color(0xFFFF2D55),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchSourceRow(
+    sources: List<SearchSourceOption>,
+    selectedSourceId: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = SearchHorizontalPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        itemsIndexed(
+            items = sources,
+            key = { _, item -> "src_${item.id ?: "youtube"}" },
+            contentType = { _, _ -> "sourceChip" },
+        ) { _, source ->
+            val selected = source.id == selectedSourceId
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (selected) source.accent.copy(alpha = 0.22f)
+                        else SearchColors.Tile.copy(alpha = 0.85f),
+                    )
+                    .border(
+                        width = if (selected) 1.dp else 0.75.dp,
+                        color = if (selected) source.accent.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(50),
+                    )
+                    .clickable { onSelect(source.id) }
+                    .padding(horizontal = 12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(source.accent),
+                )
+                Text(
+                    text = source.label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (selected) Color.White else SearchColors.Primary.copy(alpha = 0.86f),
                     maxLines = 1,
                 )
             }

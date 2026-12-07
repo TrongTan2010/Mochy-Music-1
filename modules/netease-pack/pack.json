@@ -13,7 +13,7 @@
       "displayName": "NetEase 163",
       "description": "Lời bài hát đồng bộ LRC (hỗ trợ song ngữ & phiên âm), nguồn phát miễn phí và ảnh bìa từ NetEase 163",
       "entryClass": "com.mochyy.mochymusic.module.netease.NetEaseModule",
-      "capabilities": ["audio", "lyrics", "metadata"],
+      "capabilities": ["audio", "lyrics", "metadata", "search", "integration"],
       "defaultPriority": 55,
       "requiresAccount": false,
       "enabledByDefault": true

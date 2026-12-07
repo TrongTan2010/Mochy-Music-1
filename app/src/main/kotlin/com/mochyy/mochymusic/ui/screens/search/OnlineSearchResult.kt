@@ -155,11 +155,20 @@ fun OnlineSearchResult(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
     val searchFilter by viewModel.filter.collectAsState()
+    val activeServiceId = viewModel.activeServiceId
     val activeServiceName = viewModel.activeServiceName
     val catalogAvailable by CatalogBackend.isAvailable.collectAsState()
+    val searchSources = rememberAvailableSearchSources()
+    val hasMultipleSources = searchSources.size > 1
     val summary = viewModel.summaryPage
     val serviceResult = viewModel.serviceResult
-    val activeCategories = if (activeServiceName != null) ServiceSearchCategories else SearchCategories
+    val trackOnlyService = activeServiceId == com.mochyy.mochymusic.module.ServiceIds.NHACCUATUI ||
+        activeServiceId == com.mochyy.mochymusic.module.ServiceIds.NETEASE
+    val activeCategories = when {
+        trackOnlyService -> listOf(R.string.search_category_music to null)
+        activeServiceName != null -> ServiceSearchCategories
+        else -> SearchCategories
+    }
     val itemsPage by remember(searchFilter) {
         derivedStateOf { searchFilter?.value?.let { viewModel.viewStateMap[it] } }
     }
@@ -183,7 +192,7 @@ fun OnlineSearchResult(
         dir
     }
 
-    LaunchedEffect(searchFilter) { listState.scrollToItem(0) }
+    LaunchedEffect(searchFilter, activeServiceId) { listState.scrollToItem(0) }
 
     LaunchedEffect(listState, itemsPage) {
         snapshotFlow {
@@ -197,13 +206,13 @@ fun OnlineSearchResult(
 
     BackHandler { navController.navigateUp() }
 
-    val submit: (String) -> Unit = remember(navController, pauseSearchHistory) {
+    val submit: (String) -> Unit = remember(navController, pauseSearchHistory, activeServiceId) {
         { raw ->
             val text = raw.trim()
             if (text.isNotEmpty() && text != viewModel.query) {
                 focusManager.clearFocus()
-                navController.navigate(searchRoute(text)) {
-                    popUpTo(searchRoute(viewModel.query)) {
+                navController.navigate(searchRoute(text, activeServiceId)) {
+                    popUpTo(navController.currentBackStackEntry?.destination?.id ?: 0) {
                         inclusive = true
                     }
                 }
@@ -273,19 +282,68 @@ fun OnlineSearchResult(
         ) {
             // wide screens show the results two to a row, so the rows aren't mostly empty space
             val columns = if (maxWidth >= 600.dp) 2 else 1
+            val sourceBarHeight = if (hasMultipleSources) 38.dp else 0.dp
+            val categoryBarHeight = if (activeCategories.size > 1) 46.dp else 8.dp
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .directionalContentTransition(selectedIndex, filterDirection),
                 contentPadding = PaddingValues(
-                    top = if (landscape) statusTop + SearchTopClearance + 34.dp + 18.dp else searchTopBarHeight(withTitle = true, extra = 46.dp),
+                    top = if (landscape) {
+                        statusTop + SearchTopClearance + sourceBarHeight + (if (activeCategories.size > 1) 34.dp + 18.dp else 12.dp)
+                    } else {
+                        searchTopBarHeight(withTitle = true, extra = sourceBarHeight + categoryBarHeight)
+                    },
                     bottom = bottomInset + 24.dp,
                 ),
             ) {
                 if (activeServiceName != null) {
                     val result = serviceResult
-                    if (viewModel.serviceSearching && result == null) {
+                    if (viewModel.serviceAuthRequired) {
+                        item(key = "service_auth_required") {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = SearchHorizontalPadding, vertical = 48.dp),
+                            ) {
+                                Text(
+                                    text = "Cần đăng nhập $activeServiceName để tìm kiếm từ nguồn này",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                    color = SearchColors.Secondary,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White)
+                                        .clickable {
+                                            val route = when (activeServiceId) {
+                                                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY ->
+                                                    com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
+                                                com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute,
+                                                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC ->
+                                                    com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
+                                                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME ->
+                                                    com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
+                                                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD ->
+                                                    com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
+                                                else -> com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
+                                            }
+                                            navController.navigate(route)
+                                        }
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = "Mở cài đặt $activeServiceName",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.Black,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (viewModel.serviceSearching && result == null) {
                         item(key = "service_loading") {
                             Box(
                                 modifier = Modifier.fillMaxWidth().height(220.dp),
@@ -594,7 +652,8 @@ fun OnlineSearchResult(
         }
 
         if (landscape) {
-            Box(
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
@@ -606,11 +665,20 @@ fun OnlineSearchResult(
                     )
                     .padding(top = statusTop + SearchTopClearance - 4.dp, bottom = 14.dp),
             ) {
-                SearchCategoryRow(
-                    categories = activeCategories.map { stringResource(it.first) },
-                    selectedIndex = selectedIndex,
-                    onSelect = { index -> viewModel.filter.value = activeCategories[index].second },
-                )
+                if (hasMultipleSources) {
+                    SearchSourceRow(
+                        sources = searchSources,
+                        selectedSourceId = activeServiceId,
+                        onSelect = { viewModel.selectSource(it) },
+                    )
+                }
+                if (activeCategories.size > 1) {
+                    SearchCategoryRow(
+                        categories = activeCategories.map { stringResource(it.first) },
+                        selectedIndex = selectedIndex,
+                        onSelect = { index -> viewModel.filter.value = activeCategories[index].second },
+                    )
+                }
             }
         } else SearchGlassTopBar(
             glassState = glassState,
@@ -621,11 +689,22 @@ fun OnlineSearchResult(
                 SearchAvatar(imageUrl = profilePicStr.ifBlank { null }, onClick = { navController.navigateToTab("settings") })
             },
             below = {
-                SearchCategoryRow(
-                    categories = activeCategories.map { stringResource(it.first) },
-                    selectedIndex = selectedIndex,
-                    onSelect = { index -> viewModel.filter.value = activeCategories[index].second },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (hasMultipleSources) {
+                        SearchSourceRow(
+                            sources = searchSources,
+                            selectedSourceId = activeServiceId,
+                            onSelect = { viewModel.selectSource(it) },
+                        )
+                    }
+                    if (activeCategories.size > 1) {
+                        SearchCategoryRow(
+                            categories = activeCategories.map { stringResource(it.first) },
+                            selectedIndex = selectedIndex,
+                            onSelect = { index -> viewModel.filter.value = activeCategories[index].second },
+                        )
+                    }
+                }
             },
         ) {
             SearchField(
