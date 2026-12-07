@@ -52,7 +52,14 @@ data class ServiceHomeFeed(
  */
 object ServiceHomeProvider {
 
-    private const val MAX_TRACKS_PER_ROW = 12
+    private const val MAX_TRACKS_PER_ROW = 16
+
+    private val DirectPlaybackServices = setOf(
+        ServiceIds.SOUNDCLOUD,
+        ServiceIds.NHACCUATUI,
+        ServiceIds.NETEASE,
+        ServiceIds.NAVIDROME,
+    )
 
     /** returns the active signed-in ServiceIntegrationModule overriding Home & Search, or null for default catalog */
     suspend fun activeModule(context: Context): ServiceIntegrationModule? {
@@ -63,12 +70,39 @@ object ServiceHomeProvider {
 
     suspend fun isActive(context: Context): Boolean = activeModule(context) != null
 
-    /** converts an IntegrationTrack directly to a playable SongItem (matched to catalog when available, or native module-backed) */
+    /** converts an IntegrationTrack directly to a playable SongItem (native direct ID for playable packs, or catalog-matched for metadata services) */
     suspend fun toPlayableSongItem(
         track: IntegrationTrack,
         serviceId: String,
         matcher: TrackMatcher?,
     ): SongItem {
+        val artistRefs = track.artist
+            .split(",", "&", "feat.", "ft.")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { listOf(track.artist.ifBlank { "Unknown" }) }
+            .map { CatalogArtistRef(name = it, id = null) }
+
+        if (serviceId in DirectPlaybackServices && !track.id.isNullOrBlank()) {
+            val directId = if (serviceId == ServiceIds.SOUNDCLOUD) {
+                "SC_${track.id}"
+            } else {
+                "svc:$serviceId:${track.id}"
+            }
+            return SongItem(
+                id = directId,
+                title = track.title,
+                artists = artistRefs,
+                album = track.album?.takeIf { it.isNotBlank() }?.let {
+                    CatalogAlbumRef(name = it, id = "svc:$serviceId:alb:${it.hashCode()}")
+                },
+                duration = track.durationMs?.takeIf { it > 0 }?.let { (it / 1000L).toInt() },
+                thumbnail = track.artworkUrl.orEmpty(),
+                explicit = false,
+                externalShareUrl = track.shareUrl,
+            )
+        }
+
         val matched = if (matcher != null && CatalogBackend.isAvailable.value) {
             runCatching { matcher.match(track.toImportedTrack()) }.getOrNull()
         } else {
@@ -81,12 +115,6 @@ object ServiceHomeProvider {
             )
         }
         val syntheticId = "svc:$serviceId:${track.id ?: "${track.title}_${track.artist}".hashCode()}"
-        val artistRefs = track.artist
-            .split(",", "&", "feat.", "ft.")
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .ifEmpty { listOf(track.artist.ifBlank { "Unknown" }) }
-            .map { CatalogArtistRef(name = it, id = null) }
         return SongItem(
             id = syntheticId,
             title = track.title,
@@ -217,24 +245,20 @@ object ServiceHomeProvider {
 
             // 2. Service Algorithm rows: More Like <Top Artist> + Because You Like <Top Track>
             val seedTopArtists = shortStats?.topArtists.orEmpty()
-            val seedTopTracks = shortStats?.topTracks.orEmpty().ifEmpty { recentHistory.map { it.track } }
+            val seedTopTracks = shortStats?.topTracks.orEmpty()
+                .ifEmpty { recentHistory.map { it.track } }
+                .ifEmpty { shelves.flatMap { it.tracks }.take(10) }
 
+            val extraArtistGroups = mutableListOf<ArtistGroup>()
             coroutineScope {
-                val artistRowDefs = seedTopArtists.take(2).map { artist ->
+                val artistRowDefs = seedTopArtists.take(3).map { artist ->
                     async {
                         val recs = runCatching {
                             mod.recommendations(seedArtists = listOf(artist.id), limit = 14)
                         }.getOrDefault(emptyList())
                         val items = resolveTracks(recs)
                         if (items.size >= 4) {
-                            HomeCategory(
-                                id = "svc_${serviceId}_artist_${artist.id}",
-                                kind = HomeCategory.Kind.MoreLikeArtist,
-                                title = artist.name,
-                                items = items,
-                                thumbnailUrl = artist.artworkUrl,
-                                label = "More like",
-                            )
+                            artist to items
                         } else null
                     }
                 }
@@ -257,7 +281,24 @@ object ServiceHomeProvider {
                         } else null
                     } else null
                 }
-                artistRowDefs.awaitAll().filterNotNull().forEach { categories += it }
+                artistRowDefs.awaitAll().filterNotNull().forEachIndexed { idx, (artist, items) ->
+                    if (idx < 2) {
+                        categories += HomeCategory(
+                            id = "svc_${serviceId}_artist_${artist.id}",
+                            kind = HomeCategory.Kind.MoreLikeArtist,
+                            title = artist.name,
+                            items = items,
+                            thumbnailUrl = artist.artworkUrl,
+                            label = "More like",
+                        )
+                    }
+                    extraArtistGroups += ArtistGroup(
+                        artistName = artist.name,
+                        artistId = null,
+                        artistThumbnailUrl = artist.artworkUrl ?: items.firstOrNull()?.thumbnail,
+                        items = items.take(5),
+                    )
+                }
                 trackRowDef.await()?.let { categories += it }
             }
 
@@ -267,7 +308,7 @@ object ServiceHomeProvider {
             } else {
                 emptyList()
             }
-            if (shortRotationItems.size >= 4) {
+            if (shortRotationItems.size >= 4 && homeSections.none { it.title.contains("Thịnh hành", ignoreCase = true) && serviceId == ServiceIds.SOUNDCLOUD }) {
                 homeSections += HomePage.Section(
                     title = "Your $serviceName Rotation",
                     label = serviceName,
@@ -281,7 +322,7 @@ object ServiceHomeProvider {
             } else {
                 emptyList()
             }
-            if (longFavItems.size >= 4) {
+            if (longFavItems.size >= 4 && homeSections.none { it.title.contains("Top 50", ignoreCase = true) && serviceId == ServiceIds.SOUNDCLOUD }) {
                 homeSections += HomePage.Section(
                     title = "All-Time $serviceName Favorites",
                     label = serviceName,
@@ -326,15 +367,15 @@ object ServiceHomeProvider {
 
             // 5. All-Time Hits row & Top Artist groups
             val allTimeHits = longFavItems.ifEmpty {
-                homeSections.firstOrNull { "Top" in it.title || "Chart" in it.title }
+                homeSections.firstOrNull { "Top" in it.title || "Chart" in it.title || "Thịnh hành" in it.title }
                     ?.items?.filterIsInstance<SongItem>().orEmpty()
             }.ifEmpty { shortRotationItems }
 
-            val artistGroups = buildArtistGroups(
+            val artistGroups = (extraArtistGroups + buildArtistGroups(
                 topArtists = seedTopArtists,
                 allResolvedSongs = (resolvedHeroRecs + shortRotationItems + longFavItems + homeSections.flatMap { it.items.filterIsInstance<SongItem>() })
                     .distinctBy { it.id },
-            )
+            )).distinctBy { it.artistName.lowercase() }.take(10)
 
             return ServiceHomeFeed(
                 serviceId = serviceId,
@@ -402,16 +443,17 @@ object ServiceHomeProvider {
         val byArtistName = allResolvedSongs.groupBy { it.artists.firstOrNull()?.name?.trim()?.lowercase().orEmpty() }
         val fromTop = topArtists.mapNotNull { artist ->
             val songs = byArtistName[artist.name.trim().lowercase()].orEmpty().take(5)
-            if (songs.isEmpty()) null else ArtistGroup(
+            if (songs.size < 2) null else ArtistGroup(
                 artistName = artist.name,
                 artistId = null,
-                artistThumbnailUrl = artist.artworkUrl,
+                artistThumbnailUrl = artist.artworkUrl ?: songs.first().thumbnail,
                 items = songs,
             )
         }
         if (fromTop.isNotEmpty()) return fromTop.take(10)
         return byArtistName.entries
-            .filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() }
+            .filter { (k, v) -> k.isNotBlank() && v.size >= 2 }
+            .sortedByDescending { it.value.size }
             .take(10)
             .map { (_, songs) ->
                 val displayName = songs.first().artists.firstOrNull()?.name ?: "Artist"

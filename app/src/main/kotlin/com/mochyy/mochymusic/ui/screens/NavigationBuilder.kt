@@ -686,10 +686,6 @@ fun NavGraphBuilder.navigationBuilder(
         }
     }
 
-    composable(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudHubRoute) {
-        com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudHubScreen(navController)
-    }
-
     composable(
         route = "album/{albumId}",
         arguments = listOf(

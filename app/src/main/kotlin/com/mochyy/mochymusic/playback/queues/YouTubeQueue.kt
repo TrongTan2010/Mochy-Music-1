@@ -35,6 +35,48 @@ class YouTubeQueue(
                     mediaItemIndex = 0,
                 )
             }
+            if (seedId != null && (seedId.startsWith("SC_") || seedId.startsWith("svc:"))) {
+                val (serviceId, rawTrackId) = if (seedId.startsWith("SC_")) {
+                    com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD to seedId.removePrefix("SC_")
+                } else {
+                    val rest = seedId.removePrefix("svc:")
+                    val sep = rest.indexOf(':')
+                    if (sep > 0) rest.substring(0, sep) to rest.substring(sep + 1) else "" to ""
+                }
+                val seedMedia = preloadItem?.toMediaItem()
+                val related = if (serviceId.isNotBlank() && rawTrackId.isNotBlank()) {
+                    runCatching {
+                        com.mochyy.mochymusic.backend.ServiceIntegrationBackend.recommendations(
+                            serviceId = serviceId,
+                            seedTracks = listOf(rawTrackId),
+                            limit = 15,
+                        )
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+                val relatedItems = related
+                    .filter { !it.id.isNullOrBlank() }
+                    .map { t ->
+                        val nextId = if (serviceId == com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD) {
+                            "SC_${t.id}"
+                        } else {
+                            "svc:$serviceId:${t.id}"
+                        }
+                        MediaMetadata(
+                            id = nextId,
+                            title = t.title,
+                            artists = listOf(MediaMetadata.Artist(id = null, name = t.artist.ifBlank { serviceId })),
+                            duration = t.durationMs?.let { (it / 1000L).toInt().coerceAtLeast(0) } ?: 0,
+                            thumbnailUrl = t.artworkUrl,
+                        ).toMediaItem()
+                    }
+                    .filter { it.mediaId != seedId }
+                val items = (listOfNotNull(seedMedia) + relatedItems).distinctBy { it.mediaId }
+                return@withContext Queue.Status(
+                    title = preloadItem?.title ?: serviceId,
+                    items = items,
+                    mediaItemIndex = 0,
+                )
+            }
 
             var lastException: Throwable? = null
 

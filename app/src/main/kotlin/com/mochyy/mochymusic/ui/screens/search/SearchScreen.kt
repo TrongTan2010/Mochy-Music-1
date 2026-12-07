@@ -160,7 +160,7 @@ fun SearchScreen(
         selectedSource?.takeIf { it.id != null }?.label
     }
     val hasMultipleSources = searchSources.size > 1
-    val sourceBarExtra = if (hasMultipleSources) 38.dp else 0.dp
+    val sourceBarExtra = if (hasMultipleSources) 44.dp else 0.dp
     val localOnlySearch = offlineMode || (!catalogAvailable && selectedSource?.id == null)
     val profilePicStr by rememberPreference(ProfilePicUriKey, defaultValue = "")
 
@@ -291,6 +291,7 @@ fun SearchScreen(
                         listState = browseListState,
                         navController = navController,
                         topPadding = searchTopBarHeight(withTitle = true, extra = sourceBarExtra),
+                        selectedSourceId = selectedSource?.id,
                         activeServiceName = activeServiceName,
                     )
                 }
@@ -408,8 +409,14 @@ private fun SearchBrowseContent(
     // tiles in a row: two upright, three in the wider pane on its side
     columns: Int = 2,
     topPadding: Dp = searchTopBarHeight(withTitle = true),
+    selectedSourceId: String? = null,
     activeServiceName: String? = null,
 ) {
+    LaunchedEffect(selectedSourceId) {
+        viewModel.setSelectedSource(selectedSourceId)
+        listState.scrollToItem(0)
+    }
+
     val sections by viewModel.moodAndGenres.collectAsState()
     val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
     val bottomInset = LocalPlayerAwareWindowInsets.current
@@ -490,11 +497,14 @@ private fun SearchBrowseContent(
                                 ].orEmpty(),
                                 onClick = {
                                     if (item.endpoint.browseId.startsWith(com.mochyy.mochymusic.viewmodels.SERVICE_CATEGORY_PREFIX)) {
+                                        val categorySource = com.mochyy.mochymusic.viewmodels.parseServiceCategorySource(
+                                            item.endpoint.browseId,
+                                        ) ?: selectedSourceId
                                         val categoryQuery = com.mochyy.mochymusic.viewmodels.parseServiceCategoryQuery(
                                             item.endpoint.browseId,
                                             item.title,
                                         )
-                                        navController.navigate(searchRoute(categoryQuery))
+                                        navController.navigate(searchRoute(categoryQuery, categorySource))
                                     } else {
                                         navController.navigate(
                                             "genre/${item.endpoint.browseId}?params=${item.endpoint.params}"

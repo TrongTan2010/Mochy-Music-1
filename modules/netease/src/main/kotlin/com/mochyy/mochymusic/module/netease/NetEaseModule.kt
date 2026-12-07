@@ -6,6 +6,7 @@ import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.IntegrationCapability
+import com.mochyy.mochymusic.module.IntegrationCategory
 import com.mochyy.mochymusic.module.IntegrationSearchResult
 import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.LyricsModule
@@ -190,6 +191,17 @@ class NetEaseModule : SourceModule, LyricsModule, MetadataModule, ModuleFields, 
             },
         )
     }
+
+    override suspend fun categories(): List<IntegrationCategory> = listOf(
+        IntegrationCategory("cpop", "C-Pop & Douyin Hot", "Khám phá NetEase 163", 0xFFE60026, query = "抖音热歌"),
+        IntegrationCategory("ballad", "Nhạc Hoa Buồn", "Khám phá NetEase 163", 0xFF3949AB, query = "伤感情歌"),
+        IntegrationCategory("jpop", "J-Pop & Anime", "Khám phá NetEase 163", 0xFF6A1B9A, query = "anime jpop"),
+        IntegrationCategory("kpop", "K-Pop Hits", "Khám phá NetEase 163", 0xFFD81B60, query = "kpop"),
+        IntegrationCategory("usuk", "US-UK Pop", "Khám phá NetEase 163", 0xFF1E88E5, query = "pop hits"),
+        IntegrationCategory("edm", "EDM & Remix", "Khám phá NetEase 163", 0xFFFF5500, query = "edm remix"),
+        IntegrationCategory("lofi", "Lo-Fi & Học bài", "Tâm trạng & Chill", 0xFF00838F, query = "lofi study"),
+        IntegrationCategory("piano", "Piano & Không lời", "Tâm trạng & Chill", 0xFF2E7D32, query = "piano instrumental"),
+    )
 
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
         diagnose(track, picks) {}

@@ -7,10 +7,12 @@ import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.IntegrationArtist
 import com.mochyy.mochymusic.module.IntegrationCapability
 import com.mochyy.mochymusic.module.IntegrationCategory
+import com.mochyy.mochymusic.module.IntegrationHistoryEntry
 import com.mochyy.mochymusic.module.IntegrationPlaylist
 import com.mochyy.mochymusic.module.IntegrationProfile
 import com.mochyy.mochymusic.module.IntegrationSearchResult
 import com.mochyy.mochymusic.module.IntegrationShelf
+import com.mochyy.mochymusic.module.IntegrationTopStats
 import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.MatchedTrack
 import com.mochyy.mochymusic.module.MetadataModule
@@ -41,7 +43,9 @@ import kotlinx.serialization.json.longOrNull
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Standalone SoundCloud .mochypck module:
@@ -49,15 +53,15 @@ import java.util.concurrent.ConcurrentHashMap
  * - Direct `SC_<id>` playback via `TrackQuery.videoId`
  * - Rich song metadata (album, release date, genres/tags, writers, label, description + plays/likes/reposts/comments, HD artwork)
  * - Full ServiceIntegrationModule: account sign-in, liked tracks & playlists sync, catalog search,
- *   Home Discover/Trending shelves, link resolving, and canonical SoundCloud track link matching
+ *   multi-shelf Home Discover/Charts/Genres/Stream, recommendations, top stats, link resolving, and canonical track link matching
  */
 class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule {
 
     override val info = ModuleInfo(
         id = Id,
         name = "SoundCloud",
-        version = "1.0.0",
-        description = "Gói SoundCloud độc lập (.mochypck): phát nhạc MP3 / HLS Opus, tìm kiếm, khám phá, thông tin bài hát, sao chép link SoundCloud và đồng bộ tài khoản.",
+        version = "1.1.0",
+        description = "Gói SoundCloud độc lập (.mochypck): phát nhạc MP3 / HLS Opus, Trang chủ đa kệ (Thịnh hành, Top 50, V-Pop/Remix, EDM, Hip-Hop, Discover, Stream), tìm kiếm, gợi ý và đồng bộ tài khoản.",
         author = "TrongTan2010",
     )
 
@@ -72,7 +76,11 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
         IntegrationCapability.Search,
         IntegrationCapability.Playlists,
         IntegrationCapability.LikedSongs,
+        IntegrationCapability.History,
         IntegrationCapability.Recommendations,
+        IntegrationCapability.TopStats,
+        IntegrationCapability.MadeForYou,
+        IntegrationCapability.Radio,
         IntegrationCapability.LinkCopy,
         IntegrationCapability.LinkResolve,
     )
@@ -549,55 +557,452 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
     }
 
     override suspend fun personalizedShelves(): List<IntegrationShelf> {
-        var clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
-        val shelves = ArrayList<IntegrationShelf>()
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val signedIn = !oauthToken().isNullOrBlank()
 
-        // 1. Live trending / new & hot chart
-        val chartUrl = "$ApiBase/charts?kind=trending&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=16&client_id=${enc(clientId)}"
-        var chartResp = runCatching {
-            host.http(HttpRequest(withAuthQuery(chartUrl, includeAuth = true), headers = apiHeaders(includeAuth = true)))
+        val executor = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = buildList<Callable<List<IntegrationShelf>>> {
+                if (signedIn) {
+                    add(Callable {
+                        val stream = fetchStreamTracks(clientId, limit = 20)
+                        if (stream.size >= 4) {
+                            listOf(
+                                IntegrationShelf(
+                                    id = "sc_stream",
+                                    title = "Dòng thời gian SoundCloud",
+                                    subtitle = "Bài mới từ nghệ sĩ bạn đang theo dõi",
+                                    kind = "tracks",
+                                    tracks = stream.map { it.toIntegrationTrack() },
+                                ),
+                            )
+                        } else emptyList()
+                    })
+                    add(Callable {
+                        val likes = fetchAllLikedIntegrationTracks(clientId, maxTracks = 24)
+                        if (likes.size >= 4) {
+                            listOf(
+                                IntegrationShelf(
+                                    id = "sc_likes",
+                                    title = "Bài hát đã thích",
+                                    subtitle = "Từ tài khoản SoundCloud của bạn",
+                                    kind = "tracks",
+                                    tracks = likes,
+                                ),
+                            )
+                        } else emptyList()
+                    })
+                }
+                add(Callable { fetchMixedSelectionShelves(clientId, maxShelves = 3, limitPerShelf = 16) })
+                add(Callable {
+                    val trending = fetchChartTracks(clientId, kind = "trending", genreSlug = "all-music", limit = 18)
+                    if (trending.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_trending",
+                                title = "Mới & Thịnh hành",
+                                subtitle = "Bảng xếp hạng SoundCloud",
+                                kind = "tracks",
+                                tracks = trending.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val top50 = fetchChartTracks(clientId, kind = "top", genreSlug = "all-music", limit = 18)
+                    if (top50.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_top50",
+                                title = "Top 50 Bảng xếp hạng",
+                                subtitle = "Nghe nhiều nhất trên SoundCloud",
+                                kind = "tracks",
+                                tracks = top50.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val vpop = fetchRecentSearchTracks(clientId, query = "vpop remix", limit = 18)
+                    if (vpop.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_vpop_remix",
+                                title = "V-Pop & Remix Việt",
+                                subtitle = "Nhạc Việt mới nổi trên SoundCloud",
+                                kind = "tracks",
+                                tracks = vpop.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val hiphop = fetchChartTracks(clientId, kind = "top", genreSlug = "hiphoprap", limit = 16)
+                    if (hiphop.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_hiphop",
+                                title = "Hip-Hop & Rap",
+                                subtitle = "Top Rap & Hip-Hop trên SoundCloud",
+                                kind = "tracks",
+                                tracks = hiphop.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val edm = fetchChartTracks(clientId, kind = "top", genreSlug = "electronic", limit = 16)
+                    if (edm.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_electronic",
+                                title = "Electronic & EDM",
+                                subtitle = "House, Techno & Remix sôi động",
+                                kind = "tracks",
+                                tracks = edm.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val pop = fetchChartTracks(clientId, kind = "top", genreSlug = "pop", limit = 16)
+                    if (pop.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_pop",
+                                title = "Pop Quốc tế",
+                                subtitle = "Ca khúc Pop thịnh hành",
+                                kind = "tracks",
+                                tracks = pop.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val rnb = fetchChartTracks(clientId, kind = "top", genreSlug = "rbsoul", limit = 16)
+                    if (rnb.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_rbsoul",
+                                title = "R&B, Soul & Chill",
+                                subtitle = "Nhẹ nhàng thư giãn",
+                                kind = "tracks",
+                                tracks = rnb.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+                add(Callable {
+                    val indie = fetchChartTracks(clientId, kind = "trending", genreSlug = "indie", limit = 16)
+                    if (indie.size >= 4) {
+                        listOf(
+                            IntegrationShelf(
+                                id = "sc_indie",
+                                title = "Indie & Acoustic",
+                                subtitle = "Khám phá nghệ sĩ độc lập",
+                                kind = "tracks",
+                                tracks = indie.map { it.toIntegrationTrack() },
+                            ),
+                        )
+                    } else emptyList()
+                })
+            }
+
+            val futures = runCatching { executor.invokeAll(tasks) }.getOrDefault(emptyList())
+            val result = ArrayList<IntegrationShelf>()
+            val seenIds = HashSet<String>()
+            for (f in futures) {
+                val list = runCatching { f.get() }.getOrDefault(emptyList())
+                for (shelf in list) {
+                    if (seenIds.add(shelf.id) && shelf.tracks.isNotEmpty()) {
+                        result += shelf
+                    }
+                }
+            }
+            return result
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    override suspend fun recommendations(
+        seedTracks: List<String>,
+        seedArtists: List<String>,
+        limit: Int,
+    ): List<IntegrationTrack> {
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val collected = LinkedHashMap<String, IntegrationTrack>()
+
+        for (rawTrackId in seedTracks.take(2)) {
+            val cleanId = rawTrackId.removePrefix("SC_").removePrefix("svc:soundcloud:").trim()
+            if (cleanId.isEmpty() || !cleanId.all { it.isDigit() }) continue
+            val related = fetchRelatedTracks(clientId, cleanId, limit = limit.coerceIn(10, 20))
+            related.forEach { sc ->
+                collected.putIfAbsent(sc.catalog.id, sc.toIntegrationTrack())
+            }
+            if (collected.size >= limit) break
+        }
+
+        if (collected.size < limit) {
+            for (rawArtistId in seedArtists.take(2)) {
+                val cleanArtistId = rawArtistId.trim()
+                if (cleanArtistId.isEmpty() || !cleanArtistId.all { it.isDigit() }) continue
+                val artistTracks = fetchArtistTopTracks(clientId, cleanArtistId, limit = limit.coerceIn(10, 18))
+                artistTracks.forEach { sc ->
+                    collected.putIfAbsent(sc.catalog.id, sc.toIntegrationTrack())
+                }
+                if (collected.size >= limit) break
+            }
+        }
+
+        if (collected.size < 4) {
+            fetchChartTracks(clientId, kind = "trending", genreSlug = "all-music", limit = limit.coerceIn(12, 20)).forEach { sc ->
+                collected.putIfAbsent(sc.catalog.id, sc.toIntegrationTrack())
+            }
+        }
+
+        return collected.values.take(limit)
+    }
+
+    override suspend fun listeningHistory(limit: Int): List<IntegrationHistoryEntry> {
+        if (oauthToken().isNullOrBlank()) return emptyList()
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true) ?: return emptyList()
+        val url = withAuthQuery(
+            "$ApiBase/me/play-history/tracks?client_id=${enc(clientId)}&limit=${limit.coerceIn(10, 50)}",
+            includeAuth = true,
+        )
+        val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+        val historyTracks = resp?.takeIf { it.ok }?.let { parseNestedTracks(it.text) }.orEmpty()
+        if (historyTracks.isNotEmpty()) {
+            historyTracks.forEach(::rememberDirectTrack)
+            return historyTracks.take(limit).map { sc ->
+                IntegrationHistoryEntry(track = sc.toIntegrationTrack(), contextName = "SoundCloud")
+            }
+        }
+        val stream = fetchStreamTracks(clientId, limit = limit.coerceIn(10, 25))
+        return stream.take(limit).map { sc ->
+            IntegrationHistoryEntry(track = sc.toIntegrationTrack(), contextName = "SoundCloud Stream")
+        }
+    }
+
+    override suspend fun topStats(timeRange: String, limit: Int): IntegrationTopStats {
+        val clientId = obtainClientId(forceRefresh = false) ?: obtainClientId(forceRefresh = true)
+            ?: return IntegrationTopStats(timeRange)
+        val signedIn = !oauthToken().isNullOrBlank()
+        val maxItems = limit.coerceIn(8, 25)
+
+        val topTracks: List<IntegrationTrack>
+        val topArtists: List<IntegrationArtist>
+
+        if (signedIn) {
+            val likes = fetchAllLikedIntegrationTracks(clientId, maxTracks = maxItems)
+            val followings = fetchFollowings(clientId, limit = 12)
+            topTracks = if (likes.size >= 4) {
+                likes.take(maxItems)
+            } else {
+                fetchChartTracks(clientId, kind = "top", genreSlug = "all-music", limit = maxItems).map { it.toIntegrationTrack() }
+            }
+            topArtists = followings.ifEmpty {
+                extractArtistsFromTracks(fetchChartTracks(clientId, kind = "top", genreSlug = "all-music", limit = 20))
+            }.take(8)
+        } else {
+            val kind = if (timeRange == "long_term") "top" else "trending"
+            val chart = fetchChartTracks(clientId, kind = kind, genreSlug = "all-music", limit = maxItems)
+            topTracks = chart.map { it.toIntegrationTrack() }
+            topArtists = extractArtistsFromTracks(chart).take(8)
+        }
+
+        return IntegrationTopStats(
+            timeRange = timeRange,
+            topTracks = topTracks,
+            topArtists = topArtists,
+        )
+    }
+
+    private fun fetchChartTracks(
+        clientId: String,
+        kind: String,
+        genreSlug: String,
+        limit: Int,
+    ): List<ScTrack> {
+        val baseUrl = "$ApiBase/charts?kind=$kind&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&client_id=${enc(clientId)}"
+        var resp = runCatching {
+            host.http(HttpRequest(withAuthQuery(baseUrl, includeAuth = true), headers = apiHeaders(includeAuth = true)))
         }.getOrNull()
-        if (chartResp != null && (chartResp.code == 401 || chartResp.code == 403)) {
-            clientId = obtainClientId(forceRefresh = true) ?: return emptyList()
-            chartResp = runCatching {
-                host.http(HttpRequest("$ApiBase/charts?kind=trending&genre=soundcloud%3Agenres%3Aall-music&high_tier_only=false&limit=16&client_id=${enc(clientId)}", headers = apiHeaders(includeAuth = false)))
-            }.getOrNull()
+        if (resp != null && (resp.code == 401 || resp.code == 403)) {
+            val freshId = obtainClientId(forceRefresh = true) ?: return emptyList()
+            val retryUrl = "$ApiBase/charts?kind=$kind&genre=soundcloud%3Agenres%3A${enc(genreSlug)}&high_tier_only=false&limit=$limit&client_id=${enc(freshId)}"
+            resp = runCatching { host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
         }
-        val trending = chartResp?.takeIf { it.ok }?.let { parseNestedTracks(it.text) }.orEmpty()
-        if (trending.isNotEmpty()) {
-            trending.forEach(::rememberDirectTrack)
-            shelves += IntegrationShelf(
-                id = "sc_trending",
-                title = "SoundCloud · Mới & Thịnh hành",
-                subtitle = "Bảng xếp hạng SoundCloud",
-                kind = "tracks",
-                tracks = trending.map { it.toIntegrationTrack() },
-            )
-        }
+        val tracks = resp?.takeIf { it.ok }?.let { parseNestedTracks(it.text) }.orEmpty()
+        tracks.forEach(::rememberDirectTrack)
+        return tracks
+    }
 
-        // 2. Signed-in likes shelf
-        if (!oauthToken().isNullOrBlank()) {
-            val likes = fetchAllLikedIntegrationTracks(clientId, maxTracks = 20)
-            if (likes.isNotEmpty()) {
+    private fun fetchRecentSearchTracks(clientId: String, query: String, limit: Int): List<ScTrack> {
+        val url = "$ApiBase/search/tracks?q=${enc(query)}&filter.created_at=last_month&client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1"
+        val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+        val tracks = resp?.takeIf { it.ok }?.let { parseSearchTracks(it.text) }.orEmpty()
+        tracks.forEach(::rememberDirectTrack)
+        return tracks
+    }
+
+    private fun fetchStreamTracks(clientId: String, limit: Int): List<ScTrack> {
+        if (oauthToken().isNullOrBlank()) return emptyList()
+        val url = withAuthQuery(
+            "$ApiBase/stream?client_id=${enc(clientId)}&limit=${(limit + 8).coerceAtMost(35)}&linked_partitioning=1",
+            includeAuth = true,
+        )
+        val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+            ?: return emptyList()
+        if (!resp.ok) return emptyList()
+        val tracks = parseNestedTracks(resp.text).distinctBy { it.catalog.id }.take(limit)
+        tracks.forEach(::rememberDirectTrack)
+        return tracks
+    }
+
+    private fun fetchMixedSelectionShelves(
+        clientId: String,
+        maxShelves: Int,
+        limitPerShelf: Int,
+    ): List<IntegrationShelf> {
+        val url = withAuthQuery(
+            "$ApiBase/mixed-selections?variant_ids=&client_id=${enc(clientId)}&limit=10",
+            includeAuth = true,
+        )
+        var resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+        if (resp != null && (resp.code == 401 || resp.code == 403)) {
+            val freshId = obtainClientId(forceRefresh = true) ?: return emptyList()
+            val retryUrl = "$ApiBase/mixed-selections?variant_ids=&client_id=${enc(freshId)}&limit=10"
+            resp = runCatching { host.http(HttpRequest(retryUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+        }
+        if (resp == null || !resp.ok) return emptyList()
+        val root = runCatching { json.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: return emptyList()
+        val selections = root["collection"] as? JsonArray ?: return emptyList()
+
+        val shelves = ArrayList<IntegrationShelf>()
+        val seenTrackIds = HashSet<String>()
+        for ((selIdx, selElem) in selections.withIndex()) {
+            if (shelves.size >= maxShelves) break
+            val selObj = selElem as? JsonObject ?: continue
+            val title = selObj.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val subtitle = selObj.str("description")?.trim()?.takeIf { it.isNotEmpty() } ?: "Khám phá SoundCloud"
+            val selId = selObj.str("id")?.takeIf { it.isNotBlank() } ?: "sel_$selIdx"
+            val itemsObj = selObj["items"] as? JsonObject ?: continue
+            val itemsCol = itemsObj["collection"] as? JsonArray ?: continue
+
+            val orderedIds = ArrayList<String>()
+            val missingIds = ArrayList<String>()
+
+            for (itemElem in itemsCol) {
+                if (orderedIds.size >= limitPerShelf) break
+                val itemObj = itemElem as? JsonObject ?: continue
+                if (itemObj.str("kind") == "track") {
+                    parseTrackObject(itemObj)?.let { parsed ->
+                        if (seenTrackIds.add(parsed.catalog.id)) {
+                            rememberDirectTrack(parsed)
+                            orderedIds += parsed.catalog.id
+                        }
+                    }
+                    continue
+                }
+                val plTracks = itemObj["tracks"] as? JsonArray ?: continue
+                for (tElem in plTracks.take(6)) {
+                    if (orderedIds.size >= limitPerShelf) break
+                    val tObj = tElem as? JsonObject ?: continue
+                    val tid = (tObj["id"] as? JsonPrimitive)?.contentOrNull ?: continue
+                    if (!seenTrackIds.add(tid)) continue
+                    orderedIds += tid
+                    if (directTracks[tid] == null) {
+                        if (tObj["title"] != null && tObj["media"] is JsonObject) {
+                            parseTrackObject(tObj)?.let(::rememberDirectTrack)
+                        } else if (missingIds.size < 25) {
+                            missingIds += tid
+                        }
+                    }
+                }
+            }
+
+            if (missingIds.isNotEmpty()) {
+                hydrateTracks(missingIds, clientId)
+            }
+            val tracks = orderedIds.mapNotNull { directTracks[it]?.toIntegrationTrack() }.take(limitPerShelf)
+            if (tracks.size >= 4) {
                 shelves += IntegrationShelf(
-                    id = "sc_likes",
-                    title = "SoundCloud · Bài hát đã thích",
-                    subtitle = "Từ tài khoản SoundCloud của bạn",
+                    id = "sc_sel_$selId",
+                    title = title,
+                    subtitle = subtitle,
                     kind = "tracks",
-                    tracks = likes,
+                    tracks = tracks,
                 )
             }
         }
         return shelves
     }
 
+    private fun fetchRelatedTracks(clientId: String, trackId: String, limit: Int): List<ScTrack> {
+        val url = "$ApiBase/tracks/${enc(trackId)}/related?client_id=${enc(clientId)}&limit=$limit"
+        val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+        val tracks = resp?.takeIf { it.ok }?.let { parseSearchTracks(it.text) }.orEmpty()
+        tracks.forEach(::rememberDirectTrack)
+        return tracks
+    }
+
+    private fun fetchArtistTopTracks(clientId: String, artistId: String, limit: Int): List<ScTrack> {
+        val topUrl = "$ApiBase/users/${enc(artistId)}/toptracks?client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1"
+        val topResp = runCatching { host.http(HttpRequest(topUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+        val topTracks = topResp?.takeIf { it.ok }?.let { parseSearchTracks(it.text) }.orEmpty()
+        if (topTracks.isNotEmpty()) {
+            topTracks.forEach(::rememberDirectTrack)
+            return topTracks
+        }
+        val fallbackUrl = "$ApiBase/users/${enc(artistId)}/tracks?client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1"
+        val fallbackResp = runCatching { host.http(HttpRequest(fallbackUrl, headers = apiHeaders(includeAuth = false))) }.getOrNull()
+        val tracks = fallbackResp?.takeIf { it.ok }?.let { parseSearchTracks(it.text) }.orEmpty()
+        tracks.forEach(::rememberDirectTrack)
+        return tracks
+    }
+
+    private fun fetchFollowings(clientId: String, limit: Int): List<IntegrationArtist> {
+        val userId = host.storage.get(KeyUserId)?.takeIf { it.isNotBlank() }
+            ?: fetchMe(clientId)?.id
+            ?: return emptyList()
+        val url = withAuthQuery(
+            "$ApiBase/users/${enc(userId)}/followings?client_id=${enc(clientId)}&limit=$limit&linked_partitioning=1",
+            includeAuth = true,
+        )
+        val resp = runCatching { host.http(HttpRequest(url, headers = apiHeaders(includeAuth = true))) }.getOrNull()
+        return resp?.takeIf { it.ok }?.let { parseArtists(it.text) }.orEmpty()
+    }
+
+    private fun extractArtistsFromTracks(tracks: List<ScTrack>): List<IntegrationArtist> {
+        val seen = HashSet<String>()
+        val result = ArrayList<IntegrationArtist>()
+        for (sc in tracks) {
+            val id = sc.artistId?.takeIf { it.isNotBlank() } ?: continue
+            if (!seen.add(id)) continue
+            result += IntegrationArtist(
+                id = id,
+                name = sc.catalog.artist,
+                artworkUrl = sc.artistAvatarUrl ?: sc.artworkUrl,
+            )
+        }
+        return result
+    }
+
     override suspend fun categories(): List<IntegrationCategory> = listOf(
-        IntegrationCategory("vpop", "V-Pop & Remix", "Nhạc Việt trên SoundCloud", 0xFFFF5500, query = "vpop remix"),
-        IntegrationCategory("hiphop", "Hip-Hop & Rap", "Rap Việt & US-UK", 0xFFE65100, query = "hip hop rap"),
-        IntegrationCategory("electronic", "Electronic & EDM", "House, Techno & Remix", 0xFF6A1B9A, query = "electronic edm"),
-        IntegrationCategory("lofi", "Lo-Fi & Chill", "Thư giãn & tập trung", 0xFF00838F, query = "lofi chill"),
-        IntegrationCategory("pop", "Pop", "Nhạc Pop thịnh hành", 0xFFC2185B, query = "pop"),
-        IntegrationCategory("indie", "Indie & Acoustic", "Indie Việt & quốc tế", 0xFF2E7D32, query = "indie acoustic"),
+        IntegrationCategory("vpop", "V-Pop & Remix", "Khám phá SoundCloud", 0xFFFF5500, query = "vpop remix"),
+        IntegrationCategory("hiphop", "Hip-Hop & Rap", "Khám phá SoundCloud", 0xFFE65100, query = "hip hop rap"),
+        IntegrationCategory("electronic", "Electronic & EDM", "Khám phá SoundCloud", 0xFF6A1B9A, query = "electronic edm"),
+        IntegrationCategory("lofi", "Lo-Fi & Chill", "Khám phá SoundCloud", 0xFF00838F, query = "lofi chill"),
+        IntegrationCategory("pop", "Pop Quốc tế", "Khám phá SoundCloud", 0xFFC2185B, query = "pop"),
+        IntegrationCategory("rbsoul", "R&B & Soul", "Khám phá SoundCloud", 0xFF3949AB, query = "r&b soul"),
+        IntegrationCategory("indie", "Indie & Acoustic", "Khám phá SoundCloud", 0xFF2E7D32, query = "indie acoustic"),
+        IntegrationCategory("kpop", "K-Pop & J-Pop", "Khám phá SoundCloud", 0xFFD81B60, query = "kpop remix"),
+        IntegrationCategory("vinahouse", "Vinahouse & Nonstop", "Tâm trạng & Phong cách", 0xFFF4511E, query = "vinahouse nonstop"),
+        IntegrationCategory("workout", "Tập luyện & Chạy bộ", "Tâm trạng & Phong cách", 0xFF00897B, query = "workout gym edm"),
+        IntegrationCategory("focus", "Tập trung & Học bài", "Tâm trạng & Phong cách", 0xFF1E88E5, query = "study focus instrumental"),
+        IntegrationCategory("sleep", "Nhạc ngủ & Thư giãn", "Tâm trạng & Phong cách", 0xFF5E35B1, query = "ambient sleep chill"),
     )
 
     override suspend fun resolveLink(url: String): ResolvedLinkResult? {
@@ -997,6 +1402,8 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
             artworkUrl = coverUrl,
             permalinkUrl = permalinkUrl,
             metadata = meta,
+            artistId = user?.str("id")?.takeIf { it.isNotBlank() },
+            artistAvatarUrl = upgradeArtwork(user?.str("avatar_url")),
         )
     }
 
@@ -1258,6 +1665,8 @@ class SoundCloudModule : SourceModule, MetadataModule, ServiceIntegrationModule 
         val artworkUrl: String?,
         val permalinkUrl: String?,
         val metadata: TrackMetadata?,
+        val artistId: String? = null,
+        val artistAvatarUrl: String? = null,
     ) {
         fun toIntegrationTrack() = IntegrationTrack(
             id = catalog.id,

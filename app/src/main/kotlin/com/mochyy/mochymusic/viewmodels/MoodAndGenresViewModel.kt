@@ -38,6 +38,12 @@ const val SERVICE_CATEGORY_PREFIX = "svc_cat:"
 
 fun coverKey(browseId: String, params: String?): String = "$browseId|${params.orEmpty()}"
 
+fun parseServiceCategorySource(browseId: String): String? {
+    if (!browseId.startsWith(SERVICE_CATEGORY_PREFIX)) return null
+    val rest = browseId.removePrefix(SERVICE_CATEGORY_PREFIX)
+    return rest.substringBefore(':', "").takeIf { it.isNotBlank() }
+}
+
 fun parseServiceCategoryQuery(browseId: String, fallbackTitle: String): String {
     val rest = browseId.removePrefix(SERVICE_CATEGORY_PREFIX)
     return rest.substringAfter(':', "").ifBlank { fallbackTitle }
@@ -59,6 +65,17 @@ constructor(
     val covers = MoodCoverCache.covers
 
     private val gate = Semaphore(3)
+    private val selectedSourceOverride = MutableStateFlow<Pair<Boolean, String?>>(false to null)
+    private val cachedBySource = java.util.concurrent.ConcurrentHashMap<String, List<MoodAndGenres>>()
+
+    fun setSelectedSource(sourceId: String?) {
+        val clean = sourceId?.trim()?.takeIf { it.isNotEmpty() }
+        val next = true to clean
+        if (selectedSourceOverride.value == next) return
+        val cacheKey = clean ?: "youtube"
+        moodAndGenres.value = cachedBySource[cacheKey]
+        selectedSourceOverride.value = next
+    }
 
     init {
         val providerPrefFlow = context.dataStore.data
@@ -68,14 +85,26 @@ constructor(
         viewModelScope.launch(Dispatchers.IO) {
             combine(
                 providerPrefFlow,
+                selectedSourceOverride,
                 ServiceIntegrationBackend.stateVersion,
                 CatalogBackend.isAvailable,
-            ) { pref, ver, avail -> Triple(pref, ver, avail) }
-                .collectLatest { (_, _, catalogAvailable) ->
-                    val activeMod = ServiceHomeProvider.activeModule(context)
+            ) { pref, override, ver, avail -> Quad(pref, override, ver, avail) }
+                .collectLatest { (_, override, _, catalogAvailable) ->
+                    val (hasOverride, overrideId) = override
+                    val activeMod = if (hasOverride) {
+                        overrideId?.let { ServiceIntegrationBackend.module(it) }
+                    } else {
+                        ServiceHomeProvider.activeModule(context)
+                    }
+                    val cacheKey = activeMod?.serviceId ?: "youtube"
+
                     if (activeMod != null) {
+                        cachedBySource[cacheKey]?.let { cached ->
+                            moodAndGenres.value = cached
+                            return@collectLatest
+                        }
                         val rawCategories = runCatching { activeMod.categories() }.getOrDefault(emptyList())
-                        if (rawCategories.isNotEmpty()) {
+                        val built = if (rawCategories.isNotEmpty()) {
                             val grouped = LinkedHashMap<String, MutableList<MoodAndGenres.Item>>()
                             rawCategories.forEachIndexed { idx, cat ->
                                 val sectionTitle = cat.subtitle?.takeIf { it.isNotBlank() } ?: "${activeMod.info.name} Categories"
@@ -92,12 +121,14 @@ constructor(
                                     MoodCoverCache.covers[coverKey(browseId, null)] = listOf(art)
                                 }
                             }
-                            moodAndGenres.value = grouped.map { (title, items) ->
+                            grouped.map { (title, items) ->
                                 MoodAndGenres(title = title, items = items)
                             }
                         } else {
-                            moodAndGenres.value = emptyList()
+                            emptyList()
                         }
+                        if (built.isNotEmpty()) cachedBySource[cacheKey] = built
+                        moodAndGenres.value = built
                         return@collectLatest
                     }
 
@@ -106,9 +137,15 @@ constructor(
                         return@collectLatest
                     }
 
+                    cachedBySource[cacheKey]?.let { cached ->
+                        moodAndGenres.value = cached
+                        return@collectLatest
+                    }
+
                     CatalogBackend
                         .moodAndGenres()
                         .onSuccess {
+                            if (it.isNotEmpty()) cachedBySource[cacheKey] = it
                             moodAndGenres.value = it
                         }.onFailure {
                             reportException(it)
@@ -116,6 +153,8 @@ constructor(
                 }
         }
     }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     fun requestCovers(browseId: String, params: String?) {
         val key = coverKey(browseId, params)

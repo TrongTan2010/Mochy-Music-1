@@ -5,6 +5,7 @@ import com.mochyy.mochymusic.module.CatalogTrack
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.IntegrationCapability
+import com.mochyy.mochymusic.module.IntegrationCategory
 import com.mochyy.mochymusic.module.IntegrationSearchResult
 import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.LyricsModule
@@ -153,6 +154,19 @@ class NhacCuaTuiModule : SourceModule, LyricsModule, MetadataModule, ServiceInte
             },
         )
     }
+
+    override suspend fun categories(): List<IntegrationCategory> = listOf(
+        IntegrationCategory("vpop", "V-Pop Thịnh hành", "Khám phá NhacCuaTui", 0xFF00B8D4, query = "nhac tre hot"),
+        IntegrationCategory("ballad", "Ballad Việt", "Khám phá NhacCuaTui", 0xFF3949AB, query = "ballad viet"),
+        IntegrationCategory("remix", "Remix & Vinahouse", "Khám phá NhacCuaTui", 0xFFFF5500, query = "remix viet"),
+        IntegrationCategory("rapviet", "Rap Việt", "Khám phá NhacCuaTui", 0xFFE65100, query = "rap viet"),
+        IntegrationCategory("bolero", "Trữ tình & Bolero", "Khám phá NhacCuaTui", 0xFF8E24AA, query = "bolero tru tinh"),
+        IntegrationCategory("acoustic", "Indie & Acoustic", "Khám phá NhacCuaTui", 0xFF2E7D32, query = "indie acoustic viet"),
+        IntegrationCategory("usuk", "US-UK Pop", "Nhạc Quốc tế", 0xFFC2185B, query = "us uk hit"),
+        IntegrationCategory("kpop", "K-Pop", "Nhạc Quốc tế", 0xFFD81B60, query = "kpop"),
+        IntegrationCategory("cpop", "Nhạc Hoa (C-Pop)", "Nhạc Quốc tế", 0xFFE53935, query = "nhac hoa"),
+        IntegrationCategory("lofi", "Lo-Fi & Chill", "Nhạc Quốc tế", 0xFF00838F, query = "lofi chill"),
+    )
 
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
         diagnose(track, picks) {}
