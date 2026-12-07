@@ -71,7 +71,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
     override val info = ModuleInfo(
         id = Id,
         name = "Spotify",
-        version = "2.2.0",
+        version = "2.2.1",
         description = "Full Spotify client module: Widevine audio streaming, Search, Made For You recommendations, Top Stats, playlists, albums, history, links, and Canvas",
     )
 
@@ -247,7 +247,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                     anonymousTokens.remove(tok)
                     accessToken = tok
                     host.storage.set(KeyExpired, null)
-                    if (anon == false) tokenVerified = true
+                    if (anon != true) tokenVerified = true
                 }
             }
             HeaderWebPlayerQuery -> {
@@ -265,9 +265,10 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                 }
             }
         }
-        // Only finish sign-in once a confirmed non-anonymous user token (isAnonymous == false) is captured;
-        // never close the WebView early on an unverified Authorization header that may still be anonymous.
-        return tokenVerified && accessToken != null
+        // Finish sign-in once a confirmed non-anonymous user token is captured, OR when
+        // sp_dc + live bearer + live client-token have all arrived from open.spotify.com.
+        return (tokenVerified && accessToken != null) ||
+            (spDc != null && accessToken != null && !clientToken.isNullOrBlank())
     }
 
     override suspend fun verifyAccount(): AccountState {

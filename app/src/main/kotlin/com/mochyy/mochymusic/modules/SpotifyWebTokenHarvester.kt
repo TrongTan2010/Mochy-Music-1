@@ -172,38 +172,12 @@ object SpotifyWebTokenHarvester {
             SPOTIFY_STORAGE_ORIGINS.forEach { storage.deleteOrigin(it) }
         }
 
-        val bridge = object {
-            @JavascriptInterface
-            fun onTokenPayload(raw: String?) {
-                if (raw.isNullOrBlank()) return
-                val url = activePageUrl.get()
-                if (url != null && !isAllowedSpotifyUrl(url)) return
-                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
-                val anon = if (obj.has("isAnonymous")) obj.optBoolean("isAnonymous", false) else false
-                if (anon) return
-                val tok = obj.optString("accessToken").trim()
-                if (tok.length < 20) return
-                val cid = obj.optString("clientId").trim().takeIf { it.isNotEmpty() }
-                val exp = obj.optLong("accessTokenExpirationTimestampMs", 0L)
-                    .takeIf { it > System.currentTimeMillis() + 60_000L }
-                    ?: (System.currentTimeMillis() + DEFAULT_TOKEN_TTL_MS)
-                deferred.complete(
-                    HarvestedSpotifyToken(
-                        accessToken = tok,
-                        clientId = cid,
-                        clientVersion = capturedClientVersion.get(),
-                        clientToken = capturedClientToken.get(),
-                        expiresAtMs = exp,
-                    ),
-                )
-            }
-
-            @JavascriptInterface
-            fun onClientMeta(clientVersion: String?, clientToken: String?) {
-                clientVersion?.trim()?.takeIf { it.isNotEmpty() }?.let { capturedClientVersion.set(it) }
-                clientToken?.trim()?.takeIf { it.isNotEmpty() }?.let { capturedClientToken.set(it) }
-            }
-        }
+        val bridge = HarvesterBridge(
+            deferred = deferred,
+            capturedClientToken = capturedClientToken,
+            capturedClientVersion = capturedClientVersion,
+            activePageUrl = activePageUrl,
+        )
 
         var webView: WebView? = null
         return try {
@@ -215,6 +189,18 @@ object SpotifyWebTokenHarvester {
                 settings.userAgentString = DESKTOP_USER_AGENT
                 cm.setAcceptThirdPartyCookies(this, true)
                 addJavascriptInterface(bridge, BRIDGE_NAME)
+
+                webChromeClient = object : android.webkit.WebChromeClient() {
+                    override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+                        val origin = request.origin?.toString()
+                        val protectedMedia = arrayOf(android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
+                        if (isAllowedSpotifyUrl(origin) && request.resources.any { it == android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }) {
+                            request.grant(protectedMedia)
+                        } else {
+                            request.deny()
+                        }
+                    }
+                }
 
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     runCatching {
@@ -262,6 +248,45 @@ object SpotifyWebTokenHarvester {
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
         return host == "spotify.com" || host.endsWith(".spotify.com") || host == "scdn.co" || host.endsWith(".scdn.co")
+    }
+
+    @androidx.annotation.Keep
+    private class HarvesterBridge(
+        private val deferred: CompletableDeferred<HarvestedSpotifyToken?>,
+        private val capturedClientToken: AtomicReference<String?>,
+        private val capturedClientVersion: AtomicReference<String?>,
+        private val activePageUrl: AtomicReference<String?>,
+    ) {
+        @JavascriptInterface
+        fun onTokenPayload(raw: String?) {
+            if (raw.isNullOrBlank() || deferred.isCompleted) return
+            val url = activePageUrl.get()
+            if (url != null && !isAllowedSpotifyUrl(url)) return
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            val anon = if (obj.has("isAnonymous")) obj.optBoolean("isAnonymous", false) else false
+            if (anon) return
+            val tok = obj.optString("accessToken").trim()
+            if (tok.length < 20) return
+            val cid = obj.optString("clientId").trim().takeIf { it.isNotEmpty() }
+            val exp = obj.optLong("accessTokenExpirationTimestampMs", 0L)
+                .takeIf { it > System.currentTimeMillis() + 60_000L }
+                ?: (System.currentTimeMillis() + DEFAULT_TOKEN_TTL_MS)
+            deferred.complete(
+                HarvestedSpotifyToken(
+                    accessToken = tok,
+                    clientId = cid,
+                    clientVersion = capturedClientVersion.get(),
+                    clientToken = capturedClientToken.get(),
+                    expiresAtMs = exp,
+                ),
+            )
+        }
+
+        @JavascriptInterface
+        fun onClientMeta(clientVersion: String?, clientToken: String?) {
+            clientVersion?.trim()?.takeIf { it.isNotEmpty() }?.let { capturedClientVersion.set(it) }
+            clientToken?.trim()?.takeIf { it.isNotEmpty() }?.let { capturedClientToken.set(it) }
+        }
     }
 
     private val HARVEST_HOOK_JS = """

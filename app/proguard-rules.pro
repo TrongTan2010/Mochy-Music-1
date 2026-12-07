@@ -5,7 +5,13 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# WEB_REMIX Streaming - WebView JavaScript interfaces
+# WEB_REMIX Streaming & Sign-In WebView JavaScript interfaces
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.mochyy.mochymusic.ui.screens.settings.importsync.CaptureBridge { *; }
+-keep class com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester$* { *; }
 -keepclassmembers class com.mochyy.mochymusic.utils.sabr.EjsNTransformSolver$SolverWebView {
     @android.webkit.JavascriptInterface public *;
 }

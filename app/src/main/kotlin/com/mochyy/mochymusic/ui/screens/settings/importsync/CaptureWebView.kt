@@ -226,6 +226,7 @@ private val HOOK_JS = """
 """.trimIndent()
 
 // callback must not be named like the method or kotlin calls the method itself and overflows the stack
+@androidx.annotation.Keep
 private class CaptureBridge(private val report: (String, String, String) -> Unit) {
     @JavascriptInterface
     fun onHeader(name: String?, value: String?, url: String?) {
