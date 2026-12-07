@@ -122,6 +122,8 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
         }
         var postSignInFirstSeenAtMs by remember { mutableLongStateOf(0L) }
         var lastDesktopRedirectAtMs by remember { mutableLongStateOf(0L) }
+        var spotifyCookieFirstSeenAtMs by remember { mutableLongStateOf(0L) }
+        var spotifyHarvestTriggered by remember { androidx.compose.runtime.mutableStateOf(false) }
         DisposableEffect(Unit) {
             viewModel.resetSignIn()
             onDispose { }
@@ -198,8 +200,23 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
                     }
                 }
                 if (id == ServiceIds.SPOTIFY) {
-                    spotifySignedInCookie()?.let { spDc ->
+                    val spDc = spotifySignedInCookie()
+                    val currentUrl = view.url
+                    if (spDc != null) {
                         viewModel.onSignInHeader(id, ServiceHeaders.SPOTIFY_COOKIE, spDc, "https://open.spotify.com/", finish)
+                        val isPostLogin = com.mochyy.mochymusic.ui.screens.settings.importsync.isSpotifyPostLoginUrl(currentUrl)
+                        if (isPostLogin) {
+                            val now = System.currentTimeMillis()
+                            if (spotifyCookieFirstSeenAtMs == 0L) spotifyCookieFirstSeenAtMs = now
+                            if (!spotifyHarvestTriggered && now - spotifyCookieFirstSeenAtMs >= 3500L) {
+                                spotifyHarvestTriggered = true
+                                viewModel.harvestSpotifyFromCookie(spDc, finish)
+                            }
+                        } else {
+                            spotifyCookieFirstSeenAtMs = 0L
+                        }
+                    } else {
+                        spotifyCookieFirstSeenAtMs = 0L
                     }
                 }
             },

@@ -1,8 +1,8 @@
 {
   "packId": "com.mochyy.pack.spotify",
   "name": "Spotify",
-  "version": "2.1.0",
-  "versionCode": 3,
+  "version": "2.2.0",
+  "versionCode": 4,
   "description": "Standalone Spotify client module: Widevine audio streaming (AAC 256/128), Search, Made For You & custom recommendations, Top Stats, playlists, saved albums, all-time history sync, Spotify links, and Canvas.",
   "author": "Mochy",
   "moduleApiVersion": 4,

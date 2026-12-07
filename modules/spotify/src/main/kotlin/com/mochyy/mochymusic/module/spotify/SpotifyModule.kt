@@ -71,7 +71,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
     override val info = ModuleInfo(
         id = Id,
         name = "Spotify",
-        version = "2.1.0",
+        version = "2.2.0",
         description = "Full Spotify client module: Widevine audio streaming, Search, Made For You recommendations, Top Stats, playlists, albums, history, links, and Canvas",
     )
 
@@ -138,6 +138,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
     @Volatile private var cachedAnonToken: String? = null
     @Volatile private var cachedAnonExpiryMs: Long = 0L
     @Volatile private var cachedLicenseUrl: String? = null
+    @Volatile private var cachedDeviceId: String? = null
 
     @Serializable
     internal data class SavedQuery(
@@ -151,6 +152,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
     override fun attach(host: ModuleHost) {
         this.host = host
         loadSavedQueries()
+        seedDefaultQueries()
     }
 
     // ---- persisted encrypted credentials -------------------------------------------------------
@@ -212,8 +214,11 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                 if (!trimmed.startsWith("Bearer ", ignoreCase = true)) return false
                 val token = trimmed.substring(7).trim()
                 if (token.length < 20 || token in anonymousTokens) return false
-                accessToken = token
-                host.storage.set(KeyExpired, null)
+                // Only overwrite if we don't already hold a confirmed non-anonymous user token
+                if (!tokenVerified || accessToken == null) {
+                    accessToken = token
+                    host.storage.set(KeyExpired, null)
+                }
             }
             "client-token" -> if (trimmed.isNotBlank()) clientToken = trimmed
             "app-platform" -> if (trimmed.isNotBlank()) appPlatform = trimmed
@@ -233,7 +238,10 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                 if (tok != null) {
                     if (anon == true) {
                         anonymousTokens += tok
-                        if (accessToken == tok) accessToken = null
+                        if (accessToken == tok) {
+                            accessToken = null
+                            tokenVerified = false
+                        }
                         return false
                     }
                     anonymousTokens.remove(tok)
@@ -257,14 +265,20 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                 }
             }
         }
-        return (tokenVerified && accessToken != null) || (spDc != null && accessToken != null)
+        // Only finish sign-in once a confirmed non-anonymous user token (isAnonymous == false) is captured;
+        // never close the WebView early on an unverified Authorization header that may still be anonymous.
+        return tokenVerified && accessToken != null
     }
 
     override suspend fun verifyAccount(): AccountState {
         if (accessToken == null && spDc == null) return AccountState.SignedOut
         if (accessToken == null) refreshAccessTokenFromCookie()
+        seedDefaultQueries()
 
-        var me = webApiGet("$ApiBase/me", retryRefresh = true)
+        // Ensure client-token is available before calling Web API or Pathfinder
+        ensureClientToken()
+
+        val me = webApiGet("$ApiBase/me", retryRefresh = true)
         if (me != null && me.ok) {
             val obj = parseObj(me.text)
             val id = obj?.str("id")
@@ -279,7 +293,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
             }
         }
 
-        // fallback: Pathfinder profileAttributes when Web API /me is restricted on web tokens
+        // fallback 1: Pathfinder profileAttributes when Web API /me is restricted on web tokens
         val pfProfile = queryPathfinderProfile()
         if (pfProfile != null) {
             saveProfile(
@@ -293,17 +307,25 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
             return AccountState.SignedIn(formatAccountLabel(pfProfile.displayName ?: "Spotify", pfProfile.region, pfProfile.planLabel))
         }
 
-        // final check: try Pathfinder libraryV* to verify session is genuinely signed in
+        // fallback 2: Pathfinder libraryV* to verify session is genuinely signed in
         val libQuery = bestLibraryQuery()
         if (libQuery != null) {
             val page = runPathfinder(libQuery, defaultLibraryVariables(offset = 0, limit = 1))
             if (page?.path("data", "me") is JsonObject) {
-                val label = host.storage.get(KeyAccountLabel) ?: "Signed in"
+                val label = host.storage.get(KeyAccountLabel) ?: "Spotify"
                 host.storage.set(KeyAccountLabel, label)
                 host.storage.set(KeyExpired, null)
                 tokenVerified = true
                 return AccountState.SignedIn(label)
             }
+        }
+
+        // Web Player tokens are sometimes restricted on /v1/me (403) while still working for Pathfinder/search.
+        // Only mark expired if we do NOT have a confirmed non-anonymous token or /v1/me explicitly returned 401.
+        if (tokenVerified && accessToken != null && me?.code != 401) {
+            val label = host.storage.get(KeyAccountLabel) ?: "Spotify"
+            host.storage.set(KeyExpired, null)
+            return AccountState.SignedIn(label)
         }
 
         if (me?.code == 401 || me?.code == 403) {
@@ -321,9 +343,11 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
         AllStorageKeys.forEach { host.storage.set(it, null) }
         anonymousTokens.clear()
         pathfinderQueries.clear()
+        seedDefaultQueries()
         matchCache.clear()
         missCache.clear()
         cachedLicenseUrl = null
+        cachedDeviceId = null
     }
 
     override fun trimMemory() {
@@ -358,13 +382,30 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
             ?: host.storage.get(KeyProfileRegion)?.takeIf { it.length == 2 }?.uppercase()
             ?: "US"
 
-        report(DiagnosticStep("Search", null, "Searching Spotify ($market) for \"${track.title}\"…"))
-        val matched = matchCatalogTrack(track, market)
+        val directId = track.videoId
+            ?.takeIf { it.startsWith("svc:spotify:") }
+            ?.removePrefix("svc:spotify:")
+            ?.trim()
+            ?.takeIf { it.length == 22 && it.all(Char::isLetterOrDigit) }
+
+        val matched = if (directId != null) {
+            CatalogTrack(
+                id = directId,
+                title = track.title.ifBlank { directId },
+                artist = track.artists.joinToString(", "),
+                album = track.album,
+                durationMs = track.durationMs,
+                isrc = track.isrc,
+            )
+        } else {
+            report(DiagnosticStep("Search", null, "Searching Spotify ($market) for \"${track.title}\"…"))
+            matchCatalogTrack(track, market)
+        }
         if (matched == null) {
             report(DiagnosticStep("Search", false, "No matching Spotify track for \"${track.title}\""))
             return ResolveResult.NotFound("Not found on Spotify")
         }
-        val confidence = TrackMatcher.score(track, matched)
+        val confidence = if (directId != null) 1.0f else TrackMatcher.score(track, matched)
         report(DiagnosticStep("Search", true, "${matched.title} — ${matched.artist} (${(confidence * 100).toInt()}%)"))
 
         val gidHex = base62ToHexGid(matched.id)
@@ -681,6 +722,32 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
             )
         }
 
+        // 1b. Your Spotify Liked Songs (works via Pathfinder even when Web API is restricted)
+        val likedPlaylist = allPlaylists.firstOrNull { it.isLiked }
+            ?: IntegrationPlaylist(id = LikedId, name = "Liked Songs", isLiked = true)
+        val likedTracks = runCatching { playlistTracks(likedPlaylist) }.getOrDefault(emptyList())
+        if (likedTracks.isNotEmpty()) {
+            shelves += IntegrationShelf(
+                id = "spotify:liked_songs",
+                title = "Liked Songs on Spotify",
+                subtitle = "Your saved Spotify tracks",
+                kind = "tracks",
+                tracks = likedTracks.take(20),
+            )
+        }
+
+        // 1c. Your Spotify Playlists
+        val userPlaylists = allPlaylists.filter { !it.isLiked && !it.isLibrary && !isMadeForYouPlaylist(it) }
+        if (userPlaylists.isNotEmpty()) {
+            shelves += IntegrationShelf(
+                id = "spotify:your_playlists",
+                title = "Your Spotify Playlists",
+                subtitle = "Playlists from your Spotify library",
+                kind = "playlists",
+                playlists = userPlaylists.take(16),
+            )
+        }
+
         // 2. Jump Back In — recently played unique tracks
         val recent = runCatching { listeningHistory(limit = 20) }.getOrDefault(emptyList())
             .map { it.track }
@@ -988,15 +1055,21 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
 
     private fun httpMutateWithToken(url: String, method: String, token: String, body: String?): HttpResponse =
         runCatching {
+            val ct = ensureClientToken()
             host.http(
                 HttpRequest(
                     url = url,
                     method = method,
-                    headers = mapOf(
-                        "Authorization" to "Bearer $token",
-                        "Accept" to "application/json",
-                        "User-Agent" to DesktopUserAgent,
-                    ),
+                    headers = buildMap {
+                        put("Authorization", "Bearer $token")
+                        put("Accept", "application/json")
+                        put("User-Agent", DesktopUserAgent)
+                        put("Origin", "https://open.spotify.com")
+                        put("Referer", "https://open.spotify.com/")
+                        put("app-platform", appPlatform ?: "WebPlayer")
+                        ct?.let { put("Client-Token", it) }
+                        appVersion?.let { put("spotify-app-version", it) }
+                    },
                     body = body?.toByteArray(Charsets.UTF_8),
                     contentType = if (body != null) "application/json" else null,
                 ),
@@ -1778,6 +1851,7 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
         clientToken?.takeIf { it.isNotBlank() }?.let { return it }
         val cid = clientId ?: return null
         val ver = clientVersion ?: fetchClientVersion() ?: return null
+        val devId = cachedDeviceId ?: UUID.randomUUID().toString().also { cachedDeviceId = it }
         val body = buildJsonObject {
             putJsonObject("client_data") {
                 put("client_version", ver)
@@ -1787,11 +1861,11 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
                     put("device_model", "unknown")
                     put("os", "windows")
                     put("os_version", "NT 10.0")
-                    put("device_id", UUID.randomUUID().toString())
+                    put("device_id", devId)
                     put("device_type", "computer")
                 }
             }
-        }.toString().toByteArray()
+        }.toString().toByteArray(Charsets.UTF_8)
         val resp = runCatching {
             host.http(
                 HttpRequest(
@@ -1814,6 +1888,9 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
         val resp = runCatching {
             host.http(HttpRequest("https://open.spotify.com/", headers = mapOf("User-Agent" to DesktopUserAgent)))
         }.getOrNull() ?: return null
+        resp.header("set-cookie")?.let { sc ->
+            Regex("""sp_t=([^;]+)""").find(sc)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }?.let { cachedDeviceId = it }
+        }
         val raw = AppServerConfigRegex.find(resp.text)?.groupValues?.get(1)?.trim() ?: return null
         val decoded = runCatching { String(Base64.getDecoder().decode(raw), Charsets.UTF_8) }.getOrNull() ?: return null
         return parseObj(decoded)?.str("clientVersion")?.takeIf { it.isNotBlank() }?.also { clientVersion = it }
@@ -1836,14 +1913,20 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
 
     private fun httpGetWithToken(url: String, token: String): HttpResponse =
         runCatching {
+            val ct = ensureClientToken()
             host.http(
                 HttpRequest(
                     url = url,
-                    headers = mapOf(
-                        "Authorization" to "Bearer $token",
-                        "Accept" to "application/json",
-                        "User-Agent" to DesktopUserAgent,
-                    ),
+                    headers = buildMap {
+                        put("Authorization", "Bearer $token")
+                        put("Accept", "application/json")
+                        put("User-Agent", DesktopUserAgent)
+                        put("Origin", "https://open.spotify.com")
+                        put("Referer", "https://open.spotify.com/")
+                        put("app-platform", appPlatform ?: "WebPlayer")
+                        ct?.let { put("Client-Token", it) }
+                        appVersion?.let { put("spotify-app-version", it) }
+                    },
                 ),
             )
         }.getOrElse { HttpResponse(599, ByteArray(0)) }
@@ -2130,6 +2213,28 @@ class SpotifyModule : SourceModule, ServiceIntegrationModule {
         runCatching {
             json.decodeFromString<List<SavedQuery>>(raw).forEach { pathfinderQueries[it.name] = it }
         }
+    }
+
+    /** Seeds known working Spotify Pathfinder persisted query hashes when not yet captured live from the web player. */
+    private fun seedDefaultQueries() {
+        val defaults = listOf(
+            SavedQuery(
+                name = "libraryV3",
+                hash = "973e511ca44261fda7eebac8b653155e7caee3675abb4fb110cc1b8c78b091c3",
+                guessed = true,
+            ),
+            SavedQuery(
+                name = "fetchPlaylist",
+                hash = "346811f856fb0b7e4f6c59f8ebea78dd081c6e2fb01b77c954b26259d5fc6763",
+                guessed = true,
+            ),
+            SavedQuery(
+                name = "fetchLibraryTracks",
+                hash = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240",
+                guessed = true,
+            ),
+        )
+        defaults.forEach { q -> pathfinderQueries.putIfAbsent(q.name, q) }
     }
 
     private fun persistSavedQueries() {

@@ -5985,12 +5985,17 @@ class MusicService :
             val rest = mediaId.removePrefix("svc:")
             val sep = rest.indexOf(':')
             val serviceId = if (sep > 0) rest.substring(0, sep) else ""
+            val query = trackQueryOf(mediaId)?.copy(videoId = mediaId)
+                ?: com.mochyy.mochymusic.module.TrackQuery(title = "", artists = emptyList(), videoId = mediaId)
             val mod = serviceId.takeIf { it.isNotBlank() }?.let {
                 sourceModules.module(it) as? com.mochyy.mochymusic.module.SourceModule
             }
             if (mod != null) {
-                val query = trackQueryOf(mediaId)?.copy(videoId = mediaId)
-                    ?: com.mochyy.mochymusic.module.TrackQuery(title = "", artists = emptyList(), videoId = mediaId)
+                if (serviceId == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY) {
+                    runCatching {
+                        com.mochyy.mochymusic.backend.ServiceIntegrationBackend.ensureFreshSessionIfNeeded(serviceId)
+                    }
+                }
                 val resolved = withContext(Dispatchers.IO) {
                     runCatching {
                         mod.resolve(
@@ -5999,17 +6004,63 @@ class MusicService :
                         )
                     }.getOrNull()
                 }
-                when (resolved) {
-                    is com.mochyy.mochymusic.module.ResolveResult.Found -> {
-                        val safe = com.mochyy.mochymusic.modules.security.ModuleUrlGuard.sanitizeStream(resolved.stream)
-                        if (safe != null) return moduleStream(mediaId, mod, safe)
+                if (resolved is com.mochyy.mochymusic.module.ResolveResult.Found) {
+                    val safe = com.mochyy.mochymusic.modules.security.ModuleUrlGuard.sanitizeStream(resolved.stream)
+                    if (safe != null) return moduleStream(mediaId, mod, safe)
+                }
+
+                // Fallback (BitChord-style): if direct DRM/module streaming isn't available (e.g. Spotify Free),
+                // match title + artist on YouTube Music so tracks from Spotify/other packs still play seamlessly.
+                val youTubeId = com.mochyy.mochymusic.modules.SourceModules.YouTubeId
+                if (sourceModules.isUsable(youTubeId) && query.title.isNotBlank()) {
+                    val ytFallback = withContext(Dispatchers.IO) {
+                        val searchQuery = "${query.title} ${query.artists.firstOrNull().orEmpty()}".trim()
+                        val candidates = runCatching {
+                            CatalogBackend.search(
+                                searchQuery,
+                                com.mochyy.mochymusic.module.catalog.SearchFilter.FILTER_SONG,
+                            ).getOrNull()?.items.orEmpty().filterIsInstance<com.mochyy.mochymusic.module.catalog.SongItem>()
+                        }.getOrDefault(emptyList())
+                        val best = candidates.firstOrNull { item ->
+                            val ytId = item.id
+                            ytId.isNotBlank() && !ytId.startsWith("svc:") && !ytId.startsWith("SC_")
+                        }
+                        if (best != null) {
+                            val stream = runCatching {
+                                CatalogBackend.resolveAudioStream(
+                                    videoId = best.id,
+                                    quality = audioQuality.name,
+                                    networkMetered = connectivityManager.isActiveNetworkMetered,
+                                ).getOrNull()
+                            }.getOrNull()
+                            if (stream != null && stream.streamUrl.isNotBlank()) best.id to stream else null
+                        } else {
+                            null
+                        }
                     }
-                    is com.mochyy.mochymusic.module.ResolveResult.Unavailable -> {
-                        throw com.mochyy.mochymusic.playback.custom.NoProviderException(
-                            resolved.reason.ifBlank { "Nguồn ${mod.info.name} không thể phát bài hát này" },
+                    if (ytFallback != null) {
+                        val (matchedYtId, ytStream) = ytFallback
+                        resolvedSourceIds[mediaId] = youTubeId
+                        scope.launch(Dispatchers.IO) { recoverSong(mediaId) }
+                        notePlayingFrom(
+                            mediaId,
+                            PlayingFrom(youTubeId, "YouTube Music", formatYouTubeQuality(ytStream), matchedYtId),
+                        )
+                        Timber.tag("StreamFetch").i("$mediaId (${mod.info.name}) matched on YouTube Music -> $matchedYtId")
+                        return com.mochyy.mochymusic.playback.custom.CustomStreamResult(
+                            streamUrl = ytStream.streamUrl,
+                            isHls = false,
+                            isDash = false,
+                            source = "YouTube Music",
+                            cacheKey = "${ModuleCacheKeyPrefix}ytmatch|$mediaId",
                         )
                     }
-                    else -> Unit
+                }
+
+                if (resolved is com.mochyy.mochymusic.module.ResolveResult.Unavailable) {
+                    throw com.mochyy.mochymusic.playback.custom.NoProviderException(
+                        resolved.reason.ifBlank { "Nguồn ${mod.info.name} không thể phát bài hát này" },
+                    )
                 }
                 throw com.mochyy.mochymusic.playback.custom.NoProviderException(
                     "Không lấy được luồng phát từ ${mod.info.name}",

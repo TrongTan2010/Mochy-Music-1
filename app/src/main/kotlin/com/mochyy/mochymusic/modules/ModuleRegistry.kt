@@ -469,6 +469,7 @@ class ModuleRegistry @Inject constructor(
             },
         )
         ModuleMetadata.sources = activeEntries.filter { it.adds(ModuleFeature.Metadata) }.mapNotNull { it.module as? MetadataModule }
+        ServiceIntegrationBackend.bindContext(context)
         ServiceIntegrationBackend.setModules(
             list.mapNotNull { entry ->
                 when (val m = entry.module) {

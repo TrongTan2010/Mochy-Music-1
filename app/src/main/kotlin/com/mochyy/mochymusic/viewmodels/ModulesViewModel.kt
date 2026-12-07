@@ -208,6 +208,9 @@ class ModulesViewModel @Inject constructor(
     }
 
     fun signOut(id: String) {
+        if (id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY) {
+            com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.invalidate()
+        }
         registry.module(id)?.signOut()
         modules.setEnabled(id, false)
         com.mochyy.mochymusic.backend.ServiceIntegrationBackend.notifyAccountChanged()
@@ -218,7 +221,17 @@ class ModulesViewModel @Inject constructor(
         if (_checking.value) return
         _checking.value = true
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { registry.module(id)?.verifyAccount() } }
+            val module = registry.module(id)
+            if (id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY && module != null) {
+                runCatching {
+                    com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.ensureFreshSession(
+                        context = context,
+                        module = module,
+                        force = true,
+                    )
+                }
+            }
+            withContext(Dispatchers.IO) { runCatching { module?.verifyAccount() } }
             modules.refresh()
             com.mochyy.mochymusic.backend.ServiceIntegrationBackend.notifyAccountChanged()
             _checking.value = false
@@ -349,6 +362,51 @@ class ModulesViewModel @Inject constructor(
 
     fun resetSignIn() {
         signedIn.set(false)
+    }
+
+    /**
+     * Backup offscreen WebView harvest when the user already completed login and obtained sp_dc,
+     * ensuring a genuine non-anonymous Spotify Web Player token is minted even if the visible
+     * sign-in page skipped /api/token due to cached web storage.
+     */
+    fun harvestSpotifyFromCookie(spDc: String, onDone: (AccountState) -> Unit) {
+        val id = com.mochyy.mochymusic.module.ServiceIds.SPOTIFY
+        val module = registry.module(id) ?: return
+        if (signedIn.get()) return
+        viewModelScope.launch {
+            val harvested = com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.harvest(context, spDc, force = true)
+                ?: return@launch
+            if (!signedIn.compareAndSet(false, true)) return@launch
+            com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.pushToModule(module, spDc, harvested)
+            val state = withContext(Dispatchers.IO) { runCatching { module.verifyAccount() }.getOrNull() }
+                ?: module.accountState()
+            if (state is AccountState.SignedIn) modules.setEnabled(id, true) else modules.refresh()
+            com.mochyy.mochymusic.backend.ServiceIntegrationBackend.notifyAccountChanged()
+            onDone(state)
+        }
+    }
+
+    /** Connects Spotify directly from a pasted sp_dc cookie using the offscreen WebView token harvester. */
+    suspend fun connectSpotifyWithSpDc(rawSpDc: String): AccountState {
+        val id = com.mochyy.mochymusic.module.ServiceIds.SPOTIFY
+        val module = registry.module(id) ?: return AccountState.Expired("Gói Spotify chưa được cài đặt.")
+        val clean = rawSpDc.trim().removePrefix("sp_dc=").substringBefore(';').trim()
+        if (clean.length < 16) return AccountState.Expired("Cookie sp_dc không hợp lệ.")
+        val harvested = com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.harvest(context, clean, force = true)
+            ?: return AccountState.Expired("Không lấy được phiên Spotify từ cookie sp_dc này. Hãy kiểm tra lại cookie còn hạn.")
+        com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.pushToModule(module, clean, harvested)
+        val state = withContext(Dispatchers.IO) {
+            runCatching { module.verifyAccount() }.getOrElse { e ->
+                AccountState.Expired(e.message ?: "Không xác minh được tài khoản Spotify.")
+            }
+        }
+        if (state is AccountState.SignedIn) {
+            modules.setEnabled(id, true)
+        } else {
+            modules.refresh()
+        }
+        com.mochyy.mochymusic.backend.ServiceIntegrationBackend.notifyAccountChanged()
+        return state
     }
 
     /** submits Navidrome / OpenSubsonic server credentials through the module bridge and verifies /rest/ping.view */
