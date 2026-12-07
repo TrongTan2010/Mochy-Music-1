@@ -14,7 +14,6 @@ import com.mochyy.mochymusic.module.SourceStream
 import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.TrackQuery
 import com.mochyy.mochymusic.module.monochrome.MonochromeModule
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
 import com.mochyy.mochymusic.modules.security.ModuleUrlGuard
 import com.mochyy.mochymusic.utils.DataSaver
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -263,6 +262,6 @@ class SourceModules @Inject constructor(
         /** youtube music in the provider order: not a module, and needs no account */
         const val YouTubeId = "youtube"
         // modules added later (jiosaavn, link modules) aren't listed: refresh slots them in just ahead of youtube, where they get asked
-        private val KnownOrder = listOf(MonochromeModule.Id, ServiceIds.NAVIDROME, ServiceIds.APPLE_MUSIC, ServiceIds.SPOTIFY, YouTubeId, SoundCloudModule.Id)
+        private val KnownOrder = listOf(MonochromeModule.Id, ServiceIds.NAVIDROME, ServiceIds.APPLE_MUSIC, ServiceIds.SPOTIFY, ServiceIds.SOUNDCLOUD, YouTubeId)
     }
 }

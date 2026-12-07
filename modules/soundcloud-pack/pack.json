@@ -1,0 +1,22 @@
+{
+  "packId": "com.mochyy.pack.soundcloud",
+  "name": "SoundCloud",
+  "version": "1.0.0",
+  "versionCode": 1,
+  "description": "Standalone SoundCloud module pack: MP3 Progressive & HLS Opus 48 kHz streaming, Search, Discover shelves, Liked tracks & playlists sync, track metadata & stats, and SoundCloud link resolution.",
+  "author": "TrongTan2010",
+  "moduleApiVersion": 4,
+  "providers": [
+    {
+      "id": "soundcloud",
+      "name": "SoundCloud",
+      "displayName": "SoundCloud",
+      "description": "Phát nhạc SoundCloud (MP3 / HLS Opus), tìm kiếm, khám phá, thông tin bài hát, sao chép link và đồng bộ tài khoản",
+      "entryClass": "com.mochyy.mochymusic.module.soundcloud.SoundCloudModule",
+      "capabilities": ["audio", "metadata", "search", "playlist", "account_sync", "integration"],
+      "defaultPriority": 65,
+      "requiresAccount": false,
+      "enabledByDefault": true
+    }
+  ]
+}

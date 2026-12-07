@@ -44,7 +44,6 @@ import com.mochyy.mochymusic.module.ServiceIntegrationModule
 import com.mochyy.mochymusic.module.bridge.BridgedModule
 import com.mochyy.mochymusic.module.jiosaavn.JioSaavnModule
 import com.mochyy.mochymusic.module.monochrome.MonochromeModule
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
 import com.mochyy.mochymusic.modules.code.CodeModules
 import com.mochyy.mochymusic.modules.code.CodeSkinModule
 import com.mochyy.mochymusic.modules.local.LocalModule
@@ -287,7 +286,7 @@ class ModuleRegistry @Inject constructor(
 
     fun isEnabled(id: String): Boolean = prefs.getBoolean(
         "enabled_$id",
-        id == SourceModules.YouTubeId || id == SoundCloudModule.Id,
+        id == SourceModules.YouTubeId,
     )
 
     fun hasAcknowledgedScriptWarning(id: String): Boolean = prefs.getBoolean("script_warn_ack_$id", false)
@@ -928,7 +927,6 @@ class ModuleRegistry @Inject constructor(
         val builtIn = listOf<MochyModule>(
             MonochromeModule(),
             JioSaavnModule(),
-            SoundCloudModule(),
         ).map { it to ModuleOrigin.BuiltIn }
         val apps = discover()
         val savedCode = savedCodeModules()
@@ -1087,7 +1085,7 @@ class ModuleRegistry @Inject constructor(
 
     companion object {
         private const val LocalNetworkKey = "local_network_"
-        private val BuiltInIds = setOf(MonochromeModule.Id, JioSaavnModule.Id, SoundCloudModule.Id)
+        private val BuiltInIds = setOf(MonochromeModule.Id, JioSaavnModule.Id)
         private const val Tag = "ModuleRegistry"
         private const val WebModulesKey = "web_modules"
         private const val LocalModulesKey = "local_modules"

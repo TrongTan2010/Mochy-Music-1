@@ -55,7 +55,7 @@ internal fun ProviderLogo(providerId: String, name: String, size: Dp) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(size).clip(SquircleShape),
         )
-        com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id -> Box(
+        com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(size).clip(SquircleShape).background(Color(0xFFFF5500)),
         ) {

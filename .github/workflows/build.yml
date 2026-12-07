@@ -78,6 +78,18 @@ jobs:
         run: |
           ./gradlew assembleUniversalFossRelease --no-configuration-cache --console=plain --warning-mode summary
 
+      - name: Build .mochypck Packs
+        run: |
+          ./gradlew \
+            :modules:spotify-pack:compileMochyPackRelease \
+            :modules:applemusic-pack:compileMochyPackRelease \
+            :modules:navidrome-pack:compileMochyPackRelease \
+            :modules:nhaccuatui-pack:compileMochyPackRelease \
+            :modules:netease-pack:compileMochyPackRelease \
+            :modules:soundcloud-pack:compileMochyPackRelease \
+            --no-configuration-cache --console=plain --warning-mode summary
+          ls -lh apk-generated/packs/*.mochypck
+
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
@@ -85,7 +97,14 @@ jobs:
           path: app/build/outputs/apk/universalFoss/release/*.apk
           retention-days: 7
 
-      - name: Publish GitHub Release APK
+      - name: Upload .mochypck Packs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-packs
+          path: apk-generated/packs/*.mochypck
+          retention-days: 7
+
+      - name: Publish GitHub Release APK & Packs
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -113,17 +132,33 @@ jobs:
           RELEASE_APK="Mochy-Music-v${VERSION_NAME}-b${VERSION_CODE}-universal-release.apk"
           cp "$APK_SRC" "$RELEASE_APK"
 
+          ASSETS=("$RELEASE_APK")
+          for pack in apk-generated/packs/*.mochypck; do
+            if [ -f "$pack" ]; then
+              ASSETS+=("$pack")
+            fi
+          done
+
           NOTES_FILE=$(mktemp)
           {
             echo "## What's Changed"
             echo ""
             git log -n 10 --pretty=format:'- %s (`%h`)'
             echo ""
+            echo ""
+            echo "## Included `.mochypck` Packs"
+            echo ""
+            for pack in apk-generated/packs/*.mochypck; do
+              if [ -f "$pack" ]; then
+                echo "- \`$(basename "$pack")\`"
+              fi
+            done
+            echo ""
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$RELEASE_APK" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
           else
-            gh release create "$TAG" "$RELEASE_APK" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+            gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
           fi

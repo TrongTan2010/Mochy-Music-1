@@ -16,7 +16,6 @@ import com.mochyy.mochymusic.module.MochyModule
 import com.mochyy.mochymusic.module.ServiceHeaders
 import com.mochyy.mochymusic.module.ServiceIds
 import com.mochyy.mochymusic.modules.security.ModuleUrlGuard
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.screens.settings.importsync.CaptureWebContent
 import com.mochyy.mochymusic.ui.screens.settings.importsync.isDesktopSite
@@ -86,8 +85,8 @@ private fun isAllowedSignInUrl(url: String, trusted: Boolean): Boolean {
 fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: ModulesViewModel, onDone: (AccountState) -> Unit) {
     val spec = module.signIn ?: return
     val id = module.info.id
-    val trusted = id == SoundCloudModule.Id ||
-        ((id == ServiceIds.APPLE_MUSIC || id == ServiceIds.SPOTIFY) && viewModel.isOfficialOrBuiltIn(id))
+    val trusted = (id == ServiceIds.APPLE_MUSIC || id == ServiceIds.SPOTIFY || id == ServiceIds.SOUNDCLOUD) &&
+        viewModel.isOfficialOrBuiltIn(id)
     if (!isAllowedSignInUrl(spec.startUrl, trusted) || spec.sessionOrigins.any { !isAllowedSignInUrl(it, trusted) }) {
         onDone(AccountState.Expired("lol nice try"))
         return
@@ -97,7 +96,7 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
         ServiceIds.SPOTIFY -> AccountService.SPOTIFY
         else -> null
     }
-    val apiHosts = if (id == SoundCloudModule.Id) setOf("soundcloud.com") else importService?.apiHosts.orEmpty()
+    val apiHosts = if (id == ServiceIds.SOUNDCLOUD) setOf("soundcloud.com") else importService?.apiHosts.orEmpty()
     showBrowserSignInSheet(
         title = { stringResource(R.string.module_sign_in_to, module.info.name) },
         icon = {
@@ -127,7 +126,7 @@ fun PopupSheetState.showModuleSignInSheet(module: MochyModule, viewModel: Module
                     onApplePageProbe = { viewModel.onApplePageProbe(id, it, finish) },
                     onCookies = { viewModel.onAppleCookies(id, it, finish) },
                 )
-                if (id == SoundCloudModule.Id) {
+                if (id == ServiceIds.SOUNDCLOUD) {
                     val cm = android.webkit.CookieManager.getInstance()
                     cm.flush()
                     val currentUrl = view.url

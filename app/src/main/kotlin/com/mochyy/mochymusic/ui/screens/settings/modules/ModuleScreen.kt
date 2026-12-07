@@ -148,6 +148,7 @@ fun ModuleScreen(navController: NavController, id: String, viewModel: ModulesVie
                     ServiceIds.APPLE_MUSIC -> AppleMusicIntegrationRoute
                     ServiceIds.SPOTIFY -> SpotifyRoute
                     ServiceIds.NAVIDROME -> NavidromeIntegrationRoute
+                    ServiceIds.SOUNDCLOUD -> com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
                     else -> null
                 }
                 if (integrationRoute != null) {

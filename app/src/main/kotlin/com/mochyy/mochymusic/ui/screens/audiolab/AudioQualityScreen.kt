@@ -146,13 +146,11 @@ fun AudioQualityScreen(navController: NavController, modules: ModulesViewModel =
             val pick = entries.firstOrNull { it.id == first }?.picks?.get(JioSaavnModule.ChoiceQuality) ?: JioSaavnModule.Option320
             Effective(if (pick == JioSaavnModule.Option96) AudioQuality.MEDIUM else AudioQuality.HIGH, "JioSaavn", "AAC $pick")
         }
-        com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id -> {
-            val pick = entries.firstOrNull { it.id == first }
-                ?.picks?.get(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.ChoiceQuality)
-                ?: com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.OptionAuto
+        ServiceIds.SOUNDCLOUD -> {
+            val pick = entries.firstOrNull { it.id == first }?.picks?.get("quality") ?: "auto"
             val label = when (pick) {
-                com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.OptionOpus -> "HLS Opus"
-                com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.OptionMp3 -> "MP3 128"
+                "opus" -> "HLS Opus"
+                "mp3" -> "MP3 128"
                 else -> "MP3 / Opus"
             }
             Effective(AudioQuality.HIGH, "SoundCloud", label)
@@ -297,6 +295,7 @@ internal fun providerLogo(id: String): Int? = when (id) {
     ServiceIds.APPLE_MUSIC -> R.drawable.provider_apple_music
     ServiceIds.SPOTIFY -> R.drawable.provider_spotify
     ServiceIds.NAVIDROME -> R.drawable.provider_navidrome
+    ServiceIds.SOUNDCLOUD -> R.drawable.integration_soundcloud
     MonochromeModule.Id -> R.drawable.provider_monochrome
     SourceModules.YouTubeId -> R.drawable.provider_youtube_music
     else -> null

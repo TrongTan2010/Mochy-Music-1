@@ -37,7 +37,6 @@ import com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.Navidrom
 import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
 import com.mochyy.mochymusic.utils.rememberPreference
-import com.mochyy.mochymusic.viewmodels.SoundCloudIntegrationViewModel
 
 const val IntegrationsRoute = "integrations_settings"
 
@@ -53,17 +52,15 @@ private val BackupBlue = Color(0xFF2F7CF6)
 @Composable
 fun IntegrationsScreen(
     navController: NavController,
-    soundCloudViewModel: SoundCloudIntegrationViewModel = hiltViewModel(),
 ) {
-    val soundCloudState by soundCloudViewModel.syncState.collectAsState()
-    LaunchedEffect(Unit) {
-        soundCloudViewModel.refresh()
-    }
     var refreshTick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshTick++ }
 
     val ytSignedIn = rememberYouTubeSignedIn()
     val ytName by rememberPreference(AccountNameKey, "")
+    val soundCloudMod = remember(refreshTick) { ServiceIntegrationBackend.module(ServiceIds.SOUNDCLOUD) }
+    val soundCloudState = remember(refreshTick) { soundCloudMod?.accountState() }
+    val soundCloudProfile = remember(refreshTick) { soundCloudMod?.profile() }
     val appleMod = remember(refreshTick) { ServiceIntegrationBackend.module(ServiceIds.APPLE_MUSIC) }
     val appleState = remember(refreshTick) { appleMod?.accountState() }
     val appleProfile = remember(refreshTick) { appleMod?.profile() }
@@ -79,6 +76,14 @@ fun IntegrationsScreen(
             ?: stringResource(R.string.integration_connected)
     } else {
         stringResource(R.string.module_youtube_desc)
+    }
+
+    val soundCloudDesc = when {
+        soundCloudMod == null -> stringResource(R.string.integration_pack_not_installed)
+        soundCloudProfile?.displayName?.isNotBlank() == true ->
+            stringResource(R.string.integration_connected_as, soundCloudProfile.handle ?: soundCloudProfile.displayName!!)
+        soundCloudState is AccountState.SignedIn -> "Đã cài gói · Sẵn sàng phát nhạc"
+        else -> "Đăng nhập & đồng bộ bài đã thích, danh sách phát"
     }
 
     val appleDesc = when {
@@ -116,11 +121,7 @@ fun IntegrationsScreen(
             )
             IntegrationRow(
                 name = "SoundCloud",
-                description = if (soundCloudState.signedIn) {
-                    soundCloudState.user?.username?.let { "Đã đăng nhập · @$it" } ?: "Đã đăng nhập SoundCloud"
-                } else {
-                    "Đăng nhập & đồng bộ bài đã thích, danh sách phát"
-                },
+                description = soundCloudDesc,
                 icon = R.drawable.integration_soundcloud,
                 iconBackground = SoundCloudOrange,
                 iconPadding = 6.dp,

@@ -87,14 +87,9 @@ fun SongDetailsSheet(
     val remoteStream = steeredNow?.stream?.takeIf { steering != null && it.songId == song.id }
     val database = LocalDatabase.current
     val context = LocalContext.current
-    val soundCloudModule = remember(playerConnection) {
-        playerConnection.service.sourceModules
-            .module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
-            as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
-    }
     // loaded here, so the card under the song and the about sheet share one lookup and the sheet opens already filled
-    val about by remember(song.id, soundCloudModule) {
-        SongAboutLoader.load(song, database, context.applicationContext, soundCloudModule)
+    val about by remember(song.id) {
+        SongAboutLoader.load(song, database, context.applicationContext)
     }.collectAsState(
         initial = SongAbout(
             artist = song.artists.joinToString(", ") { it.name },
@@ -120,7 +115,7 @@ fun SongDetailsSheet(
                     // every artist credited each in its own row, a duet or a feature lists two or three, and one with no id like a local file has no page to open so it isn't offered
                     song.artists.filter { !it.id.isNullOrBlank() }.forEach { artist ->
                         val artistId = artist.id!!
-                        val avatar by rememberArtistAvatar(artistId, soundCloudModule)
+                        val avatar by rememberArtistAvatar(artistId)
                         DetailRow(
                             title = stringResource(R.string.ps_details_view, artist.name),
                             onClick = { onOpenArtist(artistId) },
@@ -347,21 +342,20 @@ private fun DoneButton(onClick: () -> Unit) {
 /** Artist id -> photo url, for this run: the sheet asks again every time it opens. */
 private val ArtistAvatars = ConcurrentHashMap<String, String>()
 
-// the artist's own photo: library copy, SoundCloud (for SC_ARTIST_), or CatalogBackend; null until found
+// the artist's own photo: library copy or CatalogBackend; null until found
 @Composable
 private fun rememberArtistAvatar(
     artistId: String,
-    soundCloudModule: com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule? = null,
 ): State<String?> {
     val database = LocalDatabase.current
-    return produceState(initialValue = ArtistAvatars[artistId], artistId, soundCloudModule) {
+    return produceState(initialValue = ArtistAvatars[artistId], artistId) {
         if (value != null) return@produceState
         val url = withContext(Dispatchers.IO) {
             database.artist(artistId).first()?.artist?.thumbnailUrl
-                ?: if (artistId.startsWith("SC_ARTIST_")) {
-                    soundCloudModule?.fetchArtistAvatar(artistId.removePrefix("SC_ARTIST_"))
-                } else {
+                ?: if (!artistId.startsWith("SC_ARTIST_")) {
                     CatalogBackend.artist(artistId).getOrNull()?.artist?.thumbnail
+                } else {
+                    null
                 }
         }?.resize(120, 120)
         if (url != null) {

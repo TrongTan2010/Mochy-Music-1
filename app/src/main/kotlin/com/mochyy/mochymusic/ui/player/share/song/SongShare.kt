@@ -167,7 +167,10 @@ private fun SongShareDialog(
                     }
                     session.linkLoading = false
                 }
-                if (session.soundCloudLink == null && !com.mochyy.mochymusic.utils.SongLinkResolver.isLocalSong(song)) {
+                if (session.soundCloudLink == null &&
+                    !com.mochyy.mochymusic.utils.SongLinkResolver.isLocalSong(song) &&
+                    com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isInstalled(com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD)
+                ) {
                     session.soundCloudLoading = true
                     session.soundCloudLink = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.mochyy.mochymusic.utils.SongLinkResolver.resolveSoundCloudLink(song, service)

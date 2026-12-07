@@ -52,7 +52,6 @@ internal class SkinSongInfo {
     private companion object {
         val AboutOrder = listOf(
             AboutSource.Modules,
-            AboutSource.SoundCloud,
             AboutSource.Genius,
             AboutSource.Wikipedia,
             AboutSource.Musixmatch,
@@ -69,17 +68,12 @@ internal fun rememberSkinSongInfo(needed: Boolean, preview: Boolean): SkinSongIn
     val connection = LocalPlayerConnection.current ?: return null
     val database = LocalDatabase.current
     val app = LocalContext.current.applicationContext
-    val soundCloudModule = remember(connection) {
-        connection.service.sourceModules
-            .module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
-            as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
-    }
     val info = remember { SkinSongInfo() }
     val song by connection.mediaMetadata.collectAsState()
-    LaunchedEffect(song?.id, soundCloudModule) {
+    LaunchedEffect(song?.id) {
         info.about = null
         val now = song ?: return@LaunchedEffect
-        SongAboutLoader.load(now, database, app, soundCloudModule).collect { info.about = it }
+        SongAboutLoader.load(now, database, app).collect { info.about = it }
     }
     return info
 }

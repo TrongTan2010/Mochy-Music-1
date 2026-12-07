@@ -100,8 +100,6 @@ class ModulesViewModel @Inject constructor(
 
     private var testJob: Job? = null
     private val signedIn = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val soundCloudTokenAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    private val inFlightSoundCloudTokens = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // the module being updated right now, for its button's spinner
     private val _updating = MutableStateFlow<String?>(null)
@@ -336,27 +334,6 @@ class ModulesViewModel @Inject constructor(
     fun onSignInHeader(id: String, name: String, value: String, url: String, onDone: (AccountState) -> Unit) {
         val module = registry.module(id) ?: return
         if (signedIn.get()) return
-        if (module is com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule) {
-            val (token, scheme) = module.extractCandidateToken(name, value) ?: return
-            val attempts = soundCloudTokenAttempts[token] ?: 0
-            if (attempts >= 3) return
-            if (!inFlightSoundCloudTokens.add(token)) return
-            soundCloudTokenAttempts[token] = attempts + 1
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val user = runCatching { module.verifyAndSaveCandidateToken(token, scheme) }.getOrNull() ?: return@launch
-                    if (!signedIn.compareAndSet(false, true)) return@launch
-                    modules.setEnabled(id, true)
-                    modules.refresh()
-                    withContext(Dispatchers.Main) {
-                        onDone(AccountState.SignedIn("@${user.username}"))
-                    }
-                } finally {
-                    inFlightSoundCloudTokens.remove(token)
-                }
-            }
-            return
-        }
         if (!module.onSignInHeader(name, value, url)) return
         if (!signedIn.compareAndSet(false, true)) return
         viewModelScope.launch {
@@ -370,8 +347,6 @@ class ModulesViewModel @Inject constructor(
 
     fun resetSignIn() {
         signedIn.set(false)
-        soundCloudTokenAttempts.clear()
-        inFlightSoundCloudTokens.clear()
     }
 
     /** submits Navidrome / OpenSubsonic server credentials through the module bridge and verifies /rest/ping.view */

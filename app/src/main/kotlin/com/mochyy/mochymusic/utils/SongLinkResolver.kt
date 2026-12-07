@@ -3,8 +3,10 @@ package com.mochyy.mochymusic.utils
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import com.mochyy.mochymusic.backend.ServiceIntegrationBackend
+import com.mochyy.mochymusic.backend.ServiceLinkResolver
 import com.mochyy.mochymusic.models.MediaMetadata
-import com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
+import com.mochyy.mochymusic.module.ServiceIds
 import com.mochyy.mochymusic.playback.MusicService
 import com.mochyy.mochymusic.playback.PlayingFrom
 
@@ -22,7 +24,7 @@ data class ResolvedSongLink(
 
 /**
  * Smartly resolves the right shareable music link based on where the track is currently playing:
- * - SoundCloud when playing a direct `SC_` track or when the active playback provider is SoundCloud.
+ * - SoundCloud when playing a direct `SC_` track or when the active playback provider is the SoundCloud pack.
  * - YouTube Music when playing a YouTube track normally.
  * - `null` for local phone files (`LOCAL_` or `localUri != null`).
  */
@@ -34,7 +36,7 @@ object SongLinkResolver {
     /** Detects which platform is currently serving [song], or null for local files. */
     fun activeSource(song: MediaMetadata, playingFrom: PlayingFrom?): ResolvedLinkSource? {
         if (isLocalSong(song)) return null
-        return if (song.id.startsWith("SC_") || playingFrom?.providerId == SoundCloudModule.Id) {
+        return if (song.id.startsWith("SC_") || playingFrom?.providerId == ServiceIds.SOUNDCLOUD) {
             ResolvedLinkSource.SoundCloud
         } else {
             ResolvedLinkSource.YouTubeMusic
@@ -48,9 +50,10 @@ object SongLinkResolver {
         val source = activeSource(song, from) ?: return null
         return when (source) {
             ResolvedLinkSource.SoundCloud -> {
-                val scModule = service?.sourceModules?.module(SoundCloudModule.Id) as? SoundCloudModule
                 val scId = soundCloudTrackIdFor(song, from)
-                val cachedUrl = scId?.let { scModule?.cachedTrackPermalink(it) }
+                val cachedUrl = scId?.let {
+                    ServiceIntegrationBackend.module(ServiceIds.SOUNDCLOUD)?.shareUrlFor("track", it)
+                } ?: ServiceLinkResolver.cachedLink(ServiceIds.SOUNDCLOUD, song)
                 cachedUrl?.let { ResolvedSongLink(it, ResolvedLinkSource.SoundCloud) }
             }
             ResolvedLinkSource.YouTubeMusic -> ResolvedSongLink(
@@ -60,7 +63,7 @@ object SongLinkResolver {
         }
     }
 
-    /** Resolves the smart link for [song] according to its active playback source (fetches SoundCloud permalink if needed). */
+    /** Resolves the smart link for [song] according to its active playback source (fetches SoundCloud permalink via pack if needed). */
     suspend fun resolveSmartLink(song: MediaMetadata, service: MusicService?): ResolvedSongLink? {
         cachedSmartLink(song, service)?.let { return it }
         if (isLocalSong(song)) return null
@@ -72,7 +75,6 @@ object SongLinkResolver {
                 if (scUrl != null) {
                     ResolvedSongLink(scUrl, ResolvedLinkSource.SoundCloud)
                 } else if (!song.id.startsWith("SC_")) {
-                    // Fallback to YouTube Music link only when the song itself has a real YouTube ID.
                     ResolvedSongLink("https://music.youtube.com/watch?v=${song.id}", ResolvedLinkSource.YouTubeMusic)
                 } else {
                     null
@@ -85,19 +87,18 @@ object SongLinkResolver {
         }
     }
 
-    /** Resolves the SoundCloud public URL for [song] (direct by ID when available, otherwise matched on SoundCloud). */
+    /** Resolves the SoundCloud public URL for [song] through the installed SoundCloud .mochypck pack. */
     suspend fun resolveSoundCloudLink(song: MediaMetadata, service: MusicService?): String? {
         if (isLocalSong(song)) return null
-        val scModule = service?.sourceModules?.module(SoundCloudModule.Id) as? SoundCloudModule ?: return null
-        val from = service.playingFrom.value[song.id]
+        if (!ServiceIntegrationBackend.isInstalled(ServiceIds.SOUNDCLOUD)) return null
+        val from = service?.playingFrom?.value?.get(song.id)
         val scId = soundCloudTrackIdFor(song, from)
-        val artist = song.artists.firstOrNull()?.name.orEmpty()
-        return scModule.resolveTrackPermalink(
-            scTrackId = scId,
-            title = song.title,
-            artist = artist,
-            durationSec = song.duration.takeIf { it > 0 },
-        )
+        scId?.let { id ->
+            ServiceIntegrationBackend.module(ServiceIds.SOUNDCLOUD)?.shareUrlFor("track", id)
+                ?.takeIf { it.startsWith("http") }
+                ?.let { return it }
+        }
+        return ServiceLinkResolver.resolveLinkFor(ServiceIds.SOUNDCLOUD, song)
     }
 
     fun copyLinkToClipboard(context: Context, label: String, url: String): Boolean {
@@ -108,5 +109,5 @@ object SongLinkResolver {
 
     private fun soundCloudTrackIdFor(song: MediaMetadata, playingFrom: PlayingFrom?): String? =
         song.id.removePrefix("SC_").takeIf { song.id.startsWith("SC_") && it.isNotBlank() }
-            ?: playingFrom?.takeIf { it.providerId == SoundCloudModule.Id }?.matchedId?.takeIf { it.isNotBlank() }
+            ?: playingFrom?.takeIf { it.providerId == ServiceIds.SOUNDCLOUD }?.matchedId?.takeIf { it.isNotBlank() }
 }

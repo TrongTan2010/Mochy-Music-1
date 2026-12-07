@@ -1519,8 +1519,10 @@ val MiniWavyProgressKey = booleanPreferencesKey("miniWavyProgress")
 
 // SoundCloud integration sync preferences
 val SoundCloudAutoSyncKey = booleanPreferencesKey("soundCloudAutoSync")
+val SoundCloudSyncHistoryKey = booleanPreferencesKey("soundCloudSyncHistory")
 val SoundCloudSyncLikesKey = booleanPreferencesKey("soundCloudSyncLikes")
 val SoundCloudSyncPlaylistsKey = booleanPreferencesKey("soundCloudSyncPlaylists")
+val LastSoundCloudSyncKey = longPreferencesKey("lastSoundCloudSync")
 
 // Dynamic song artwork color detection & dock tinting keys
 val DynamicSongAccentKey = booleanPreferencesKey("dynamicSongAccent")

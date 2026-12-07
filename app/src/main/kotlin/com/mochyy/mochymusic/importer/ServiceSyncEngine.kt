@@ -14,11 +14,16 @@ import com.mochyy.mochymusic.constants.AppleMusicSyncLikesKey
 import com.mochyy.mochymusic.constants.AppleMusicSyncPlaylistsKey
 import com.mochyy.mochymusic.constants.LastAppleMusicSyncKey
 import com.mochyy.mochymusic.constants.LastNavidromeSyncKey
+import com.mochyy.mochymusic.constants.LastSoundCloudSyncKey
 import com.mochyy.mochymusic.constants.LastSpotifySyncKey
 import com.mochyy.mochymusic.constants.NavidromeAutoSyncKey
 import com.mochyy.mochymusic.constants.NavidromeSyncHistoryKey
 import com.mochyy.mochymusic.constants.NavidromeSyncLikesKey
 import com.mochyy.mochymusic.constants.NavidromeSyncPlaylistsKey
+import com.mochyy.mochymusic.constants.SoundCloudAutoSyncKey
+import com.mochyy.mochymusic.constants.SoundCloudSyncHistoryKey
+import com.mochyy.mochymusic.constants.SoundCloudSyncLikesKey
+import com.mochyy.mochymusic.constants.SoundCloudSyncPlaylistsKey
 import com.mochyy.mochymusic.constants.SpotifyAutoSyncKey
 import com.mochyy.mochymusic.constants.SpotifySyncHistoryKey
 import com.mochyy.mochymusic.constants.SpotifySyncLikesKey
@@ -122,6 +127,13 @@ class ServiceSyncEngine @Inject constructor(
             syncLikes = NavidromeSyncLikesKey,
             syncPlaylists = NavidromeSyncPlaylistsKey,
             lastSync = LastNavidromeSyncKey,
+        )
+        ServiceIds.SOUNDCLOUD -> ServicePrefKeys(
+            autoSync = SoundCloudAutoSyncKey,
+            syncHistory = SoundCloudSyncHistoryKey,
+            syncLikes = SoundCloudSyncLikesKey,
+            syncPlaylists = SoundCloudSyncPlaylistsKey,
+            lastSync = LastSoundCloudSyncKey,
         )
         else -> ServicePrefKeys(
             autoSync = AppleMusicAutoSyncKey,
@@ -601,6 +613,7 @@ class ServiceSyncEngine @Inject constructor(
         ServiceIds.SPOTIFY -> ImportSource.SPOTIFY
         ServiceIds.APPLE_MUSIC -> ImportSource.APPLE_MUSIC
         ServiceIds.NAVIDROME -> ImportSource.NAVIDROME
+        ServiceIds.SOUNDCLOUD -> ImportSource.SOUNDCLOUD
         else -> ImportSource.OTHER
     }
 
@@ -608,6 +621,7 @@ class ServiceSyncEngine @Inject constructor(
         ImportSource.SPOTIFY.key -> ServiceIds.SPOTIFY
         ImportSource.APPLE_MUSIC.key -> ServiceIds.APPLE_MUSIC
         ImportSource.NAVIDROME.key -> ServiceIds.NAVIDROME
+        ImportSource.SOUNDCLOUD.key -> ServiceIds.SOUNDCLOUD
         else -> null
     }
 
@@ -630,7 +644,7 @@ class ServiceSyncEngine @Inject constructor(
     companion object {
         private const val AUTO_SYNC_COOLDOWN_MS = 5L * 60 * 1000
         private const val MATCH_CONCURRENCY = 6
-        private val SupportedServices = listOf(ServiceIds.SPOTIFY, ServiceIds.APPLE_MUSIC, ServiceIds.NAVIDROME)
+        private val SupportedServices = listOf(ServiceIds.SPOTIFY, ServiceIds.APPLE_MUSIC, ServiceIds.NAVIDROME, ServiceIds.SOUNDCLOUD)
 
         fun from(context: Context): ServiceSyncEngine? = runCatching {
             EntryPointAccessors.fromApplication(context.applicationContext, Accessor::class.java).serviceSyncEngine()

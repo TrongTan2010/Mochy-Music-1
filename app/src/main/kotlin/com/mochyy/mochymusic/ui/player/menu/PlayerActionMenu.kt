@@ -851,13 +851,17 @@ private fun DynamicCoverBlurRow() {
 private fun QuickPlaybackSourceRow(songId: String?, onDismiss: () -> Unit) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val service = playerConnection.service
+    val hasSoundCloud = remember(service) {
+        service.sourceModules.module(com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD) != null
+    }
+    if (!hasSoundCloud) return
     val playingFromMap by service.playingFrom.collectAsState()
     val playingFrom = songId?.let { playingFromMap[it] }
-    val isSoundCloud = playingFrom?.providerId == com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id
+    val isSoundCloud = playingFrom?.providerId == com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD
     val targetId = if (isSoundCloud) {
         com.mochyy.mochymusic.modules.SourceModules.YouTubeId
     } else {
-        com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id
+        com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD
     }
     MenuRow(
         icon = R.drawable.cast,
@@ -888,7 +892,7 @@ private fun QuickPlaybackSourceRow(songId: String?, onDismiss: () -> Unit) {
 /**
  * Smart copy-link controls:
  * 1. Auto-detects the currently active playback source (SoundCloud vs YouTube Music) and copies its link.
- * 2. When playing on YouTube Music, also exposes a direct "Sao chép link SoundCloud" shortcut.
+ * 2. When playing on YouTube Music and the SoundCloud pack is installed, also exposes a direct "Sao chép link SoundCloud" shortcut.
  */
 @Composable
 private fun SmartCopyLinkRows(
@@ -903,7 +907,7 @@ private fun SmartCopyLinkRows(
     val activeSource = metadata?.let { com.mochyy.mochymusic.utils.SongLinkResolver.activeSource(it, playingFrom) }
     val isSoundCloud = activeSource == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud
     val hasSoundCloudModule = remember(service) {
-        service.sourceModules.module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id) != null
+        com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isInstalled(com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD)
     }
     val canCopy = metadata != null && activeSource != null
 

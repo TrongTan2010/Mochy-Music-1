@@ -5961,13 +5961,15 @@ class MusicService :
         // imported files are never looked for online unless explicitly forced by the user
         if (mediaId.startsWith("LOCAL_")) return null
         if (mediaId.startsWith("SC_")) {
-            val scModule = sourceModules.module(com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule.Id)
-                as? com.mochyy.mochymusic.modules.soundcloud.SoundCloudModule
+            val scModule = sourceModules.module(com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD)
+                as? com.mochyy.mochymusic.module.SourceModule
             if (scModule != null) {
+                val query = trackQueryOf(mediaId)?.copy(videoId = mediaId)
+                    ?: com.mochyy.mochymusic.module.TrackQuery(title = "", artists = emptyList(), videoId = mediaId)
                 val resolved = withContext(Dispatchers.IO) {
                     runCatching {
-                        scModule.resolveDirectTrackId(
-                            mediaId.removePrefix("SC_"),
+                        scModule.resolve(
+                            query,
                             sourceModules.playbackPicks(scModule.info.id, scModule),
                         )
                     }.getOrNull()
@@ -5977,7 +5979,7 @@ class MusicService :
                     if (safe != null) return moduleStream(mediaId, scModule, safe)
                 }
             }
-            throw com.mochyy.mochymusic.playback.custom.NoProviderException("Không thể phát bài hát này từ SoundCloud")
+            throw com.mochyy.mochymusic.playback.custom.NoProviderException("Cần cài gói mochy-soundcloud.mochypck để phát bài hát SoundCloud này")
         }
         val skip = recentFailures(mediaId)
         // a fresh lookup: a notice from one that never got to play no longer holds

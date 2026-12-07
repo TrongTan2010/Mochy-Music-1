@@ -1,0 +1,22 @@
+{
+  "packId": "com.mochyy.pack.netease",
+  "name": "NetEase Cloud Music 163",
+  "version": "1.0.0",
+  "versionCode": 1,
+  "description": "Standalone NetEase Cloud Music 163 pack: synced LRC lyrics with bilingual translation & romanization options, free MP3 audio streaming, and album/cover metadata.",
+  "author": "TrongTan2010",
+  "moduleApiVersion": 4,
+  "providers": [
+    {
+      "id": "netease",
+      "name": "NetEase Cloud Music",
+      "displayName": "NetEase 163",
+      "description": "Lời bài hát đồng bộ LRC (hỗ trợ song ngữ & phiên âm), nguồn phát miễn phí và ảnh bìa từ NetEase 163",
+      "entryClass": "com.mochyy.mochymusic.module.netease.NetEaseModule",
+      "capabilities": ["audio", "lyrics", "metadata"],
+      "defaultPriority": 55,
+      "requiresAccount": false,
+      "enabledByDefault": true
+    }
+  ]
+}

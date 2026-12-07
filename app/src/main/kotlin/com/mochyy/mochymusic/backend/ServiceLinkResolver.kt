@@ -25,6 +25,7 @@ object ServiceLinkResolver {
     const val SOURCE_YOUTUBE = "youtube"
     const val SOURCE_SPOTIFY = "spotify"
     const val SOURCE_APPLE_MUSIC = "applemusic"
+    const val SOURCE_SOUNDCLOUD = "soundcloud"
 
     private const val MAX_CACHE = 256
     private val cache = ConcurrentHashMap<String, String>()
@@ -46,6 +47,7 @@ object ServiceLinkResolver {
         val targetService = when (pref) {
             SOURCE_SPOTIFY -> ServiceIds.SPOTIFY
             SOURCE_APPLE_MUSIC -> ServiceIds.APPLE_MUSIC
+            SOURCE_SOUNDCLOUD -> ServiceIds.SOUNDCLOUD
             SOURCE_YOUTUBE -> null
             else -> activeHomeProvider?.takeIf { ServiceIntegrationBackend.isSignedIn(it) }
         }
@@ -63,7 +65,7 @@ object ServiceLinkResolver {
         return if (legacySpotify) ServiceIds.SPOTIFY else null
     }
 
-    /** explicitly resolves a Spotify or Apple Music link for [song] via the installed service pack */
+    /** explicitly resolves a Spotify, Apple Music, or SoundCloud link for [song] via the installed service pack */
     suspend fun resolveLinkFor(serviceId: String, song: MediaMetadata): String? {
         val key = cacheKey(serviceId, song)
         cache[key]?.let { return it }
@@ -89,6 +91,7 @@ object ServiceLinkResolver {
         url == null -> null
         url.contains("open.spotify.com", ignoreCase = true) -> "Spotify"
         url.contains("music.apple.com", ignoreCase = true) -> "Apple Music"
+        url.contains("soundcloud.com", ignoreCase = true) -> "SoundCloud"
         url.contains("music.youtube.com", ignoreCase = true) -> "YouTube Music"
         else -> null
     }
@@ -100,6 +103,7 @@ object ServiceLinkResolver {
         return when {
             pref == SOURCE_SPOTIFY && ServiceIntegrationBackend.isInstalled(ServiceIds.SPOTIFY) -> "Spotify"
             pref == SOURCE_APPLE_MUSIC && ServiceIntegrationBackend.isInstalled(ServiceIds.APPLE_MUSIC) -> "Apple Music"
+            pref == SOURCE_SOUNDCLOUD && ServiceIntegrationBackend.isInstalled(ServiceIds.SOUNDCLOUD) -> "SoundCloud"
             pref == SOURCE_AUTO && activeHomeProvider != null && ServiceIntegrationBackend.isSignedIn(activeHomeProvider) ->
                 ServiceIntegrationBackend.module(activeHomeProvider)?.info?.name
             else -> null

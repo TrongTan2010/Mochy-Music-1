@@ -66,6 +66,7 @@ private fun logoFor(id: String): Int? = when (id) {
     ServiceIds.APPLE_MUSIC -> R.drawable.provider_apple_music
     ServiceIds.SPOTIFY -> R.drawable.provider_spotify
     ServiceIds.NAVIDROME -> R.drawable.provider_navidrome
+    ServiceIds.SOUNDCLOUD -> R.drawable.integration_soundcloud
     MonochromeModule.Id -> R.drawable.provider_monochrome
     else -> null
 }

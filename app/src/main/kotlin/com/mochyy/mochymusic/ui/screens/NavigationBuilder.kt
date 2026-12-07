@@ -713,16 +713,8 @@ fun NavGraphBuilder.navigationBuilder(
                 type = NavType.StringType
             },
         ),
-    ) { backStackEntry ->
-        val rawId = backStackEntry.arguments?.getString("artistId").orEmpty()
-        if (rawId.startsWith(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistIdPrefix)) {
-            com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistScreen(
-                artistId = rawId.removePrefix(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistIdPrefix),
-                navController = navController,
-            )
-        } else {
-            ArtistScreen(navController, scrollBehavior)
-        }
+    ) {
+        ArtistScreen(navController, scrollBehavior)
     }
 
     coverSourceComposable(
@@ -920,25 +912,6 @@ fun NavGraphBuilder.navigationBuilder(
 
     coverSourceComposable("library/artists") {
         com.mochyy.mochymusic.ui.screens.library.LibraryArtistsScreen(navController = navController)
-    }
-
-    composable(com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudRoute) {
-        com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudScreen(navController = navController)
-    }
-
-    composable(
-        route = com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistRoutePattern,
-        arguments = listOf(
-            navArgument("artistId") {
-                type = NavType.StringType
-            },
-        ),
-    ) { backStackEntry ->
-        val artistId = backStackEntry.arguments?.getString("artistId").orEmpty()
-        com.mochyy.mochymusic.ui.screens.soundcloud.SoundCloudArtistScreen(
-            artistId = artistId,
-            navController = navController,
-        )
     }
 
     composable(com.mochyy.mochymusic.ui.screens.settings.UiCustomizerRoute) {
