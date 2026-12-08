@@ -818,7 +818,7 @@ fun HomeScreen(
 
     val scope = rememberCoroutineScope()
 
-    val lazylistState = rememberLazyListState()
+    val lazylistState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(itemCount = 4, nestedPrefetchItemCount = 4) })
 
     val carouselHeightDp = com.mochyy.mochymusic.ui.component.heroHeight()
     val collapseDistancePx = with(LocalDensity.current) {
