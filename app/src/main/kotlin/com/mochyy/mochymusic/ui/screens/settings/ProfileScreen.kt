@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import com.mochyy.mochymusic.ui.component.liquidGlassCard
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -834,12 +835,18 @@ fun ProfileScreen(navController: NavController) {
                         val hasUpdate = updateState is com.mochyy.mochymusic.core.updater.UpdateState.Available
                         VersionCard(
                             updateHeadline = if (hasUpdate) UpdateHeadline else null,
-                            onCardClick = { zoomOutState.showUpdateSheet(updateState, onOpenDevSpace = openDevSpace) },
-                            onPillClick = {
-                                if (hasUpdate) {
+                            onCardClick = {
+                                if (!zoomOutState.isVisible) {
                                     zoomOutState.showUpdateSheet(updateState, onOpenDevSpace = openDevSpace)
-                                } else {
-                                    zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace)
+                                }
+                            },
+                            onPillClick = {
+                                if (!zoomOutState.isVisible) {
+                                    if (hasUpdate) {
+                                        zoomOutState.showUpdateSheet(updateState, onOpenDevSpace = openDevSpace)
+                                    } else {
+                                        zoomOutState.showAboutSheet(onOpenDevSpace = openDevSpace)
+                                    }
                                 }
                             },
                         )
@@ -865,12 +872,13 @@ fun ProfileScreen(navController: NavController) {
                         .height(statusBarTop + 84.dp)
                         .align(Alignment.TopCenter),
                 ) {
+                    // Fixed blur radius faded via GPU alpha -> zero native RenderEffect rebuilds per scroll frame
                     ProgressiveGlassBackground(
                         state = glassState,
-                        maxBlurRadius = { 55f * collapseProgress },
+                        maxBlurRadius = { 48f },
                         foundationColor = Color.Black.copy(alpha = 0.55f),
                         direction = BlurDirection.BottomToTop,
-                        steps = 3,
+                        steps = 2,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = (collapseProgress * 1.5f).coerceIn(0f, 1f) },
@@ -1053,11 +1061,12 @@ private fun widthScale(cardWidthDp: Float): Float = (cardWidthDp / 320f).coerceI
 private fun ListeningTimeCard(totalMs: Long, onViewStats: () -> Unit) {
     val totalMinutes = (totalMs / 60_000L).coerceAtLeast(0L)
     val hours = totalMinutes / 60
+    val cardShape = RoundedCornerShape(22.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(onClick = onViewStats)
             .padding(CardPadding),
     ) {
@@ -1119,12 +1128,13 @@ private fun VersionCard(
 ) {
     BoxWithConstraints {
         val k = widthScale(maxWidth.value)
+        val cardShape = RoundedCornerShape(22.dp)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(PageCard)
+                .clip(cardShape)
+                .liquidGlassCard(cardShape, PageCard)
                 .clickable(onClick = onCardClick)
                 .padding(CardPadding),
         ) {
@@ -1221,12 +1231,13 @@ private fun DeveloperCard(onClick: () -> Unit) {
         label = "devCardSpread",
     )
     val face = 30.dp
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(interactionSource = interaction, indication = RemoteFocus, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -1256,12 +1267,13 @@ private fun DeveloperCard(onClick: () -> Unit) {
 @Composable
 private fun DiscordCard(onClick: () -> Unit) {
     val face = 30.dp
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -1287,14 +1299,15 @@ private fun DiscordCard(onClick: () -> Unit) {
 
 @Composable
 private fun OpenSettingsRow(onClick: () -> Unit) {
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(PageCard)
+            .clip(cardShape)
+            .liquidGlassCard(cardShape, PageCard)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp),
     ) {

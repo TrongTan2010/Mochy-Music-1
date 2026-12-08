@@ -30,6 +30,7 @@ private const val PrefsName = "update_notifications"
 private const val KeyRelease = "release"
 private const val KeyFirstSeenAt = "first_seen_at"
 private const val KeyPosted = "posted"
+private const val KeyReadyPosted = "ready_posted_release"
 
 private const val DayMs = 24L * 60 * 60 * 1000
 
@@ -41,9 +42,26 @@ private const val ChannelId = "updates"
 private const val NotificationId = 1001
 
 /** call after a launch-time check found release newer than what's installed, posts a notification if one of its three reminders is due */
-fun maybeNotifyUpdate(context: Context, release: GithubRelease, now: Long = System.currentTimeMillis()) {
+fun maybeNotifyUpdate(
+    context: Context,
+    release: GithubRelease,
+    now: Long = System.currentTimeMillis(),
+    readyToInstall: Boolean = false,
+) {
     val prefs = context.getSharedPreferences(PrefsName, Context.MODE_PRIVATE)
     val releaseKey = release.tag.ifBlank { release.version }
+
+    if (readyToInstall) {
+        if (prefs.getString(KeyReadyPosted, null) == releaseKey) return
+        if (!postNotification(context, release, readyToInstall = true)) return
+        prefs.edit()
+            .putString(KeyRelease, releaseKey)
+            .putString(KeyReadyPosted, releaseKey)
+            .putLong(KeyFirstSeenAt, prefs.getLong(KeyFirstSeenAt, now))
+            .putInt(KeyPosted, maxOf(prefs.getInt(KeyPosted, 0), 1))
+            .apply()
+        return
+    }
 
     // a newer release than the one being tracked starts its own three reminders
     val sameRelease = prefs.getString(KeyRelease, null) == releaseKey
@@ -59,7 +77,7 @@ fun maybeNotifyUpdate(context: Context, release: GithubRelease, now: Long = Syst
     }
 
     // only count it as sent if it actually was (no permission = try again next launch)
-    if (!postNotification(context, release)) return
+    if (!postNotification(context, release, readyToInstall = false)) return
 
     prefs.edit()
         .putString(KeyRelease, releaseKey)
@@ -69,7 +87,7 @@ fun maybeNotifyUpdate(context: Context, release: GithubRelease, now: Long = Syst
         .apply()
 }
 
-private fun postNotification(context: Context, release: GithubRelease): Boolean {
+private fun postNotification(context: Context, release: GithubRelease, readyToInstall: Boolean): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
@@ -86,10 +104,19 @@ private fun postNotification(context: Context, release: GithubRelease): Boolean 
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val summary = changelogSummaryLine(release.body).ifBlank { context.getString(R.string.update_notice_details) }
+    val title = if (readyToInstall) {
+        context.getString(R.string.update_ready) + " · " + release.version
+    } else {
+        context.getString(R.string.update_notice_available, release.version)
+    }
+    val summary = if (readyToInstall) {
+        context.getString(R.string.tap_to_install_version, release.version)
+    } else {
+        changelogSummaryLine(release.body).ifBlank { context.getString(R.string.update_notice_details) }
+    }
     val notification = NotificationCompat.Builder(context, ChannelId)
         .setSmallIcon(R.drawable.mochy_notification)
-        .setContentTitle(context.getString(R.string.update_notice_available, release.version))
+        .setContentTitle(title)
         .setContentText(summary)
         .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
         .setContentIntent(pending)

@@ -19,7 +19,7 @@ const val CONTENT_TYPE_PLAYLIST = 5
 
 val NavigationBarHeight = 80.dp
 val SlimNavBarHeight = 64.dp
-val MiniPlayerHeight = 64.dp
+val MiniPlayerHeight = 60.dp
 val MinMiniPlayerHeight = 16.dp
 val MiniPlayerBottomSpacing = 4.dp
 val QueuePeekHeight = 64.dp
@@ -44,11 +44,11 @@ val NavigationBarAnimationSpec = spring<Dp>(
 )
 
 val BottomSheetAnimationSpec = spring<Dp>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessMediumLow
+    dampingRatio = 0.86f,
+    stiffness = 300f
 )
 
 val BottomSheetSoftAnimationSpec = spring<Dp>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessLow
+    dampingRatio = 0.88f,
+    stiffness = 240f
 )

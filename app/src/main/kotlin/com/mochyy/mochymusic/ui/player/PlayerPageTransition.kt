@@ -44,14 +44,22 @@ import kotlinx.coroutines.launch
 /** The pages that open over the player. Only one is ever open. */
 internal enum class PlayerPage { NONE, LYRICS, QUEUE }
 
-// opening from the player has a little give at the end so the page lands, a fling carries its speed into it
-private val OpenSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 230f, visibilityThreshold = 0.0005f)
+private val OpenSpring
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayOpenSpring,
+    )
 
-/** Closing back into the card: no bounce - it settles into its slot. */
-private val CloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 280f, visibilityThreshold = 0.0005f)
+/** Closing back into the card: brisk, zero-bounce settle into its slot. */
+private val CloseSpring
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.OverlayCloseSpring,
+    )
 
 /** Switching straight from one page to the other, under a header that stays put. */
-private val SwitchTween = tween<Float>(durationMillis = 420, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
+private val SwitchTween
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        tween(durationMillis = 320, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseSheet),
+    )
 
 /** A fling faster than this (progress per second) decides the direction on its own. */
 private const val FlingDecides = 1.4f
@@ -133,6 +141,15 @@ internal class PlayerPageTransition(private val scope: CoroutineScope) {
         else if (page != target) previous = page
         page = target
         job?.cancel()
+        if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled || !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled) {
+            job = scope.launch {
+                linked = target
+                header.snapTo(1f)
+                lyrics.snapTo(if (target == PlayerPage.LYRICS) 1f else 0f)
+                queue.snapTo(if (target == PlayerPage.QUEUE) 1f else 0f)
+            }
+            return
+        }
         job = scope.launch {
             if (linked == target || header.value < 0.001f) {
                 // From the player (or turning round mid-close): grow out of the card.
@@ -191,6 +208,17 @@ internal class PlayerPageTransition(private val scope: CoroutineScope) {
             previous = PlayerPage.NONE
         }
         job?.cancel()
+        if (!com.mochyy.mochymusic.ui.utils.AppMotion.enabled || !com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled) {
+            page = PlayerPage.NONE
+            previous = PlayerPage.NONE
+            job = scope.launch {
+                header.snapTo(0f)
+                lyrics.snapTo(0f)
+                queue.snapTo(0f)
+                linked = PlayerPage.NONE
+            }
+            return
+        }
         job = scope.launch {
             if (prepare) {
                 preparingClose = true

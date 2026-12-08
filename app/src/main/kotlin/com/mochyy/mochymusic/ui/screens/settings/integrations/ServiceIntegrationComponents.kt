@@ -59,6 +59,7 @@ import com.mochyy.mochymusic.viewmodels.IntegrationTab
 import com.mochyy.mochymusic.viewmodels.ModulesViewModel
 import com.mochyy.mochymusic.viewmodels.ServiceIntegrationUiState
 import com.mochyy.mochymusic.viewmodels.ServiceIntegrationViewModel
+import kotlinx.coroutines.launch
 
 internal val ConnectedGreen = Color(0xFF34C759)
 internal val WarningAmber = Color(0xFFFFB340)
@@ -88,7 +89,11 @@ internal fun ServiceIntegrationPage(
     val overlay = LocalZoomOutOverlayState.current
     val playerConnection = LocalPlayerConnection.current
     val state by viewModel.state.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var confirmSignOut by remember { mutableStateOf(false) }
+    var showSpDcDialog by remember { mutableStateOf(false) }
+    var spDcInput by remember { mutableStateOf("") }
+    var spDcConnecting by remember { mutableStateOf(false) }
 
     LaunchedEffect(serviceId) {
         viewModel.bind(serviceId)
@@ -108,6 +113,61 @@ internal fun ServiceIntegrationPage(
     }
 
     val isSignedIn = state.installed && state.accountState is AccountState.SignedIn
+
+    if (showSpDcDialog) {
+        DefaultDialog(
+            onDismiss = { if (!spDcConnecting) showSpDcDialog = false },
+            title = { Text("Đăng nhập Spotify bằng sp_dc") },
+            buttons = {
+                TextButton(
+                    enabled = !spDcConnecting,
+                    onClick = { showSpDcDialog = false },
+                ) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+                TextButton(
+                    enabled = !spDcConnecting && spDcInput.trim().length >= 16,
+                    onClick = {
+                        spDcConnecting = true
+                        scope.launch {
+                            val result = modulesViewModel.connectSpotifyWithSpDc(spDcInput)
+                            spDcConnecting = false
+                            val msg = when (result) {
+                                is AccountState.SignedIn -> {
+                                    showSpDcDialog = false
+                                    spDcInput = ""
+                                    context.getString(R.string.module_signed_in, title)
+                                }
+                                is AccountState.Expired -> context.getString(R.string.module_sign_in_refused, title, result.reason)
+                                AccountState.SignedOut -> context.getString(R.string.module_sign_in_refused, title, "")
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            viewModel.onSignedInComplete()
+                        }
+                    },
+                ) {
+                    if (spDcConnecting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Kết nối")
+                    }
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Dán giá trị cookie sp_dc từ open.spotify.com (chỉ cần khi đăng nhập trình duyệt gặp lỗi).",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 13.sp,
+                )
+                DiscordTextField(
+                    value = spDcInput,
+                    onValueChange = { spDcInput = it },
+                    hint = "AQ...",
+                )
+            }
+        }
+    }
 
     SubSettingsScaffold(
         title = title,
@@ -142,21 +202,41 @@ internal fun ServiceIntegrationPage(
                 if (customSignInContent != null) {
                     customSignInContent { viewModel.onSignedInComplete() }
                 } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .clickable(onClick = ::startSignIn),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.svc_integration_sign_in, title),
-                            color = Color.Black,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable(onClick = ::startSignIn),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.svc_integration_sign_in, title),
+                                color = Color.Black,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (serviceId == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(CircleShape)
+                                    .background(DiscordColors.FieldSelected)
+                                    .clickable { showSpDcDialog = true },
+                            ) {
+                                Text(
+                                    text = "Hoặc dùng cookie sp_dc",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
                 }
             } else if (syncs) {

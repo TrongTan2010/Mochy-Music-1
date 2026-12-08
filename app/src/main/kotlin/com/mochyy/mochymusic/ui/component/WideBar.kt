@@ -64,13 +64,48 @@ class MiniPillFrame(
     val height: Dp = NavBarHeight,
 )
 
-// the phone's mini player: the full width less 24dp each side, in its own glass
-val PhoneMiniPill = MiniPillFrame(start = 24.dp, end = 24.dp, merged = false, withPrevious = false)
+// the phone's Apple Music floating full-pill mini player capsule: 22dp margin matching the dock, 60dp height
+val PhoneMiniPill = MiniPillFrame(start = 22.dp, end = 22.dp, merged = false, withPrevious = false, height = 60.dp)
 
 val LocalMiniPillFrame = staticCompositionLocalOf { PhoneMiniPill }
 
-// each tab of the wide bar, as wide as the bar is tall, like the concept
-private val WideTabWidth = 64.dp
+/** ColorOS 17 / Apple Music iOS 26 collapsed dock orb diameter & gap before the adjacent Mini-Player capsule. */
+val DockOrbSize = 58.dp
+val DockOrbGap = 8.dp
+val DockOrbClearance = DockOrbSize + DockOrbGap
+
+internal fun smoothDockPhase(c: Float, start: Float, end: Float): Float {
+    val t = ((c - start) / (end - start)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Synchronized single-progress (`collapseProgress`: 0f Full Dock -> 1f Mini Dock) water-droplet choreography:
+ * - Inactive tabs & all labels fade/scale (alpha 1->0, scale 1->0.8) early (0..0.36) so the glass bar
+ *   looks pure liquid before the droplets split apart, and reappear cleanly in the final half of expand.
+ * - Full Dock capsule pulls smoothly leftward into the bottom-left Mini Dock droplet (0.04..0.76) while
+ *   the concave metaball liquid neck stretches and pinches off cleanly across the open center space.
+ * - Mini-Player narrows (0.24..0.86) and drops inline (0.42..1.0) right as the liquid filament snaps,
+ *   keeping the center completely unobstructed during pinch-off; on expand (1->0), Mini-Player lifts
+ *   up to the upper tier first so the two water droplets can visibly reach out and coalesce.
+ */
+internal fun dockTabFadeCollapseT(c: Float): Float = smoothDockPhase(c, 0f, 0.34f)
+internal fun dockWidthCollapseT(c: Float): Float = smoothDockPhase(c, 0.06f, 0.72f)
+internal fun miniPlayerInsetCollapseT(c: Float): Float = smoothDockPhase(c, 0.22f, 0.84f)
+internal fun miniPlayerDropCollapseT(c: Float): Float = smoothDockPhase(c, 0.36f, 0.98f)
+
+/**
+ * 0f = full 4-tab dock + full-width Mini-Player stacked above it.
+ * 1f = collapsed row: floating glass Home Orb on the left + compact Mini-Player capsule (+ optional Search Orb on the right).
+ * Provided as a lambda so layout/draw/graphicsLayer read it at 60-120fps with zero recomposition.
+ */
+val LocalDockCollapseProgress = staticCompositionLocalOf<() -> Float> { { 0f } }
+
+/** When true, scrolling down shows 3 elements: [Home Orb] [Music Mini-Player] [Search Orb]. When false: [Dock Orb] [Music Mini-Player]. */
+val LocalDockCollapsedSearchEnabled = staticCompositionLocalOf { true }
+
+// each tab of the wide bar, wide enough for Apple Music icon + label
+private val WideTabWidth = 72.dp
 
 // shuffle and repeat at the pill's right end, a little narrower than a tab so they read as the player's
 private val WideExtraWidth = 46.dp
@@ -222,12 +257,14 @@ fun WideBarTabs(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            navigationItems.forEach { screen ->
+            navigationItems.forEachIndexed { index, screen ->
                 NavTab(
                     screen = screen,
                     isSelected = screen.route == selectedTabRoute,
                     onItemClick = onItemClick,
                     onDoubleTap = onSearchDoubleTap.takeIf { screen == Screens.Search },
+                    pill = pill,
+                    tabIndex = index,
                 )
             }
         }

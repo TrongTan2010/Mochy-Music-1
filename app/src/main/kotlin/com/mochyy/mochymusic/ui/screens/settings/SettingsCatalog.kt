@@ -12,7 +12,10 @@ import com.mochyy.mochymusic.ui.screens.gesture.FontHighlightKey
 import com.mochyy.mochymusic.ui.screens.settings.importsync.YouTubeSyncRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.IntegrationsRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordRoute
+import com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
+import com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.scrobbleServiceRoute
+import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute
 
 internal data class SettingsEntry(
@@ -138,6 +141,7 @@ internal val LocalizedSettingsPages = mapOf(
 internal val SettingsIndex = listOf(
     // Customisation
     SettingsEntry(FontHighlightKey, "Customisation", "customisation_settings", "font typeface ttf otf import system heading subheading global bold italic light customizer 폰트 글꼴", R.string.customise_font),
+    SettingsEntry("Tùy biến tự do", "Customisation", UiCustomizerRoute, "tuy bien tu do anh nen wallpaper accent color glass dock lyrics glow customizer"),
     SettingsEntry("Customisation", "Customisation", "customisation_settings", "customize cover rounding playlist player home styles gesture swipe blur animation lyrics"),
     SettingsEntry("Cover rounding", "Customisation", "customisation_settings", "square rounded corner radius px thumbnail art"),
     SettingsEntry("Playlist styles", "Customisation", "customisation_settings", "flow classic minimal header layout"),
@@ -248,6 +252,7 @@ internal val SettingsIndex = listOf(
     SettingsEntry("ListenBrainz", "Integrations", scrobbleServiceRoute(ScrobbleSite.LISTENBRAINZ), "listenbrainz musicbrainz scrobble scrobbling history stats account token sign in"),
     SettingsEntry("Now Playing", "Integrations", scrobbleServiceRoute(ScrobbleSite.LASTFM), "scrobble now playing status profile lastfm librefm listenbrainz"),
     SettingsEntry("Send likes", "Integrations", scrobbleServiceRoute(ScrobbleSite.LASTFM), "love loved songs lastfm librefm listenbrainz scrobble"),
+    SettingsEntry("SoundCloud", "Integrations", SoundCloudIntegrationRoute, "soundcloud sc sync account sign in likes playlists source"),
 
     // Storage
     SettingsEntry("Storage", "Storage", "storage_settings", "space disk size cache downloads clear free junk delete"),

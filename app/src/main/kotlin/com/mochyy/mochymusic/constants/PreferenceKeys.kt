@@ -739,6 +739,14 @@ enum class PlayerCoverStyle {
 enum class PlayerStyle(val displayName: String, val selectorName: String) {
     // the flagship as it is now: frosted cover fade, moving cover colours, the new buttons and bottom bar
     FLAGSHIP("Flagship", "Flagship"),
+    // dedicated Apple Music iOS 18/26 player: animated mesh backdrop, breathing hero cover, volume slider & toolbar
+    APPLE_MUSIC("Apple Music", "Apple Music"),
+    // iOS 26 / ColorOS 17 frosted floating glass card player
+    LIQUID_GLASS("Liquid Glass", "Liquid Glass"),
+    // continuously spinning vinyl/CD disc with album label and minimal luminous controls
+    VINYL_CD("Vinyl CD", "Vinyl CD"),
+    // editorial dark player with shuffle/repeat transport and embedded live lyrics preview card
+    MINIMAL_DARK("Minimal Dark", "Minimal Dark"),
     /** the flagship with a record player for its cover, whose arm is the seek bar */
     TURNTABLE("Turntable", "Turntable"),
     // the song's youtube video across the whole screen, turned sideways, with its lyrics in a pane
@@ -767,13 +775,15 @@ enum class PlayerStyle(val displayName: String, val selectorName: String) {
     val hasFullEditor: Boolean get() = this == FLAGSHIP
 
     // the styles whose menu has a rotate button, each with a landscape layout of its own to turn into
-    val turnable: Boolean get() = this == TURNTABLE || this == POSTER || this == TIMELINE || this == LYRICS || this == MODULE || isBedside
+    val turnable: Boolean get() = this == APPLE_MUSIC || this == LIQUID_GLASS || this == VINYL_CD || this == MINIMAL_DARK ||
+        this == TURNTABLE || this == POSTER || this == TIMELINE || this == LYRICS || this == MODULE || isBedside
 
     // laid out sideways until someone turns it upright, the way a phone stands on a nightstand
     val startsSideways: Boolean get() = this == BEDSIDE_TILES
 
     // the looks that read well across a room and stay smooth on a tv's gpu; the rest stay on phones
-    val availableOnTv: Boolean get() = this == FLAGSHIP || this == POSTER || this == VIDEO || this == TIMELINE || isBedside
+    val availableOnTv: Boolean get() = this == FLAGSHIP || this == APPLE_MUSIC || this == LIQUID_GLASS || this == VINYL_CD ||
+        this == MINIMAL_DARK || this == POSTER || this == VIDEO || this == TIMELINE || isBedside
 
     companion object {
         /** the styles these replaced, so a stored choice lands on its nearest successor */
@@ -788,6 +798,10 @@ enum class PlayerStyle(val displayName: String, val selectorName: String) {
         // the selector's columns, each look with its variants stacked under it, a swipe down away
         val selectorColumns: List<List<PlayerStyle>> = listOf(
             listOf(FLAGSHIP),
+            listOf(APPLE_MUSIC),
+            listOf(LIQUID_GLASS),
+            listOf(VINYL_CD),
+            listOf(MINIMAL_DARK),
             listOf(TURNTABLE),
             listOf(VIDEO),
             listOf(IPOD),
@@ -915,11 +929,11 @@ val PlayerCoverStyleKey = stringPreferencesKey("playerCoverStyle")
 
 // cover style to use when the user hasn't picked one, edge to edge art leans on the backdrop blur which needs api 31, so below that squared reads far better, and an explicit choice still wins on every device
 val DefaultPlayerCoverStyle: PlayerCoverStyle
-    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        PlayerCoverStyle.EDGE_TO_EDGE
-    } else {
-        PlayerCoverStyle.SQUARED
-    }
+    get() = PlayerCoverStyle.EDGE_TO_EDGE
+
+val LyricsBoldnessKey = intPreferencesKey("lyricsBoldness")
+val DynamicCoverBlurKey = booleanPreferencesKey("dynamicCoverBlur")
+val DockCollapsedSearchKey = booleanPreferencesKey("dockCollapsedSearch")
 
 val ShowBigDiscStylesKey = booleanPreferencesKey("showBigDiscStyles")
 
@@ -1406,6 +1420,8 @@ enum class BlurQuality { LOW, HIGH }
 val ChromeGlassStyleKey = stringPreferencesKey("chromeGlassStyle")
 
 enum class ChromeGlassStyle {
+    // built-in iOS 26 optical liquid glass with bevel refraction & pill magnifying lens
+    LIQUID_GLASS,
     FROSTED,
     // the agsl glass the look that's on brings in its zip
     MODULE,
@@ -1418,6 +1434,17 @@ val BlurStrengthPxKey = floatPreferencesKey("blurStrengthPx")
 val ElementBlurKey = booleanPreferencesKey("elementBlur")
 // how fast animations run on top of android's own animation speed, 1 means just follow android
 val AnimationSpeedKey = floatPreferencesKey("animationSpeed")
+// transition physics preset selectable in Customisation > Animation
+enum class TransitionMotionStyle { HYPEROS, COLOROS }
+val TransitionMotionStyleKey = stringPreferencesKey("transitionMotionStyle")
+// separate toggle 1: app-wide navigation, tab, settings, library, search and dialog transitions
+val AppTransitionsEnabledKey = booleanPreferencesKey("appTransitionsEnabled")
+// separate toggle 2: Player <-> Lyrics and Queue 3D transitions
+val PlayerLyricsTransitionsEnabledKey = booleanPreferencesKey("playerLyricsTransitionsEnabled")
+// the logo flying into Home when the app opens from the launcher; off opens straight onto Home
+val LaunchIntroEnabledKey = booleanPreferencesKey("launchIntroEnabled")
+// how fast that launch animation runs, 1 is its normal pace, 2 twice as fast
+val LaunchIntroSpeedKey = floatPreferencesKey("launchIntroSpeed")
 // the phone's status bar over the open player, off hides it on every player style, the ipod too
 val PlayerStatusBarKey = booleanPreferencesKey("playerStatusBar")
 // out of the box the open player runs to the top of the screen with the status bar hidden
@@ -1427,6 +1454,10 @@ val PlayerNavBarKey = booleanPreferencesKey("playerNavBar")
 const val PlayerNavBarDefault = false
 // no update popup on home and no update notification, the updater page still shows what's new when opened
 val HideUpdateNoticeKey = booleanPreferencesKey("hideUpdateNotice")
+val AutoUpdateCheckKey = booleanPreferencesKey("autoUpdateCheck")
+val AutoUpdateDownloadKey = booleanPreferencesKey("autoUpdateDownload")
+val AutoUpdateWifiOnlyKey = booleanPreferencesKey("autoUpdateWifiOnly")
+val UpdatePromptSnoozedTagKey = stringPreferencesKey("updatePromptSnoozedTag")
 val AudioQualityBadgeDevKey = booleanPreferencesKey("audioQualityBadgeDev")
 val YtVideoBackgroundLyricsSyncKey = booleanPreferencesKey("ytVideoBackgroundLyricsSync")
 val ForceYtBackdropBlur1500Key = booleanPreferencesKey("forceYtBackdropBlur1500")
@@ -1462,3 +1493,44 @@ val AppFontModeKey = stringPreferencesKey("appFontMode")
 val CustomFontIdKey = stringPreferencesKey("customFontId")
 val CustomFontNameKey = stringPreferencesKey("customFontName")
 val FontCustomizerConfigKey = stringPreferencesKey("fontCustomizerConfig")
+
+// Free UI Customizer keys (accent color, dock/mini-player corner, glass opacity, lyrics glow, player cover corner, wallpaper)
+val CustomAccentColorKey = intPreferencesKey("customAccentColor")
+val CustomDockCornerKey = floatPreferencesKey("customDockCorner")
+val CustomGlassOpacityKey = floatPreferencesKey("customGlassOpacity")
+val CustomLyricsGlowKey = floatPreferencesKey("customLyricsGlow")
+val CustomPlayerCoverCornerKey = floatPreferencesKey("customPlayerCoverCorner")
+val CustomBgPathKey = stringPreferencesKey("customBgPath")
+val CustomBgBlurKey = floatPreferencesKey("customBgBlur")
+val CustomBgDimKey = floatPreferencesKey("customBgDim")
+val CustomBgApplyAppKey = booleanPreferencesKey("customBgApplyApp")
+val CustomBgApplyPlayerKey = booleanPreferencesKey("customBgApplyPlayer")
+
+// Mini-Player feature customization keys
+val MiniShowLikeKey = booleanPreferencesKey("miniShowLike")
+val MiniShowLyricsKey = booleanPreferencesKey("miniShowLyrics")
+val MiniSpinCoverKey = booleanPreferencesKey("miniSpinCover")
+val MiniShowVisualizerKey = booleanPreferencesKey("miniShowVisualizer")
+val MiniShowProgressKey = booleanPreferencesKey("miniShowProgress")
+val MiniWavyProgressKey = booleanPreferencesKey("miniWavyProgress")
+
+// SoundCloud integration sync preferences
+val SoundCloudAutoSyncKey = booleanPreferencesKey("soundCloudAutoSync")
+val SoundCloudSyncHistoryKey = booleanPreferencesKey("soundCloudSyncHistory")
+val SoundCloudSyncLikesKey = booleanPreferencesKey("soundCloudSyncLikes")
+val SoundCloudSyncPlaylistsKey = booleanPreferencesKey("soundCloudSyncPlaylists")
+val LastSoundCloudSyncKey = longPreferencesKey("lastSoundCloudSync")
+
+// Dynamic song artwork color detection & dock tinting keys
+val DynamicSongAccentKey = booleanPreferencesKey("dynamicSongAccent")
+val DynamicDockColorKey = booleanPreferencesKey("dynamicDockColor")
+val DynamicDockIntensityKey = floatPreferencesKey("dynamicDockIntensity")
+
+// Built-in iOS 26 Liquid Glass keys
+val LiquidGlassRefractionKey = floatPreferencesKey("liquidGlassRefraction")
+val LiquidGlassSurfacesKey = booleanPreferencesKey("liquidGlassSurfaces")
+
+// Collapsed dock orb Liquid Glass rubber-band stretch & spring bounce keys
+val DockOrbStretchEnabledKey = booleanPreferencesKey("dockOrbStretchEnabled")
+val DockOrbStretchStrengthKey = floatPreferencesKey("dockOrbStretchStrength")
+val DockOrbBounceKey = floatPreferencesKey("dockOrbBounce")

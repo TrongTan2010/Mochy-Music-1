@@ -59,6 +59,18 @@ class SourceModules @Inject constructor(
                 putBoolean("order_monochrome_first", true)
             }
         }
+        // keep YouTube ahead of free fallback packs (SoundCloud, NhacCuaTui, NetEase) once for installs that previously placed them above YouTube
+        if (!prefs.getBoolean("order_fallback_after_yt_v1", false)) {
+            val base = (saved + KnownOrder).distinct()
+            val nonFallback = base.filter { it !in FallbackIds }
+            val fallbacks = base.filter { it in FallbackIds }
+            val reordered = nonFallback + fallbacks
+            saved = reordered
+            prefs.edit {
+                putString("provider_order", reordered.joinToString(","))
+                putBoolean("order_fallback_after_yt_v1", true)
+            }
+        }
         return (saved + KnownOrder).distinct()
     }
 
@@ -267,24 +279,37 @@ class SourceModules @Inject constructor(
         slotIn(installed, _downloadOrder.value, ::setDownloadOrder)
     }
 
-    // a module installed since goes into an order just ahead of youtube
+    // lossless/paid modules slot just ahead of youtube; free fallback packs slot after youtube so they act as fallback
     private fun slotIn(installed: List<String>, current: List<String>, save: (List<String>) -> Unit) {
         val missing = installed.filter { it !in current }
         if (missing.isEmpty()) return
+        val (fallbacks, ahead) = missing.partition { it in FallbackIds }
         val at = current.indexOf(YouTubeId).let { if (it < 0) current.size else it }
-        save(current.take(at) + missing + current.drop(at))
+        save(current.take(at) + ahead + current.drop(at) + fallbacks)
     }
 
     companion object {
         private const val Tag = "SourceModules"
-        // how long a module may take to find a song before the next provider in the order plays it
-        private const val ModuleTimeoutMs = 12_000L
+        // Balanced provider budget (4.2s): plenty for healthy SoundCloud/Monochrome lookups,
+        // while falling through to YouTube 3.3s faster when an external provider is unreachable.
+        private const val ModuleTimeoutMs = 4_200L
         // the choice every module names its stream quality with, and the option data saver steps down to
         const val QualityChoice = "quality"
         private const val SaverOption = "high"
         /** youtube music in the provider order: not a module, and needs no account */
         const val YouTubeId = "youtube"
+        /** free community/regional packs that sit after YouTube by default as fallback sources */
+        private val FallbackIds = setOf(ServiceIds.SOUNDCLOUD, "nhaccuatui", "netease")
         // modules added later (jiosaavn, link modules) aren't listed: refresh slots them in just ahead of youtube, where they get asked
-        private val KnownOrder = listOf(MonochromeModule.Id, ServiceIds.NAVIDROME, ServiceIds.APPLE_MUSIC, YouTubeId)
+        private val KnownOrder = listOf(
+            MonochromeModule.Id,
+            ServiceIds.NAVIDROME,
+            ServiceIds.APPLE_MUSIC,
+            ServiceIds.SPOTIFY,
+            YouTubeId,
+            ServiceIds.SOUNDCLOUD,
+            "nhaccuatui",
+            "netease",
+        )
     }
 }

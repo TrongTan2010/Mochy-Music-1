@@ -104,45 +104,85 @@ internal fun PopupSheetState.showKindPage(session: SongShareSession): PopupSheet
                 enabled = lyrics is Fetched.Found,
                 onClick = { session.startLyrics(popup) },
             ) { TilePicture(session, SongShareKind.Lyrics, ShareStyle.Card) }
-            val providerHint = session.linkProvider?.takeIf { it != "YouTube Music" } ?: preferredProvider
+            val activeSource = session.linkSource
+            val isSoundCloudActive = activeSource == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud
+            val providerHint = if (isSoundCloudActive) {
+                "SoundCloud"
+            } else {
+                session.linkProvider?.takeIf { it != "YouTube Music" } ?: preferredProvider
+            }
             ChoiceTile(
                 title = stringResource(R.string.song_share_type_link),
                 subtitle = when {
+                    session.linkLoading -> "Đang lấy link ${activeSource?.label ?: "nhạc"}…"
+                    isSoundCloudActive && session.link != null -> "Tự nhận diện nguồn: SoundCloud"
                     session.link == null && preferredProvider == null -> stringResource(R.string.song_share_type_link_missing)
                     providerHint != null -> stringResource(R.string.song_share_type_link_service_hint, providerHint)
-                    else -> stringResource(R.string.song_share_type_link_hint)
+                    else -> "Tự nhận diện nguồn: ${activeSource?.label ?: "YouTube Music"}"
                 },
                 enabled = session.link != null || preferredProvider != null,
                 onClick = {
-                    scope.launch {
-                        val resolved = withContext(Dispatchers.IO) {
-                            ServiceLinkResolver.resolvePreferredSongLink(context, session.song)
-                        } ?: session.link
-                        if (resolved != null) {
-                            session.link = resolved
-                            val provider = ServiceLinkResolver.providerDisplayName(resolved)
-                            session.linkProvider = provider
-                            if (ServiceLinkResolver.copyToClipboard(context, session.share.title, resolved)) {
-                                val toastText = if (provider != null && provider != "YouTube Music") {
-                                    context.getString(R.string.song_share_service_link_copied, provider)
-                                } else {
-                                    context.getString(R.string.song_share_link_copied)
-                                }
-                                TopToaster.show(toastText, thumbnail = session.song.thumbnailUrl)
-                            }
-                        } else if (copySongLink(context, session)) {
-                            TopToaster.show(context.getString(R.string.song_share_link_copied), thumbnail = session.song.thumbnailUrl)
+                    if (isSoundCloudActive) {
+                        if (copySongLink(context, session)) {
+                            TopToaster.show("Đã sao chép link SoundCloud", thumbnail = session.song.thumbnailUrl)
                         }
                         popup.dismissAll()
+                    } else {
+                        scope.launch {
+                            val resolved = withContext(Dispatchers.IO) {
+                                ServiceLinkResolver.resolvePreferredSongLink(context, session.song)
+                            } ?: session.link
+                            if (resolved != null) {
+                                session.link = resolved
+                                val provider = ServiceLinkResolver.providerDisplayName(resolved)
+                                session.linkProvider = provider
+                                if (ServiceLinkResolver.copyToClipboard(context, session.share.title, resolved)) {
+                                    val toastText = if (provider != null && provider != "YouTube Music") {
+                                        context.getString(R.string.song_share_service_link_copied, provider)
+                                    } else {
+                                        "Đã sao chép link YouTube Music"
+                                    }
+                                    TopToaster.show(toastText, thumbnail = session.song.thumbnailUrl)
+                                }
+                            } else if (copySongLink(context, session)) {
+                                TopToaster.show("Đã sao chép link YouTube Music", thumbnail = session.song.thumbnailUrl)
+                            }
+                            popup.dismissAll()
+                        }
                     }
                 },
             ) {
                 Icon(
                     painterResource(R.drawable.link),
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
+                    tint = if (isSoundCloudActive) Color(0xFFFF5500) else Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.align(Alignment.Center).size(40.dp),
                 )
+            }
+            if (!isSoundCloudActive && (session.soundCloudLink != null || session.soundCloudLoading)) {
+                ChoiceTile(
+                    title = "Sao chép link SoundCloud",
+                    subtitle = if (session.soundCloudLink != null) {
+                        "Lấy link bài này trực tiếp trên SoundCloud"
+                    } else {
+                        "Đang tìm bài này trên SoundCloud…"
+                    },
+                    enabled = session.soundCloudLink != null,
+                    onClick = {
+                        val scUrl = session.soundCloudLink
+                        if (scUrl != null && com.mochyy.mochymusic.utils.SongLinkResolver.copyLinkToClipboard(context, session.share.title, scUrl)) {
+                            TopToaster.show("Đã sao chép link SoundCloud", thumbnail = session.song.thumbnailUrl)
+                        }
+                        popup.dismissAll()
+                    },
+                ) {
+                    Icon(
+                        painterResource(R.drawable.link),
+                        contentDescription = null,
+                        tint = Color(0xFFFF5500),
+                        modifier = Modifier.align(Alignment.Center).size(40.dp),
+                    )
+                }
             }
         }
     }

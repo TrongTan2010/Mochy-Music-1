@@ -156,17 +156,19 @@ class PlayerConnection(
     // the remote while it steers something, so every button below knows where it goes
     private fun steering(): RemoteControl? = remote?.takeIf { steerTarget.value != null }
 
-    val isEffectivelyPlaying = combine(
-        isPlaying,
-        service.castConnectionHandler?.isCasting ?: MutableStateFlow(false),
-        service.castConnectionHandler?.castIsPlaying ?: MutableStateFlow(false),
-        steerTarget,
-        steerNow,
-    ) { localPlaying, isCasting, castPlaying, target, now ->
-        when {
-            target != null -> now?.playing == true
-            isCasting -> castPlaying
-            else -> localPlaying
+    val isEffectivelyPlaying = service.castConnectionHandlerFlow.flatMapLatest { cast ->
+        combine(
+            isPlaying,
+            cast?.isCasting ?: MutableStateFlow(false),
+            cast?.castIsPlaying ?: MutableStateFlow(false),
+            steerTarget,
+            steerNow,
+        ) { localPlaying, isCasting, castPlaying, target, now ->
+            when {
+                target != null -> now?.playing == true
+                isCasting -> castPlaying
+                else -> localPlaying
+            }
         }
     }.stateIn(
         scope,
@@ -174,21 +176,23 @@ class PlayerConnection(
         player.playbackState != STATE_ENDED && player.playWhenReady
     )
 
-    val effectivePlaybackState: StateFlow<Int> = combine(
-        playbackState,
-        service.castConnectionHandler?.isCasting ?: MutableStateFlow(false),
-        service.castConnectionHandler?.castIsBuffering ?: MutableStateFlow(false),
-        steerTarget,
-        steerNow,
-    ) { localState, casting, castBuffering, target, now ->
-        when {
-            target != null -> when {
-                now == null -> Player.STATE_BUFFERING
-                now.song == null -> Player.STATE_IDLE
-                else -> Player.STATE_READY
+    val effectivePlaybackState: StateFlow<Int> = service.castConnectionHandlerFlow.flatMapLatest { cast ->
+        combine(
+            playbackState,
+            cast?.isCasting ?: MutableStateFlow(false),
+            cast?.castIsBuffering ?: MutableStateFlow(false),
+            steerTarget,
+            steerNow,
+        ) { localState, casting, castBuffering, target, now ->
+            when {
+                target != null -> when {
+                    now == null -> Player.STATE_BUFFERING
+                    now.song == null -> Player.STATE_IDLE
+                    else -> Player.STATE_READY
+                }
+                casting -> if (castBuffering) Player.STATE_BUFFERING else Player.STATE_READY
+                else -> localState
             }
-            casting -> if (castBuffering) Player.STATE_BUFFERING else Player.STATE_READY
-            else -> localState
         }
     }.stateIn(scope, SharingStarted.Lazily, player.playbackState)
 
@@ -373,13 +377,20 @@ class PlayerConnection(
         )
     }
 
-    // nudged by player callbacks so the position poller sleeps with zero wakeups while paused
-    private val progressNudge = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    // Monotonic wakeup counter for the progress poller: unlike MutableSharedFlow(replay = 0),
+    // wakeups emitted between polls can never be dropped and freeze the playback timer.
+    private val progressNudgeCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    private val progressNudgeSeq = MutableStateFlow(0L)
+
+    private fun nudgeProgress() {
+        progressNudgeSeq.value = progressNudgeCounter.incrementAndGet()
+    }
 
     val progressState: kotlinx.coroutines.flow.StateFlow<com.mochyy.mochymusic.ui.player.models.ProgressState> =
         kotlinx.coroutines.flow.callbackFlow {
             while (true) {
                 isUiVisible.first { it }
+                val seenSeq = progressNudgeSeq.value
                 var moving = false
                 try {
                     val cast = service.castConnectionHandler
@@ -409,13 +420,22 @@ class PlayerConnection(
                         val p = attachedPlayer
                         if (p != null) {
                             val position = p.currentPosition.coerceAtLeast(0L)
-                            val duration = p.duration.coerceAtLeast(0L)
-                            moving = p.isPlaying || p.playbackState == Player.STATE_BUFFERING
+                            val rawDuration = p.duration
+                            val fallbackDurationMs = (mediaMetadata.value?.duration?.toLong() ?: 0L) * 1000L
+                            val duration = when {
+                                rawDuration != C.TIME_UNSET && rawDuration > 0L -> rawDuration
+                                fallbackDurationMs > 0L -> fallbackDurationMs
+                                else -> 0L
+                            }
+                            val state = p.playbackState
+                            moving = p.isPlaying ||
+                                state == Player.STATE_BUFFERING ||
+                                (p.playWhenReady && state != Player.STATE_ENDED && state != Player.STATE_IDLE)
                             trySend(
                                 com.mochyy.mochymusic.ui.player.models.ProgressState(
                                     position = position,
                                     duration = duration,
-                                    percentage = if (duration > 0L) position.toFloat() / duration else 0f,
+                                    percentage = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                 )
                             )
                         }
@@ -424,7 +444,8 @@ class PlayerConnection(
                 if (moving) {
                     kotlinx.coroutines.delay(66L)
                 } else {
-                    progressNudge.first()
+                    // Guaranteed wakeup for any signal emitted after seenSeq
+                    progressNudgeSeq.first { it != seenSeq }
                 }
             }
         }.distinctUntilChanged().stateIn(
@@ -499,6 +520,7 @@ class PlayerConnection(
     var onSkipPrevious: (() -> Unit)? = null
     var onSkipNext: (() -> Unit)? = null
 
+    @Volatile
     private var attachedPlayer: Player? = null
 
     init {
@@ -509,6 +531,13 @@ class PlayerConnection(
                     if (newPlayer != null && newPlayer != attachedPlayer) {
                         updateAttachedPlayer(newPlayer)
                     }
+                }
+            }
+
+            // Wake the progress poller whenever the app returns to foreground so timestamps never stay stale
+            scope.launch {
+                isUiVisible.collect { visible ->
+                    if (visible) nudgeProgress()
                 }
             }
 
@@ -526,7 +555,7 @@ class PlayerConnection(
                         cast.castDuration,
                         cast.castPosition,
                     ) { _, _, _, _, _ -> }.collect {
-                        progressNudge.tryEmit(Unit)
+                        nudgeProgress()
                     }
                 }
             }
@@ -555,7 +584,7 @@ class PlayerConnection(
             snapshotWindows = null
             publishQueueSnapshot()
             updateCanSkipPreviousAndNext()
-            progressNudge.tryEmit(Unit)
+            nudgeProgress()
             return
         }
         if (now == null) return
@@ -565,7 +594,7 @@ class PlayerConnection(
         canSkipPrevious.value = now.song != null
         canSkipNext.value = now.upNext.isNotEmpty()
         queueSnapshot.value = steeredQueue(target, now)
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     // the steered device's song and what plays after it, as the queue page, the song row and the swipe read a queue
@@ -613,7 +642,7 @@ class PlayerConnection(
             repeatMode.value = newPlayer.repeatMode
         }
         publishQueueSnapshot()
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
 
         Timber.tag(TAG).d("Attached to new player instance: $newPlayer")
     }
@@ -939,7 +968,7 @@ class PlayerConnection(
     fun seekTo(position: Long) {
         steering()?.let {
             it.seek(position)
-            progressNudge.tryEmit(Unit)
+            nudgeProgress()
             return
         }
         seekToHere(position)
@@ -954,7 +983,7 @@ class PlayerConnection(
                 service.transport.cancel()
                 player.seekTo(position)
             }
-            progressNudge.tryEmit(Unit)
+            nudgeProgress()
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "Error in seekTo")
         }
@@ -1012,7 +1041,7 @@ class PlayerConnection(
             if (castHandler?.isCasting?.value == true) {
                 if (effectivePositionMs > 3000L || !player.hasPreviousMediaItem()) {
                     castHandler.seekTo(0L)
-                    progressNudge.tryEmit(Unit)
+                    nudgeProgress()
                     onRestartSong?.invoke()
                 } else {
                     castHandler.skipToPrevious()
@@ -1031,7 +1060,7 @@ class PlayerConnection(
     override fun onPlaybackStateChanged(state: Int) {
         playbackState.value = state
         error.value = player.playerError
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onPlayWhenReadyChanged(
@@ -1039,11 +1068,11 @@ class PlayerConnection(
         reason: Int,
     ) {
         playWhenReady.value = newPlayWhenReady
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onPositionDiscontinuity(
@@ -1051,7 +1080,7 @@ class PlayerConnection(
         newPosition: Player.PositionInfo,
         reason: Int,
     ) {
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onMediaItemTransition(
@@ -1063,7 +1092,7 @@ class PlayerConnection(
         currentWindowIndex.value = player.getCurrentQueueIndex()
         publishQueueSnapshot()
         updateCanSkipPreviousAndNext()
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -1142,7 +1171,7 @@ class PlayerConnection(
         currentWindowIndex.value = player.getCurrentQueueIndex()
         publishQueueSnapshot()
         updateCanSkipPreviousAndNext()
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onShuffleModeEnabledChanged(enabled: Boolean) {
@@ -1151,7 +1180,7 @@ class PlayerConnection(
         currentWindowIndex.value = player.getCurrentQueueIndex()
         publishQueueSnapshot()
         updateCanSkipPreviousAndNext()
-        progressNudge.tryEmit(Unit)
+        nudgeProgress()
     }
 
     override fun onRepeatModeChanged(mode: Int) {

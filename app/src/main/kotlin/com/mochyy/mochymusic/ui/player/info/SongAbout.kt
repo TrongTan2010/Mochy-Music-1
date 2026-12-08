@@ -39,6 +39,7 @@ data class SongAbout(
     val lengthSeconds: Int? = null,
     val libraryYear: Int? = null,
     val libraryAlbum: String? = null,
+    val isSoundCloudTrack: Boolean = false,
     val musixmatchDone: Boolean = false,
     val musixmatch: SongSourceDetail? = null,
     val musixmatchPageDone: Boolean = false,
@@ -54,28 +55,27 @@ data class SongAbout(
     val artists: List<AboutArtist> = emptyList(),
     val links: List<StoreLink> = emptyList(),
 ) {
+    /** every source that can fill in the facts has answered (or given up) */
     val factsDone: Boolean get() = musixmatchDone && geniusDone && wikiDone && moduleDone
 
     val genre: String?
         get() = listOf(module?.genres, musixmatch?.genres, wiki?.genres, genius?.genres)
             .firstOrNull { !it.isNullOrEmpty() }
             ?.take(2)?.joinToString(", ") { it.replaceFirstChar(Char::titlecase) }
-
     val released: String?
         get() = (module?.releaseDate ?: musixmatch?.releaseDate ?: wiki?.releaseDate ?: genius?.releaseDate)
             ?.let(::readableDate) ?: libraryYear?.toString()
-
-    val album: String? get() = libraryAlbum ?: module?.album ?: musixmatch?.album ?: genius?.album
-
+    val album: String?
+        get() = libraryAlbum ?: module?.album ?: musixmatch?.album ?: genius?.album
     val writtenBy: String?
-        get() = module?.writers.orEmpty().ifEmpty { genius?.writers.orEmpty() }.ifEmpty { wiki?.writers.orEmpty() }
+        get() = module?.writers.orEmpty()
+            .ifEmpty { genius?.writers.orEmpty() }
+            .ifEmpty { wiki?.writers.orEmpty() }
             .joinToString(", ").ifBlank { null }
-
     val producedBy: String?
-        get() = module?.producers.orEmpty().ifEmpty { genius?.producers.orEmpty() }.ifEmpty { wiki?.producers.orEmpty() }
-            .joinToString(", ").ifBlank { null }
-
-    val label: String? get() = module?.label ?: wiki?.label
+        get() = module?.producers.orEmpty().ifEmpty { genius?.producers.orEmpty() }.ifEmpty { wiki?.producers.orEmpty() }.joinToString(", ").ifBlank { null }
+    val label: String?
+        get() = module?.label ?: wiki?.label
 }
 
 data class AboutArtist(val id: String?, val name: String, val imageUrl: String?)
@@ -89,7 +89,11 @@ object SongAboutLoader {
         cache.clear()
     }
 
-    fun load(song: MediaMetadata, database: MusicDatabase, @Suppress("UNUSED_PARAMETER") context: Context): Flow<SongAbout> = channelFlow {
+    fun load(
+        song: MediaMetadata,
+        database: MusicDatabase,
+        @Suppress("UNUSED_PARAMETER") context: Context,
+    ): Flow<SongAbout> = channelFlow {
         val cached = cache[song.id]
         if (cached != null && cached.factsDone && cached.youtubeDone && cached.musixmatchPageDone) {
             send(cached)
@@ -118,16 +122,18 @@ object SongAboutLoader {
             trySend(state.value)
         }
 
+        val isSoundCloud = song.id.startsWith("SC_")
+
         val track = TrackQuery(
             title = song.title,
             artists = song.artists.map { it.name },
             album = song.album?.title,
             durationMs = song.duration.takeIf { it > 0 }?.times(1000L),
-            videoId = youtubeIdOrNull(song.id),
+            videoId = if (isSoundCloud) song.id else youtubeIdOrNull(song.id),
         )
 
         launch {
-            val description = if (song.id.startsWith("LOCAL_") || !hasCatalog) null
+            val description = if (song.id.startsWith("LOCAL_") || isSoundCloud || !hasCatalog) null
             else CatalogBackend.getMediaInfo(song.id).getOrNull()?.description?.trim()?.takeIf { it.isNotEmpty() }
             publish { it.copy(youtubeDone = true, youtubeDescription = description) }
         }
@@ -212,6 +218,7 @@ object SongAboutLoader {
             lengthSeconds = song.duration.takeIf { it > 0 },
             libraryYear = stored?.song?.year ?: stored?.album?.year,
             libraryAlbum = song.album?.title ?: stored?.song?.albumName,
+            isSoundCloudTrack = song.id.startsWith("SC_"),
             artists = song.artists.map { AboutArtist(it.id, it.name, null) },
         ).withLinks(song)
     }
@@ -220,13 +227,20 @@ object SongAboutLoader {
         links = linksFor(song, musixmatch?.spotifyId ?: genius?.spotifyId, musixmatch?.appleMusicId ?: genius?.appleMusicId),
     )
 
-    private suspend fun artistPhotos(song: MediaMetadata, database: MusicDatabase): Map<String, String> = coroutineScope {
+    // the library's photo when the artist is in it, otherwise CatalogBackend, in parallel
+    private suspend fun artistPhotos(
+        song: MediaMetadata,
+        database: MusicDatabase,
+    ): Map<String, String> = coroutineScope {
         song.artists.filter { !it.id.isNullOrBlank() }.map { artist ->
             async {
                 val id = artist.id!!
                 val url = runCatching {
-                    database.artist(id).first()?.artist?.thumbnailUrl
-                        ?: if (CatalogBackend.isAvailable.value) CatalogBackend.artist(id).getOrNull()?.artist?.thumbnail else null
+                    database.artist(id).first()?.artist?.thumbnailUrl ?: if (!id.startsWith("SC_ARTIST_") && CatalogBackend.isAvailable.value) {
+                        CatalogBackend.artist(id).getOrNull()?.artist?.thumbnail
+                    } else {
+                        null
+                    }
                 }.getOrNull()?.resize(240, 240)
                 url?.let { artist.name to it }
             }
@@ -235,12 +249,13 @@ object SongAboutLoader {
 
     private fun linksFor(song: MediaMetadata, spotifyId: String?, appleMusicId: String?): List<StoreLink> {
         val query = URLEncoder.encode("${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}".trim(), "UTF-8")
+        val isLocalOrSc = song.id.startsWith("LOCAL_") || song.id.startsWith("SC_")
         return listOfNotNull(
             StoreLink(
                 AccountService.SPOTIFY,
                 spotifyId?.let { "https://open.spotify.com/track/$it" } ?: "https://open.spotify.com/search/$query",
             ),
-            StoreLink(AccountService.YOUTUBE_MUSIC, "https://music.youtube.com/watch?v=${song.id}").takeIf { !song.id.startsWith("LOCAL_") },
+            StoreLink(AccountService.YOUTUBE_MUSIC, "https://music.youtube.com/watch?v=${song.id}").takeIf { !isLocalOrSc },
             StoreLink(
                 AccountService.APPLE_MUSIC,
                 appleMusicId?.let { "https://music.apple.com/song/$it" } ?: "https://music.apple.com/search?term=$query",

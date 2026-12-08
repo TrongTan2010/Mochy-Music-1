@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -74,12 +75,14 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.constants.NavigationBarAnimationSpec
 import com.mochyy.mochymusic.ui.theme.LookShapes
-import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.theme.LookTheme
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.theme.glitchJitterDp
 import com.mochyy.mochymusic.ui.theme.lookFade
-import com.mochyy.mochymusic.ui.theme.stepProgress
 import com.mochyy.mochymusic.ui.theme.squarable
+import com.mochyy.mochymusic.ui.theme.stepProgress
+import com.mochyy.mochymusic.ui.utils.AppMotion
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
@@ -89,10 +92,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 
-private val PlayerSheetAnimationSpec = spring<Dp>(
-    dampingRatio = 0.96f,
-    stiffness = 80f
-)
+// Apple Music fluid sheet spring via shared motion tokens (interruptible, reduced-motion aware)
+private val PlayerSheetAnimationSpec
+    get() = MochyMotionTokens.dpSpec(MochyMotionTokens.PlayerMorphDpSpring)
 
 // how far past the touch slop a drag has to go, summed over the whole drag, before the sheet opens or closes for it
 private val SheetSwipeCommit = 8.dp
@@ -110,9 +112,9 @@ private val SheetCloseTravel = 36.dp
 // the mini player let go of slowly opens once it was pulled this far up; less drops back into the mini player
 private val SheetOpenTravel = 36.dp
 
-// how quickly a sheet let go of still settles (the soft spring's own pace); a faster finger raises it
-private const val SettleOmega = 8.94f
-private const val MaxSettleOmega = 42f
+// how quickly a sheet let go of still settles (lush Apple Music spring pace); a faster finger raises it
+private const val SettleOmega = 10.5f
+private const val MaxSettleOmega = 34f
 
 // how far the mini player has to be pulled down over the drag before it's dismissed, which stops playback and clears the queue
 private val MiniPlayerDismissCommit = 48.dp
@@ -132,13 +134,13 @@ private const val PillPressMaxProgress = 0.02f
 /** The progress the mini player's hairline outline and shadow are gone by. */
 private const val PillEdgeFadeEnd = 0.08f
 
-/** The collapsed sheet, the mini player: its corners; how tall it is and how far in from each side are the MiniPillFrame's. */
-private val PillCornerRadius = 20.dp
-private val PillShape by squarable { RoundedCornerShape(PillCornerRadius) }
+/** The collapsed sheet, the Apple Music floating mini player capsule: full semicircular pill ends (or square under a look theme). */
+private val PillCornerRadius = 32.dp
+private val PillShape by squarable { RoundedCornerShape(50) }
 
 private val PillTiltSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 420f,
+    dampingRatio = 0.92f,
+    stiffness = 400f,
 )
 
 /** The mini player's press: how far in (0 to 1), and where it landed, -1 to 1 across the sheet. */
@@ -192,6 +194,10 @@ fun BottomSheet(
     onTouchActivity: ((touching: Boolean) -> Unit)? = null,
     // false while what's on the open sheet handles every swipe itself; the sheet then leaves them all alone
     dragsWhenOpen: () -> Boolean = { true },
+    /** Progress where secondary full-player controls begin fading in while opening (default: final 35%). */
+    contentRevealStart: Float = MochyMotionTokens.PlayerSecondaryRevealStart,
+    /** Progress floor where secondary controls finish fading out immediately when pulling down. */
+    contentCollapseFadeFloor: Float = MochyMotionTokens.PlayerSecondaryCollapseFadeFloor,
     sharedContent: @Composable (BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -331,14 +337,16 @@ fun BottomSheet(
 
             // where the mini player sits across the screen, and whether the wide bar's glass already lies under it
             val pillFrame = LocalMiniPillFrame.current
+            val dockCollapse = LocalDockCollapseProgress.current
+            val showCollapsedSearch = LocalDockCollapsedSearchEnabled.current
             // a look's glass that draws its own edge leaves mochy's hairline and shadow off the mini player
             val moduleGlass = rememberChromeModuleGlass()
             val currentPillFrame by androidx.compose.runtime.rememberUpdatedState(pillFrame)
-            // in the wide bar the pill is a stadium like the bar round it, so it lifts out of it cleanly
-            val pillCorner = when {
-                LookShapes.square -> 0.dp
-                pillFrame.merged -> pillFrame.height / 2
-                else -> PillCornerRadius
+            // Customizable Mini-Player corner radius (32dp = full semicircular capsule matching the Dock), or 0dp under square LookThemes
+            val pillCorner = if (LookShapes.square) {
+                0.dp
+            } else {
+                minOf(pillFrame.height / 2, UiCustomTheme.dockCornerDp.dp)
             }
 
             val sheetClipShape = remember {
@@ -376,8 +384,12 @@ fun BottomSheet(
                     .nestedScroll(remember(state) { state.preUpPostDownNestedScrollConnection })
             ) {
 
-                // the mini player's faint shadow, a layer of its own placed and tilted like the sheet because the sheet's clip would cut it off, it stays the pill's size
-                if (!pillFrame.merged && moduleGlass?.shadow != false) PillShadow(state, pillPress, pillFrame)
+                // The mini player's faint shadow. The sheet's clip would cut it off, so it's a
+                // layer of its own placed and tilted exactly like the sheet, and it fades with the
+                // hairline. It stays the pill's size: the opening sheet grows over it.
+                if (!pillFrame.merged && moduleGlass?.shadow != false) {
+                    PillShadow(state, pillPress, pillFrame, dockCollapse, showCollapsedSearch)
+                }
 
                 Box(
                     modifier = Modifier
@@ -386,9 +398,21 @@ fun BottomSheet(
                         .height(state.expandedBound)
                         .graphicsLayer {
                             val p = state.progress.coerceIn(0f, 1f)
-                            sheetClipShape.cr = androidx.compose.ui.unit.lerp(pillCorner, 0.dp, p).toPx()
-                            sheetClipShape.left = androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, p).toPx()
-                            sheetClipShape.right = androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, p).toPx()
+                            val c = if (pillFrame.merged) 0f else miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
+                            val extraStart = DockOrbClearance * c
+                            val extraEnd = if (showCollapsedSearch) DockOrbClearance * c else 0.dp
+                            // Apple Music / Material You container-transform card morph:
+                            // width expands swiftly out of the pill while lush rounded card corners (38dp)
+                            // stay visible through mid-flight and flatten smoothly into full screen in the last 28%.
+                            val wEased = 1f - (1f - p).pow(2.2f)
+                            val cardCorner = if (p < 0.72f) {
+                                androidx.compose.ui.unit.lerp(pillCorner, 38.dp, (p / 0.72f).coerceIn(0f, 1f))
+                            } else {
+                                androidx.compose.ui.unit.lerp(38.dp, 0.dp, ((p - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                            }
+                            sheetClipShape.cr = cardCorner.toPx()
+                            sheetClipShape.left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, wEased) + extraStart).toPx()
+                            sheetClipShape.right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, wEased) + extraEnd).toPx()
                             sheetClipShape.visibleHeight = androidx.compose.ui.unit.lerp(currentPillFrame.height, state.expandedBound, p).toPx()
 
                             shape = sheetClipShape
@@ -401,15 +425,18 @@ fun BottomSheet(
                             // the pill's hairline fades out as it opens (it used to drop in one frame at 5%); the wide bar draws its own round both halves
                             val edge = 1f - p / PillEdgeFadeEnd
                             if (edge > 0f && !pillFrame.merged && moduleGlass?.outline != false) {
-                                val left = androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, p).toPx()
-                                val right = androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, p).toPx()
+                                val c = miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
+                                val extraEnd = if (showCollapsedSearch) DockOrbClearance * c else 0.dp
+                                val wEased = 1f - (1f - p).pow(2.2f)
+                                val left = (androidx.compose.ui.unit.lerp(pillFrame.start, 0.dp, wEased) + DockOrbClearance * c).toPx()
+                                val right = (androidx.compose.ui.unit.lerp(pillFrame.end, 0.dp, wEased) + extraEnd).toPx()
                                 drawChromeOutline(
                                     topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
                                     size = androidx.compose.ui.geometry.Size(
                                         size.width - left - right,
                                         androidx.compose.ui.unit.lerp(currentPillFrame.height, state.expandedBound, p).toPx(),
                                     ),
-                                    cornerRadius = androidx.compose.ui.unit.lerp(pillCorner, 0.dp, p).toPx(),
+                                    cornerRadius = androidx.compose.ui.unit.lerp(pillCorner, 38.dp, (p / 0.72f).coerceIn(0f, 1f)).toPx(),
                                     alpha = edge,
                                 )
                             }
@@ -420,6 +447,16 @@ fun BottomSheet(
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 if (state.isExpandedOrExpanding || state.isDismissed || state.progress > 0.35f) return@awaitEachGesture
+                                val rightLimit = size.width - sheetClipShape.right
+                                if (
+                                    !state.isCollapsed ||
+                                    down.position.x < sheetClipShape.left ||
+                                    down.position.x > rightLimit ||
+                                    down.position.y < 0f ||
+                                    down.position.y > sheetClipShape.visibleHeight
+                                ) {
+                                    return@awaitEachGesture
+                                }
                                 down.consume()
                                 val up = waitForUpOrCancellation() ?: return@awaitEachGesture
                                 up.consume()
@@ -457,10 +494,19 @@ fun BottomSheet(
                                         .changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: continue
                                     // in the wide bar the glass round it holds still, so the mini player alone doesn't tilt
                                     if (state.progress >= PillPressMaxProgress || currentPillFrame.merged) continue
-                                    if (size.width > 0 && size.height > 0) {
-                                        pillPress.normalizedX = ((down.position.x / size.width) * 2f - 1f).coerceIn(-1f, 1f)
-                                        pillPress.normalizedY = ((down.position.y / size.height) * 2f - 1f).coerceIn(-1f, 1f)
-                                    }
+                                    val pillLeft = sheetClipShape.left
+                                    val pillRight = size.width - sheetClipShape.right
+                                    val pillW = (pillRight - pillLeft).coerceAtLeast(1f)
+                                    val pillH = sheetClipShape.visibleHeight.takeIf { it > 1f }
+                                        ?: currentPillFrame.height.toPx().coerceAtLeast(1f)
+                                    if (
+                                        down.position.x < pillLeft ||
+                                        down.position.x > pillRight ||
+                                        down.position.y < 0f ||
+                                        down.position.y > pillH
+                                    ) continue
+                                    pillPress.normalizedX = (((down.position.x - pillLeft) / pillW) * 2f - 1f).coerceIn(-1f, 1f)
+                                    pillPress.normalizedY = ((down.position.y / pillH) * 2f - 1f).coerceIn(-1f, 1f)
                                     coroutineScope.launch { pillPress.amount.animateTo(1f, PillTiltSpring) }
                                     // let go when the finger lifts or as soon as the sheet leaves the pill under a drag
                                     while (true) {
@@ -472,6 +518,9 @@ fun BottomSheet(
                             }
                         }
                         .pointerInput(state, isExpandable) {
+                            if (state.isHeld) {
+                                state.release(0f, 1.dp.toPx(), collapse = state.progress < 0.5f)
+                            }
                             if (!isExpandable) return@pointerInput
                             val velocityTracker = VelocityTracker()
                             // set once a swipe on the expanded sheet has been handed over, from then on the whole drag in both directions goes to that handler
@@ -516,6 +565,15 @@ fun BottomSheet(
                             detectSheetDrag(
                                 // the sideways video mode reads to us turned a quarter: its scrolls look like swipes, so it gets them all
                                 enabled = { state.progress <= 0.5f || currentDragsWhenOpen() },
+                                // Ignore drags starting outside the visible mini-player pill (e.g. over the collapsed dock orbs)
+                                canStart = { pos ->
+                                    !state.isCollapsed || (
+                                        pos.x >= sheetClipShape.left &&
+                                        pos.x <= size.width - sheetClipShape.right &&
+                                        pos.y >= 0f &&
+                                        pos.y <= sheetClipShape.visibleHeight
+                                    )
+                                },
                                 // open, the lists and sliders inside get the first word: a slanted scroll is theirs
                                 slopScale = { if (state.progress > 0.5f) OpenSheetSlopScale else 1f },
                                 onDragStart = { start ->
@@ -714,12 +772,46 @@ fun BottomSheet(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    val p = ((state.progress.coerceIn(0f, 1f) - 0.25f) / 0.60f).coerceIn(0f, 1f)
-                                    alpha = lookFade(p)
-                                    if (LookTheme.glitchMotion && p > 0f && p < 1f) {
-                                        val q = stepProgress(p, 260)
-                                        translationX = glitchJitterDp(q).dp.toPx()
-                                        scaleY = com.mochyy.mochymusic.ui.theme.glitchScaleY(q)
+                                    val p = state.progress.coerceIn(0f, 1f)
+                                    if (LookTheme.glitchMotion || LookTheme.flickerMotion) {
+                                        val lp = ((p - 0.25f) / 0.60f).coerceIn(0f, 1f)
+                                        alpha = lookFade(lp)
+                                        if (LookTheme.glitchMotion && lp > 0f && lp < 1f) {
+                                            val q = stepProgress(lp, 260)
+                                            translationX = glitchJitterDp(q).dp.toPx()
+                                            scaleY = com.mochyy.mochymusic.ui.theme.glitchScaleY(q)
+                                        } else {
+                                            translationX = 0f
+                                            scaleY = 1f
+                                        }
+                                        translationY = 0f
+                                        scaleX = 1f
+                                    } else {
+                                        val reduced = AppMotion.isReducedMotion
+                                        val closing = !state.isExpandedOrExpanding || state.isHeld
+                                        val reveal = if (reduced) {
+                                            ((p - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                                        } else if (closing) {
+                                            // Closing: tuck full-player content smoothly back into the shrinking Mini-Player card
+                                            MochyMotionTokens.smoothRange(p, contentCollapseFadeFloor, 1f)
+                                        } else {
+                                            // Opening: expressive GPU container-transform bloom upward out of the Mini-Player
+                                            MochyMotionTokens.smoothRange(p, contentRevealStart, 0.96f)
+                                        }
+                                        alpha = reveal
+                                        if (!reduced && reveal < 0.999f) {
+                                            val riseDp = if (closing) 48.dp else 68.dp
+                                            val minScale = if (closing) 0.88f else 0.86f
+                                            translationY = (1f - reveal) * riseDp.toPx()
+                                            val s = minScale + (1f - minScale) * reveal
+                                            scaleX = s
+                                            scaleY = s
+                                            transformOrigin = TransformOrigin(0.5f, 0.28f)
+                                        } else {
+                                            translationY = 0f
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                        }
                                     }
                                 }
                         ) {
@@ -756,7 +848,13 @@ fun BottomSheet(
 
 // its own function, so the shadow showing or hiding at 8% open recomposes only this
 @Composable
-private fun BoxScope.PillShadow(state: BottomSheetState, pillPress: PillPress, pillFrame: MiniPillFrame) {
+private fun BoxScope.PillShadow(
+    state: BottomSheetState,
+    pillPress: PillPress,
+    pillFrame: MiniPillFrame,
+    dockCollapse: () -> Float = { 0f },
+    showCollapsedSearch: Boolean = true,
+) {
     val showPillShadow by remember(state) {
         derivedStateOf { !state.isDismissed && state.progress < PillEdgeFadeEnd }
     }
@@ -774,9 +872,18 @@ private fun BoxScope.PillShadow(state: BottomSheetState, pillPress: PillPress, p
         ) {
             Box(
                 modifier = Modifier
-                    .padding(start = pillFrame.start, end = pillFrame.end)
-                    .fillMaxWidth()
-                    .height(pillFrame.height)
+                    .layout { measurable, constraints ->
+                        val p = state.progress.coerceIn(0f, 1f)
+                        val c = miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) * (1f - p)
+                        val leftPx = (pillFrame.start + DockOrbClearance * c).roundToPx()
+                        val rightPx = (pillFrame.end + if (showCollapsedSearch) DockOrbClearance * c else 0.dp).roundToPx()
+                        val w = (constraints.maxWidth - leftPx - rightPx).coerceAtLeast(1)
+                        val h = pillFrame.height.roundToPx().coerceAtLeast(1)
+                        val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+                        layout(constraints.maxWidth, h) {
+                            placeable.place(leftPx, 0)
+                        }
+                    }
                     .dropShadow(PillShape, ChromeShadow)
             )
         }
@@ -789,6 +896,7 @@ private const val OpenSheetSlopScale = 2f
 // like detectDragGestures, but it gives way: a drag a list or slider inside already took stays theirs, and it waits longer so a slanted scroll starts the list
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectSheetDrag(
     enabled: () -> Boolean,
+    canStart: (Offset) -> Boolean = { true },
     slopScale: () -> Float,
     onDragStart: (Offset) -> Unit,
     onDrag: (androidx.compose.ui.input.pointer.PointerInputChange, Offset) -> Unit,
@@ -796,7 +904,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectSh
     onDragCancel: () -> Unit,
 ) = awaitEachGesture {
     val down = awaitFirstDown(requireUnconsumed = false)
-    if (!enabled()) return@awaitEachGesture
+    if (!enabled() || !canStart(down.position)) return@awaitEachGesture
     val slop = viewConfiguration.touchSlop * slopScale()
     var total = Offset.Zero
     var started: androidx.compose.ui.input.pointer.PointerInputChange? = null
@@ -816,11 +924,17 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectSh
     val distance = total.getDistance()
     onDragStart(started.position)
     onDrag(started, if (distance > 0f) total * ((distance - slop) / distance) else Offset.Zero)
-    val finished = drag(started.id) {
-        onDrag(it, it.positionChange())
-        it.consume()
+    var ended = false
+    try {
+        val finished = drag(started.id) {
+            onDrag(it, it.positionChange())
+            it.consume()
+        }
+        ended = true
+        if (finished) onDragEnd() else onDragCancel()
+    } finally {
+        if (!ended) onDragCancel()
     }
-    if (finished) onDragEnd() else onDragCancel()
 }
 
 // its own function, so the sheet leaving collapsed or dismissed doesn't recompose the whole sheet
@@ -874,7 +988,13 @@ class BottomSheetState(
     val isExpandedOrExpanding by derivedStateOf { anchor() == expandedAnchor }
 
     val progress by derivedStateOf {
-        1f - (animatable.upperBound!! - animatable.value) / (animatable.upperBound!! - collapsedBound)
+        val upper = animatable.upperBound!!
+        val span = upper - collapsedBound
+        if (span <= 0.dp) {
+            if (animatable.value >= upper) 1f else 0f
+        } else {
+            (1f - (upper - animatable.value) / span).takeIf { it.isFinite() } ?: 0f
+        }
     }
 
     var horizontalOffset by androidx.compose.runtime.mutableFloatStateOf(0f)
@@ -954,7 +1074,8 @@ class BottomSheetState(
 
     // moves the held sheet with the finger (px, down positive), never past open or the mini player
     fun dragHeld(deltaPx: Float, density: Float) {
-        heldAt = (heldAt - (deltaPx / density).dp).coerceIn(collapsedBound, expandedBound)
+        val minBound = collapsedBound.coerceAtMost(expandedBound)
+        heldAt = (heldAt - (deltaPx / density).dp).coerceIn(minBound, expandedBound)
         val target = heldAt
         coroutineScope.launch { animatable.snapTo(target) }
     }
@@ -970,10 +1091,17 @@ class BottomSheetState(
         isHeld = false
         val distance = abs((target - from).value)
         val toward = if (target < from) -velocity else velocity
-        // critically damped: at least as quick as the finger was going, so it never overshoots and never stalls
+        // Interruptible PlayerMorphSpring (0.86f / 360f); fast flicks raise stiffness so they never stall
         val omega = maxOf(SettleOmega, if (distance > 0.5f && toward > 0f) toward / distance else 0f)
             .coerceAtMost(MaxSettleOmega)
-        val spec = spring<Dp>(dampingRatio = 1f, stiffness = omega * omega)
+        val spec = if (AppMotion.isReducedMotion) {
+            MochyMotionTokens.ReducedMotionDpTween
+        } else {
+            spring<Dp>(
+                dampingRatio = MochyMotionTokens.PlayerMorphDpSpring.dampingRatio,
+                stiffness = maxOf(MochyMotionTokens.PlayerMorphDpSpring.stiffness, omega * omega),
+            )
+        }
         coroutineScope.launch { animatable.animateTo(target, spec, initialVelocity = velocity.dp) }
     }
 

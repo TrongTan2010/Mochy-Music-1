@@ -3,6 +3,7 @@
 package com.mochyy.mochymusic.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -14,13 +15,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -52,31 +60,42 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.constants.PlayerHorizontalPadding
 import com.mochyy.mochymusic.ui.component.SeekBarExpandSpring
+import com.mochyy.mochymusic.ui.component.bounceClick
 import com.mochyy.mochymusic.utils.makeTimeString
 import com.mochyy.mochymusic.ui.utils.rubberBand
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -97,7 +116,7 @@ fun PlayerProgressSlider(
     val playerConnection = LocalPlayerConnection.current ?: return
     val endTimestamp by com.mochyy.mochymusic.utils.rememberEnumPreference(
         com.mochyy.mochymusic.constants.PlayerEndTimestampKey,
-        com.mochyy.mochymusic.constants.PlayerEndTimestamp.END_TIME,
+        com.mochyy.mochymusic.constants.PlayerEndTimestamp.TIME_LEFT,
     )
     val progressFlow = playerConnection.uiState.progressState
     // only the bar and the time texts read the position, so a tick redraws them and not the whole slider
@@ -150,10 +169,33 @@ fun PlayerProgressSlider(
     }
     val transport = playerConnection.uiState.transportState.collectAsState()
     val transportState = transport.value
-    val seekBarStyle by com.mochyy.mochymusic.utils.rememberEnumPreference(
+    // Isolated via derivedStateOf so 15Hz progress.value ticks never recompose the slider or best-part lookup
+    val stableDurationMs by remember(durationKnown) {
+        derivedStateOf { if (durationKnown) progress.value.duration else 0L }
+    }
+    val bestPart = rememberBestPart(
+        durationMs = stableDurationMs,
+        active = active,
+    )
+    val bestPartFraction by remember(bestPart, stableDurationMs) {
+        derivedStateOf {
+            val bp = bestPart
+            if (bp == null || stableDurationMs <= 0L) null
+            else (bp.positionMs.toFloat() / stableDurationMs.toFloat()).coerceIn(0.04f, 0.96f)
+        }
+    }
+    val storedSeekBarStyle by com.mochyy.mochymusic.utils.rememberEnumPreference(
         com.mochyy.mochymusic.constants.SeekBarStyleKey,
         com.mochyy.mochymusic.ui.component.SeekBarStyle.DEFAULT,
     )
+    val seekBarStyle = if (
+        storedSeekBarStyle == com.mochyy.mochymusic.ui.component.SeekBarStyle.DEFAULT &&
+        com.mochyy.mochymusic.ui.component.UiCustomTheme.miniWavyProgress
+    ) {
+        com.mochyy.mochymusic.ui.component.SeekBarStyle.M3_EXPRESSIVE_LINE
+    } else {
+        storedSeekBarStyle
+    }
 
     // the material 3 bars follow the artwork palette while the plain and default bars stay white so they keep working over any cover
     val artworkColor = com.mochyy.mochymusic.LocalArtworkColor.current
@@ -232,17 +274,23 @@ fun PlayerProgressSlider(
             interactionSource = trackInteractionSource,
             thumb = { Spacer(modifier = Modifier.size(0.dp)) },
             track = {
-                com.mochyy.mochymusic.ui.component.SeekBarTrack(
-                    style = seekBarStyle,
-                    fractionProvider = { fill.fraction },
-                    activeColor = barActiveColor,
-                    inactiveColor = Color.White.copy(alpha = 0.24f),
-                    animateWave = transportState.isPlaying,
-                    active = held,
-                    loading = showBuffering,
-                    clockRunning = active,
-                    expandProvider = { expand.value },
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bestPartTrackMarker(bestPartFraction) { expand.value },
+                ) {
+                    com.mochyy.mochymusic.ui.component.SeekBarTrack(
+                        style = seekBarStyle,
+                        fractionProvider = { fill.fraction },
+                        activeColor = barActiveColor,
+                        inactiveColor = Color.White.copy(alpha = 0.24f),
+                        animateWave = transportState.isPlaying,
+                        active = held,
+                        loading = showBuffering,
+                        clockRunning = active,
+                        expandProvider = { expand.value },
+                    )
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -286,6 +334,17 @@ fun PlayerProgressSlider(
                 TimeText(text = elapsedText, style = timeStyle, color = timeColor)
             }
         }
+        BestPartJumpChip(
+            bestPart = bestPart,
+            visible = bestPart != null && durationKnown && failureLabel == null && !showLoading,
+            currentPositionMs = { sliderPosition ?: pendingSeek ?: progress.value.position },
+            onJump = { targetMs ->
+                playerConnection.seekTo(targetMs)
+                pendingSeek = targetMs
+                sliderState.value = targetMs.toFloat()
+            },
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
         TimeText(
             text = endText,
             style = timeStyle,
@@ -510,6 +569,145 @@ private fun LoadingLabel(style: TextStyle, color: Color) {
                 maxLines = 1,
                 modifier = Modifier.graphicsLayer { alpha = lit },
             )
+        }
+    }
+}
+
+private val BestPartGold = Color(0xFFFFD66B)
+private val BestPartCore = Color(0xFFFFF8DC)
+private val BestPartPillShape = RoundedCornerShape(50)
+private val BestPartRimActive = Brush.verticalGradient(
+    0f to BestPartCore.copy(alpha = 0.72f),
+    1f to BestPartGold.copy(alpha = 0.34f),
+)
+private val BestPartRimIdle = Brush.verticalGradient(
+    0f to BestPartCore.copy(alpha = 0.45f),
+    1f to BestPartGold.copy(alpha = 0.18f),
+)
+
+@Composable
+internal fun rememberBestPart(durationMs: Long, active: Boolean): BestPart? {
+    val playerConnection = LocalPlayerConnection.current
+    val mediaId = playerConnection?.mediaMetadata?.collectAsState()?.value?.id
+    val lyricsEntity = playerConnection?.currentLyrics?.collectAsState(initial = null)?.value
+    val lyricsRaw = lyricsEntity?.takeIf { it.id == mediaId }?.lyrics
+    val dataSaverActive = com.mochyy.mochymusic.utils.rememberDataSaverActive()
+    val durationKnown = durationMs >= 30_000L
+
+    val bestPart by produceState<BestPart?>(
+        BestPartDetector.cachedYouTubeBestPart(mediaId),
+        mediaId,
+        lyricsRaw,
+        durationKnown,
+        active,
+        dataSaverActive,
+    ) {
+        if (mediaId.isNullOrBlank() || !durationKnown) {
+            value = null
+            return@produceState
+        }
+        val cached = BestPartDetector.cachedYouTubeBestPart(mediaId)
+        value = cached
+        if (cached != null) {
+            return@produceState
+        }
+        val fromLyrics = withContext(Dispatchers.Default) {
+            BestPartDetector.detectChorusFromLyrics(lyricsRaw, durationMs)
+        }
+        if (fromLyrics != null) {
+            value = fromLyrics
+        }
+        if (active && !dataSaverActive && BestPartDetector.isYouTubeVideoId(mediaId)) {
+            val fromYouTube = withContext(Dispatchers.IO) {
+                BestPartDetector.fetchYouTubeMostReplayed(mediaId, durationMs)
+            }
+            if (fromYouTube != null) {
+                value = fromYouTube
+            }
+        }
+    }
+    return bestPart
+}
+
+internal fun Modifier.bestPartTrackMarker(
+    fraction: Float?,
+    expand: () -> Float = { 0f },
+): Modifier = drawWithContent {
+    drawContent()
+    val frac = fraction ?: return@drawWithContent
+    val cx = size.width * frac
+    val cy = size.height / 2f
+    val ex = expand().coerceIn(0f, 1f)
+    drawCircle(
+        color = BestPartGold.copy(alpha = 0.36f),
+        radius = (5.5.dp + 1.5.dp * ex).toPx(),
+        center = Offset(cx, cy),
+    )
+    drawCircle(
+        color = BestPartCore,
+        radius = (2.6.dp + 0.8.dp * ex).toPx(),
+        center = Offset(cx, cy),
+    )
+}
+
+@Composable
+internal fun BestPartJumpChip(
+    bestPart: BestPart?,
+    visible: Boolean,
+    currentPositionMs: () -> Long,
+    onJump: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val haptics = LocalHapticFeedback.current
+    val latestPositionMs by androidx.compose.runtime.rememberUpdatedState(currentPositionMs)
+    AnimatedVisibility(
+        visible = visible && bestPart != null,
+        enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 460f), initialScale = 0.85f),
+        exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
+        modifier = modifier,
+    ) {
+        bestPart?.let { bp ->
+            val inBestPart by remember(bp) {
+                derivedStateOf {
+                    val pos = latestPositionMs()
+                    pos in (bp.positionMs - 1_500L)..(bp.positionMs + 25_000L)
+                }
+            }
+            val label = if (compact) {
+                "\u2726 Hay nhất · ${makeTimeString(bp.positionMs)}"
+            } else {
+                "\u2726 Đoạn hay nhất · ${makeTimeString(bp.positionMs)}"
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .bounceClick(pressedScale = 0.88f, haptic = false)
+                    .clip(BestPartPillShape)
+                    .background(
+                        BestPartGold.copy(alpha = if (inBestPart) 0.24f else 0.14f),
+                        BestPartPillShape,
+                    )
+                    .border(
+                        width = 0.75.dp,
+                        brush = if (inBestPart) BestPartRimActive else BestPartRimIdle,
+                        shape = BestPartPillShape,
+                    )
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onJump(bp.positionMs)
+                    }
+                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = label,
+                    color = if (inBestPart) BestPartCore else Color.White.copy(alpha = 0.90f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

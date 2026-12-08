@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.mochyy.mochymusic.ui.component.bounceClick
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -40,12 +41,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -211,8 +217,12 @@ fun SongInfoRow(
             if (sideAction == com.mochyy.mochymusic.ui.player.studio.PlayerMenuAction.LIKE) {
                 PressScaleActionButton(
                     icon = if (trackInfo.liked) R.drawable.ic_untitled_heart else R.drawable.ic_untitled_heart_unfill,
-                    tint = if (trackInfo.liked) Color.White else Color.White.copy(alpha = 0.85f),
-                    containerColor = if (trackInfo.liked) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.15f),
+                    tint = if (trackInfo.liked) Color.White else com.mochyy.mochymusic.ui.component.AppleMusicAccent,
+                    containerColor = if (trackInfo.liked) {
+                        com.mochyy.mochymusic.ui.component.AppleMusicAccent
+                    } else {
+                        com.mochyy.mochymusic.ui.component.AppleMusicAccent.copy(alpha = 0.22f)
+                    },
                     onClick = {
                         if (likeBurst != null) {
                             likeBurst.likeFromButton(LikeSlot.PLAYER, trackInfo.liked, playerConnection::toggleLike)
@@ -486,13 +496,13 @@ fun PressScaleActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 720f),
-        label = "pressScaleActionButton"
+    val pressGlow by animateFloatAsState(
+        targetValue = if (isPressed) 1f else 0f,
+        animationSpec = tween(140),
+        label = "pressGlowActionButton"
     )
 
-    // the tap is taken on a box that holds still and the press only shrinks what's drawn inside it, with the click on the shrinking layer its bounds shrank under a resting finger and on some screens a tap near the edge was dropped, the chevron that wouldn't open on some phones
+    // The tap is taken on a box that holds still; the press only scales what's drawn inside it.
     Box(
         modifier = modifier
             .size(size)
@@ -505,7 +515,7 @@ fun PressScaleActionButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .bounceClick(pressedScale = 0.90f, interactionSource = interactionSource)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -517,6 +527,38 @@ fun PressScaleActionButton(
                     )
                     .clip(CircleShape)
                     .background(containerColor)
+                    .drawWithContent {
+                        val glow = pressGlow.coerceIn(0f, 1f)
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                0f to Color.White.copy(alpha = (0.14f + 0.16f * glow).coerceIn(0f, 1f)),
+                                0.5f to Color.Transparent,
+                                1f to Color.White.copy(alpha = (0.05f + 0.06f * glow).coerceIn(0f, 1f)),
+                                start = Offset.Zero,
+                                end = Offset(this.size.width, this.size.height),
+                            )
+                        )
+                        drawContent()
+                        val strokePx = 1.1.dp.toPx()
+                        val half = strokePx / 2f
+                        val radius = (this.size.minDimension / 2f - half).coerceAtLeast(0f)
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                0f to Color.White.copy(alpha = (0.42f + 0.34f * glow).coerceIn(0f, 1f)),
+                                0.5f to Color.White.copy(alpha = 0.09f),
+                                1f to Color.White.copy(alpha = (0.22f + 0.20f * glow).coerceIn(0f, 1f)),
+                                start = Offset.Zero,
+                                end = Offset(this.size.width, this.size.height),
+                            ),
+                            topLeft = Offset(half, half),
+                            size = Size(
+                                (this.size.width - strokePx).coerceAtLeast(0f),
+                                (this.size.height - strokePx).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(radius, radius),
+                            style = Stroke(width = strokePx),
+                        )
+                    }
             ) {
 
                 if (boldIcon) {

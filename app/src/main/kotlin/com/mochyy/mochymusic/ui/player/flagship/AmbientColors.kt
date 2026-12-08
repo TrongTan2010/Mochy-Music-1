@@ -21,6 +21,8 @@ import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.mochyy.mochymusic.ui.utils.AppMotion
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import com.mochyy.mochymusic.ui.utils.resize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -29,8 +31,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-// how long the colours take to drift to a new set
-private const val FadeMs = 1_400
+// Ambient backdrop crossfade duration from MochyMotionTokens.AmbientColorTween (650ms, or 120ms under reduced motion)
+private val FadeMs: Int
+    get() = if (AppMotion.isReducedMotion) {
+        MochyMotionTokens.ReducedMotionCrossfadeMillis
+    } else {
+        MochyMotionTokens.AmbientColorFadeMillis
+    }
 
 // a new set that's barely different is let go, so a video's small changes never make it flicker
 private const val MinChange = 0.035f
@@ -132,11 +139,12 @@ class AmbientColors internal constructor(private val scope: CoroutineScope) {
         val from = shownTones
         fade?.cancel()
         fade = scope.launch {
+            val fadeDurationMs = FadeMs.coerceAtLeast(1)
             val start = withFrameMillis { it }
             var handedOut = start
             while (true) {
                 val now = withFrameMillis { it }
-                val t = ((now - start).toFloat() / FadeMs).coerceIn(0f, 1f)
+                val t = ((now - start).toFloat() / fadeDurationMs).coerceIn(0f, 1f)
                 if (t >= 1f) break
                 if (now - handedOut >= PublishMs) {
                     handedOut = now
@@ -158,22 +166,32 @@ fun rememberAmbientColors(): AmbientColors {
     return remember(scope) { AmbientColors(scope) }
 }
 
-// feeds [colors] the picture's colours whenever the song's picture changes, read off the main thread
+// feeds [colors] the picture's colours whenever the song's picture changes, extracted on Dispatchers.Default and cached by track ID
 @Composable
-fun FollowPicture(colors: AmbientColors, url: String?) {
+fun FollowPicture(colors: AmbientColors, url: String?, trackId: String? = null) {
     val context = LocalContext.current
-    LaunchedEffect(colors, url) {
+    LaunchedEffect(colors, trackId, url) {
         colors.forgetLive()
-        val tones = pictureTones(context, url ?: return@LaunchedEffect) ?: return@LaunchedEffect
+        val tones = pictureTones(
+            context = context,
+            url = url ?: return@LaunchedEffect,
+            cacheKey = trackId?.takeIf { it.isNotBlank() } ?: url,
+        ) ?: return@LaunchedEffect
         colors.picture(tones)
     }
 }
 
-private val pictureCache = LruCache<String, List<Color>>(48)
+private val pictureCache = LruCache<String, List<Color>>(64)
 
-// the four tones of a cover picture, worked out once per picture
-suspend fun pictureTones(context: Context, url: String): List<Color>? {
-    pictureCache.get(url)?.let { return it }
+// the four tones of a cover picture, extracted on Dispatchers.Default and cached per track ID (or URL)
+suspend fun pictureTones(context: Context, url: String, cacheKey: String = url): List<Color>? {
+    pictureCache.get(cacheKey)?.let { return it }
+    if (cacheKey != url) {
+        pictureCache.get(url)?.let {
+            pictureCache.put(cacheKey, it)
+            return it
+        }
+    }
     val bitmap = withContext(Dispatchers.IO) {
         runCatching {
             val request = ImageRequest.Builder(context)
@@ -192,7 +210,10 @@ suspend fun pictureTones(context: Context, url: String): List<Color>? {
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         ambientTones(pixels, w, h)
-    }?.also { pictureCache.put(url, it) }
+    }?.also {
+        pictureCache.put(cacheKey, it)
+        if (cacheKey != url) pictureCache.put(url, it)
+    }
 }
 
 // four tones and the glare from a frame's pixels, inside any black bars ([insetX] and [insetY] are the share cut off each side)

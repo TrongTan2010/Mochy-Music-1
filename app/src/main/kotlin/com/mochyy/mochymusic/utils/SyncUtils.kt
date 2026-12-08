@@ -589,7 +589,7 @@ class SyncUtils @Inject constructor(
         val artist = database.song(s.id).firstOrNull()?.artists?.firstOrNull()?.name
         if (artist != null) scrobbler.love(artist, s.title, s.liked)
 
-        if (s.isLocal) return@withContext
+        if (s.isLocal || s.id.startsWith("SC_")) return@withContext
         if (s.id in excludedFromYouTube()) return@withContext
 
         if (!isLoggedIn()) {
@@ -698,7 +698,7 @@ class SyncUtils @Inject constructor(
                     localSongs = localSongs,
                     remoteIds = effectiveRemoteIds,
                     wholeList = page.songsContinuation == null,
-                    keep = pushedLikes + keptLikes,
+                    keep = pushedLikes + keptLikes + localSongs.filter { it.id.startsWith("SC_") }.map { it.id },
                 )
 
                 val now = LocalDateTime.now()
@@ -807,7 +807,8 @@ class SyncUtils @Inject constructor(
 
                 val wholeList = page.continuation == null
                 if (!wholeList) Timber.w("Library songs came back short (${remoteIds.size}), keeping every song")
-                val leaving = if (wholeList) localSongs.filterNot { it.song.isLocal || it.id in remoteIds || it.id in importedIds } else emptyList()
+                // Files imported from the phone and SoundCloud tracks are never in the YouTube library either.
+                val leaving = if (wholeList) localSongs.filterNot { it.song.isLocal || it.id.startsWith("SC_") || it.id in remoteIds || it.id in importedIds } else emptyList()
                 if (leaving.isNotEmpty()) {
                     leaving.chunked(100).forEach { chunk ->
                         database.withTransaction {

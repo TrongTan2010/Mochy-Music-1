@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
@@ -30,24 +31,52 @@ import com.mochyy.mochymusic.constants.ChromeGlassStyleKey
 import com.mochyy.mochymusic.constants.DisableBlurKey
 import com.mochyy.mochymusic.ui.theme.LookShapes
 import com.mochyy.mochymusic.ui.theme.LookTheme
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
 
-// the floating chrome, the nav bar and the mini player, drawn to the figma with 131313 at 78% over the blurred app, a 2px white hairline at 5% just inside the edge and a faint shadow under it, both bars use what's here so they can't drift apart
+/*
+ * Apple Music iOS 18 / Liquid Glass floating chrome for the nav dock and the mini player:
+ * translucent obsidian-slate glass (#16161E at 68% alpha), directional top-to-bottom specular
+ * rim and inner sheen, and a deeper floating shadow beneath both capsules.
+ */
 
-/** How much of the chrome colour covers the blurred app. */
-private const val FrostTintAlpha = 0.78f
+/** How much of the chrome colour covers the blurred app (crystal-clear iOS 26 / ColorOS 17 glass). */
+private const val FrostTintAlpha = 0.50f
 
-/** The hairline is 2 real pixels on every screen, not 2dp: any thicker and it reads as a border. */
-private const val ChromeOutlineWidthPx = 2f
-private val ChromeOutlineColor = Color.White.copy(alpha = 0.05f)
-private val ChromeOutlineStroke = Stroke(ChromeOutlineWidthPx)
+/** Minimum dark translucent tint alpha when blur is unavailable (API < 31 or blur off) so text keeps >= 4.5:1 WCAG contrast. */
+private const val FallbackHighContrastAlpha = 0.86f
 
-/** Lifts the chrome off a light page without looking like a dark halo on a black one. */
-val ChromeShadow = Shadow(radius = 6.3.dp, color = Color.Black.copy(alpha = 0.12f), spread = 2.dp)
+/** Specular rim thickness (1.dp) for floating Liquid Glass capsules, with a single cached Stroke per density. */
+private val ChromeOutlineWidth = 1.dp
+private var cachedOutlineWidthPx = -1f
+private var cachedOutlineStroke = Stroke(3f)
+private fun chromeOutlineStrokeFor(widthPx: Float): Stroke {
+    if (widthPx != cachedOutlineWidthPx) {
+        cachedOutlineWidthPx = widthPx
+        cachedOutlineStroke = Stroke(widthPx)
+    }
+    return cachedOutlineStroke
+}
+private val ChromeOutlineBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.60f),
+    0.42f to Color.White.copy(alpha = 0.14f),
+    1f to Color.White.copy(alpha = 0.32f),
+)
+
+/** Inner top specular refraction sheen across the curved Liquid Glass surface. */
+private val LiquidGlassSheenBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.20f),
+    0.34f to Color.Transparent,
+    0.82f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.07f),
+)
+
+/** Lifts the floating Liquid Glass dock and mini-player capsules off the page. */
+val ChromeShadow = Shadow(radius = 22.dp, color = Color.Black.copy(alpha = 0.42f), spread = 2.dp)
 
 /** The lit tab's pill in the nav bar, and the round press behind the mini player's buttons. */
-val ChromeHighlightColor: Color get() = if (LookTheme.pureOutline || LookTheme.noGrey) Color.Transparent else Color.White.copy(alpha = 0.1f)
+val ChromeHighlightColor: Color get() = if (LookTheme.pureOutline || LookTheme.noGrey) Color.Transparent else Color.White.copy(alpha = 0.18f)
 
 // a faint grain over the glass, a dark blur only has a few shades to work with so without it the glass shows bands, this breaks them up and is too faint to see as grain
 private const val FrostGrainAlpha = 0.035f
@@ -119,17 +148,27 @@ fun FrostedChromeGlass(
     val color = if (pureBlack) Color.Black else GlassChromeColor
     // the grain only matters on the finer, high quality glass
     val grain = LocalBlurQuality.current == com.mochyy.mochymusic.constants.BlurQuality.HIGH
+    val (blurOff) = rememberPreference(DisableBlurKey, defaultValue = false)
+    val liveBlurActive = !blurOff && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val tintAlpha = if (liveBlurActive) {
+        UiCustomTheme.glassOpacity.coerceIn(0.32f, 0.92f)
+    } else {
+        // Older APIs / blur disabled: translucent dark fallback guaranteeing >= 4.5:1 contrast for icons & labels
+        maxOf(UiCustomTheme.glassOpacity, FallbackHighContrastAlpha).coerceIn(FallbackHighContrastAlpha, 0.94f)
+    }
     Box(
         modifier = modifier.drawWithContent {
             drawContent()
-            if (grain) drawRect(brush = FrostGrainBrush, alpha = FrostGrainAlpha)
+            drawRect(brush = LiquidGlassSheenBrush)
+            if (grain && liveBlurActive) drawRect(brush = FrostGrainBrush, alpha = FrostGrainAlpha)
         }
     ) {
         GlassPillBackground(
             state = state,
+            // Fixed blur radius on API 31+ (never animated per frame)
             blurRadius = { GlassChromeBlurRadius },
-            tint = color.copy(alpha = FrostTintAlpha),
-            foundationColor = color,
+            tint = color.copy(alpha = tintAlpha),
+            foundationColor = if (liveBlurActive) color else color.copy(alpha = FallbackHighContrastAlpha),
             accentWash = accentWash,
             // Only reaches the margin's outer edge now, too far out to show.
             tileMode = android.graphics.Shader.TileMode.CLAMP,
@@ -141,14 +180,20 @@ fun FrostedChromeGlass(
     }
 }
 
-/** the look's glass while the bars draw it, so a bar can leave out the hairline, shadow or pill the glass draws itself; null while they keep mochy's frost */
+/** the active optical glass for floating chrome bars (built-in iOS 26 Liquid Glass or an active look module's shader); null for classic Frosted chrome */
 @Composable
 internal fun rememberChromeModuleGlass(): com.mochyy.mochymusic.modules.skin.ActiveGlass? {
     // android 13+ runs native agsl, 10-12 runs the gles 3.0 fallback, and 7-9 uses an optional static fallback; blur off keeps plain chrome
-    val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.FROSTED)
+    val (style) = rememberEnumPreference(ChromeGlassStyleKey, defaultValue = ChromeGlassStyle.LIQUID_GLASS)
     val (blurOff) = rememberPreference(DisableBlurKey, defaultValue = false)
-    val glass = com.mochyy.mochymusic.modules.skin.ActiveSkin.glass ?: return null
-    if (style != ChromeGlassStyle.MODULE || blurOff || LookTheme.noBlur) return null
+    if (blurOff || LookTheme.noBlur) return null
+
+    val glass = when (style) {
+        ChromeGlassStyle.LIQUID_GLASS -> BuiltInLiquidGlass.rememberActiveGlass()
+        ChromeGlassStyle.MODULE -> com.mochyy.mochymusic.modules.skin.ActiveSkin.glass
+        ChromeGlassStyle.FROSTED -> null
+    } ?: return null
+
     val liveSupported = when {
         glass.isNative -> glass.shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         else -> glass.shader is TranspiledAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -159,23 +204,53 @@ internal fun rememberChromeModuleGlass(): com.mochyy.mochymusic.modules.skin.Act
 /** the bars that share the chrome glass; [kind] is the number a look's glass shader gets for each */
 enum class ChromeSurface(val kind: Float) { NavBar(0f), MiniPlayer(1f), WideBar(2f) }
 
-// the chrome's hairline round a rounded rect kept just inside it so the parent's clip can't shave half of it off, alpha fades it for the mini player as it opens
+/**
+ * The chrome's specular Liquid Glass rim round a rounded rect, kept just inside it so the parent's
+ * clip can't shave half of it off. [alpha] fades it, for the mini player as it opens.
+ */
 fun DrawScope.drawChromeOutline(
     topLeft: Offset,
     size: Size,
     cornerRadius: Float,
     alpha: Float = 1f,
 ) {
-    // a theme that draws things as lines puts its own line round the bars, square when its corners are
+    val safeAlpha = alpha.coerceIn(0f, 1f)
     val line = LookTheme.line?.takeIf { LookTheme.outline > 0.dp }
-    val width = if (line != null) LookTheme.outline.toPx() else ChromeOutlineWidthPx
-    val half = width / 2f
+    val outlineWidthPx = if (line != null) LookTheme.outline.toPx() else ChromeOutlineWidth.toPx()
+    if (safeAlpha <= 0f || size.width <= outlineWidthPx || size.height <= outlineWidthPx) return
+    val half = outlineWidthPx / 2f
+    val outlineStroke = if (line != null) Stroke(outlineWidthPx) else chromeOutlineStrokeFor(outlineWidthPx)
+    val outlineTopLeft = Offset(topLeft.x + half, topLeft.y + half)
+    val outlineSize = Size(size.width - outlineWidthPx, size.height - outlineWidthPx)
+    val outlineCorner = CornerRadius(if (LookShapes.square) 0f else (cornerRadius - half).coerceAtLeast(0f))
+    if (line != null) {
+        drawRoundRect(
+            color = line,
+            topLeft = outlineTopLeft,
+            size = outlineSize,
+            cornerRadius = outlineCorner,
+            style = outlineStroke,
+            alpha = safeAlpha,
+        )
+        return
+    }
     drawRoundRect(
-        color = line ?: ChromeOutlineColor,
-        topLeft = Offset(topLeft.x + half, topLeft.y + half),
-        size = Size(size.width - width, size.height - width),
-        cornerRadius = CornerRadius(if (LookShapes.square) 0f else (cornerRadius - half).coerceAtLeast(0f)),
-        style = if (line != null) Stroke(width) else ChromeOutlineStroke,
-        alpha = alpha,
+        brush = ChromeOutlineBrush,
+        topLeft = outlineTopLeft,
+        size = outlineSize,
+        cornerRadius = outlineCorner,
+        style = outlineStroke,
+        alpha = safeAlpha,
     )
+    if (UiCustomTheme.dynamicDockColor && UiCustomTheme.detectedSongDockTint != null) {
+        val rimColor = UiCustomTheme.detectedSongAccent ?: UiCustomTheme.animatedAccentColor
+        val rimAlpha = (0.34f * UiCustomTheme.dockColorIntensity.coerceIn(0.20f, 0.85f) * safeAlpha).coerceIn(0f, 0.42f)
+        drawRoundRect(
+            color = rimColor.copy(alpha = rimAlpha),
+            topLeft = outlineTopLeft,
+            size = outlineSize,
+            cornerRadius = outlineCorner,
+            style = outlineStroke,
+        )
+    }
 }

@@ -50,12 +50,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import com.mochyy.mochymusic.ui.component.liquidGlassPress
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -165,13 +169,78 @@ internal fun FlagshipBottomBar(
                 .fillMaxWidth()
                 .height(PillTouchHeight),
         ) {
-            OutputPill(onClick = { onAction(PlayerMenuAction.OUTPUT) }, modifier = Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(12.dp))
-            PagesPill(
-                isActive = isActive,
-                onAction = onAction,
-                onPageFrom = onPageFrom,
-                pages = pages,
+            val lyricsActive = isActive(PlayerMenuAction.LYRICS)
+            val queueActive = isActive(PlayerMenuAction.QUEUE)
+
+            // Left: Lyrics button (glowing Coral Red when active)
+            BottomToolButton(
+                icon = R.drawable.flagship_lyrics,
+                label = "Lời bài hát",
+                active = lyricsActive,
+                onClick = { onAction(PlayerMenuAction.LYRICS) },
+            )
+
+            // Center: Output Device button with signature Coral Red underline
+            OutputPill(
+                onClick = { onAction(PlayerMenuAction.OUTPUT) },
+                modifier = Modifier.weight(1f, fill = false),
+            )
+
+            // Right: Queue button (glowing Coral Red when active)
+            BottomToolButton(
+                icon = R.drawable.flagship_queue,
+                label = "Danh sách chờ",
+                active = queueActive,
+                onClick = { onAction(PlayerMenuAction.QUEUE) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomToolButton(
+    icon: Int,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val bgColor = if (active) {
+        com.mochyy.mochymusic.ui.component.AppleMusicAccent
+    } else {
+        PillFill
+    }
+    val contentTint = Color.White
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxHeight()
+            .clickable(interactionSource = source, indication = RemoteFocus, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .height(28.dp)
+                .liquidGlassPress(expandedScale = 1.04f, maxTilt = 2.5f, cornerRadiusFraction = 0.5f)
+                .liquidGlassPillSurface(backgroundColor = bgColor, active = active)
+                .padding(horizontal = 12.dp),
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = contentTint,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = PillText.copy(color = contentTint),
+                maxLines = 1,
             )
         }
     }
@@ -334,23 +403,75 @@ private fun OutputPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 role = Role.Button
             },
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .widthIn(min = PillWidth, max = 200.dp)
-                .height(PillHeight)
-                .pressShrink(source)
-                .clip(RoundedCornerShape(50))
-                .background(PillFill)
-                .padding(horizontal = 11.dp),
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(painter = painter, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.5.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(text = label, style = PillText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .widthIn(min = 84.dp, max = 160.dp)
+                    .height(PillHeight)
+                    .liquidGlassPress(expandedScale = 1.04f, maxTilt = 2.5f, cornerRadiusFraction = 0.5f)
+                    .liquidGlassPillSurface(backgroundColor = PillFill, active = false)
+                    .padding(horizontal = 11.dp),
+            ) {
+                Icon(
+                    painter = painter,
+                    contentDescription = null,
+                    tint = com.mochyy.mochymusic.ui.component.AppleMusicAccent,
+                    modifier = Modifier.size(11.5.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(text = label, style = PillText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(3.dp))
+            // Apple Music Coral Red underline indicator beneath the Output Device button
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(com.mochyy.mochymusic.ui.component.AppleMusicAccent),
+            )
         }
     }
 }
+
+private fun Modifier.liquidGlassPillSurface(
+    backgroundColor: Color,
+    active: Boolean,
+): Modifier = this
+    .clip(RoundedCornerShape(50))
+    .background(backgroundColor)
+    .drawWithContent {
+        drawRect(
+            brush = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (active) 0.22f else 0.14f),
+                0.5f to Color.Transparent,
+                1f to Color.White.copy(alpha = 0.05f),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+        drawContent()
+        val strokePx = 1.05.dp.toPx()
+        val half = strokePx / 2f
+        val r = (size.minDimension / 2f - half).coerceAtLeast(0f)
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (active) 0.54f else 0.40f),
+                0.5f to Color.White.copy(alpha = 0.10f),
+                1f to Color.White.copy(alpha = if (active) 0.30f else 0.22f),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+            topLeft = Offset(half, half),
+            size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius(r, r),
+            style = Stroke(width = strokePx),
+        )
+    }
 
 // a little squish under the finger, read while drawing only
 @Composable

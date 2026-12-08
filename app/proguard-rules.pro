@@ -5,7 +5,13 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# WEB_REMIX Streaming - WebView JavaScript interfaces
+# WEB_REMIX Streaming & Sign-In WebView JavaScript interfaces
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.mochyy.mochymusic.ui.screens.settings.importsync.CaptureBridge { *; }
+-keep class com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester$* { *; }
 -keepclassmembers class com.mochyy.mochymusic.utils.sabr.EjsNTransformSolver$SolverWebView {
     @android.webkit.JavascriptInterface public *;
 }
@@ -94,7 +100,7 @@
 -keep class jdk.dynalink.** { *; }
 -dontwarn jdk.dynalink.**
 
-## Logging (does not affect Timber)
+## Logging (strip verbose/debug logs and their string allocations in release builds)
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
@@ -103,6 +109,14 @@
     #public static int i(...);
     #public static int w(...);
     #public static int e(...);
+}
+-assumenosideeffects class timber.log.Timber {
+    public static void v(...);
+    public static void d(...);
+}
+-assumenosideeffects class timber.log.Timber$Forest {
+    public void v(...);
+    public void d(...);
 }
 
 # Generated automatically by the Android Gradle plugin.

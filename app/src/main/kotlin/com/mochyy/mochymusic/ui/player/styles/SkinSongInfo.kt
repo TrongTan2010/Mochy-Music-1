@@ -50,7 +50,13 @@ internal class SkinSongInfo {
     }
 
     private companion object {
-        val AboutOrder = listOf(AboutSource.Modules, AboutSource.Genius, AboutSource.Wikipedia, AboutSource.Musixmatch, AboutSource.YouTube)
+        val AboutOrder = listOf(
+            AboutSource.Modules,
+            AboutSource.Genius,
+            AboutSource.Wikipedia,
+            AboutSource.Musixmatch,
+            AboutSource.YouTube,
+        )
         val Year = Regex("""\b(1[89]|20)\d{2}\b""")
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.constants.BlurQuality
 import com.mochyy.mochymusic.modules.skin.ActiveGlass
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** the effect a bar last built from a glass, kept while nothing it depends on changes */
 private class GlassEffectCache {
@@ -58,7 +60,10 @@ internal fun ModuleChromeGlass(
     pill: ((Size) -> ChromePill?)? = null,
 ) {
     val density = LocalDensity.current
-    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary.toArgb()
+    val accent = (
+        (if (UiCustomTheme.dynamicDockColor) UiCustomTheme.detectedSongAccent else null)
+            ?: androidx.compose.material3.MaterialTheme.colorScheme.primary
+        ).toArgb()
     val low = LocalBlurQuality.current == BlurQuality.LOW
     // low quality blurs a little less, the shader hears the quality and can skip its own extras
     val blurPx = with(density) { glass.blurDp.dp.toPx() } * (if (low) 0.7f else 1f)
@@ -78,13 +83,39 @@ internal fun ModuleChromeGlass(
                 .fillMaxSize()
                 .graphicsLayer {
                     clip = true
-                    // read here, so the pill's slide and lift only rebuild the effect while they move and never recompose
-                    val lit = if (glass.drawsPill) pill?.invoke(Size(size.width - margin * 2f, size.height - margin * 2f)) else null
+                    // Run AGSL RuntimeShader at 1:1 layer coordinates so fragCoord matches size/margin/pill uniforms exactly.
+                    val barW = (size.width - margin * 2f).coerceAtLeast(1f)
+                    val barH = (size.height - margin * 2f).coerceAtLeast(1f)
+                    val rawLit = if (glass.drawsPill) pill?.invoke(Size(barW, barH)) else null
+                    // Quantize to whole pixels / 2% steps so tiny float drift doesn't rebuild native RenderEffect
+                    val lit = rawLit?.let { p ->
+                        ChromePill(
+                            rect = Rect(
+                                left = p.rect.left.roundToInt().toFloat(),
+                                top = p.rect.top.roundToInt().toFloat(),
+                                right = p.rect.right.roundToInt().toFloat(),
+                                bottom = p.rect.bottom.roundToInt().toFloat(),
+                            ),
+                            shown = (p.shown * 50f).roundToInt() / 50f,
+                            lift = (p.lift * 50f).roundToInt() / 50f,
+                        )
+                    }
                     if (cache.effect == null || cache.glass !== glass || cache.width != size.width || cache.height != size.height ||
                         cache.margin != margin || cache.low != low || cache.chrome != chrome || cache.accent != accent ||
                         cache.pillRect != lit?.rect || cache.pillShown != (lit?.shown ?: 0f) || cache.pillLift != (lit?.lift ?: 0f)
                     ) {
-                        cache.effect = glassEffect(glass, size, margin.toFloat(), density.density, low, chrome, accent, surface.kind, blurPx, lit)
+                        cache.effect = glassEffect(
+                            glass = glass,
+                            size = size,
+                            margin = margin.toFloat(),
+                            density = density.density,
+                            low = low,
+                            chrome = chrome,
+                            accent = accent,
+                            kind = surface.kind,
+                            blur = blurPx,
+                            pill = lit,
+                        )
                         cache.pillRect = lit?.rect
                         cache.pillShown = lit?.shown ?: 0f
                         cache.pillLift = lit?.lift ?: 0f
@@ -100,7 +131,7 @@ internal fun ModuleChromeGlass(
                 },
         ) {
             val node = state.renderNode ?: return@Canvas
-            if (!glassNodeHasContent(node)) return@Canvas
+            if (!state.hasContent || !glassNodeHasContent(node)) return@Canvas
             translate(left = -(position.x - state.rootPosition.x), top = -(position.y - state.rootPosition.y)) {
                 drawIntoCanvas { it.nativeCanvas.drawGlassNode(node) }
             }
@@ -144,10 +175,12 @@ private fun glassEffect(
     val lens = agslRenderEffect(shader, "content")
     // the blur goes first, then the shader works on the blurred picture
     val effect = if (blur > 0.5f) {
-        android.graphics.RenderEffect.createChainEffect(
-            lens,
-            android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL),
-        )
+        val blurEffect = BlurEffectCache.getNative(blur, android.graphics.Shader.TileMode.DECAL)
+        if (blurEffect != null) {
+            android.graphics.RenderEffect.createChainEffect(lens, blurEffect)
+        } else {
+            lens
+        }
     } else lens
     return effect.asComposeRenderEffect()
 }

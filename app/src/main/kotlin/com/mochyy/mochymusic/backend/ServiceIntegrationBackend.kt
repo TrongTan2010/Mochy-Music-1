@@ -27,6 +27,21 @@ object ServiceIntegrationBackend {
     private val _stateVersion = MutableStateFlow(0)
     val stateVersion: StateFlow<Int> = _stateVersion.asStateFlow()
 
+    @Volatile private var appContext: android.content.Context? = null
+
+    fun bindContext(context: android.content.Context) {
+        appContext = context.applicationContext
+    }
+
+    suspend fun ensureFreshSessionIfNeeded(serviceId: String) {
+        if (serviceId != com.mochyy.mochymusic.module.ServiceIds.SPOTIFY) return
+        val ctx = appContext ?: return
+        val mod = byId[serviceId] ?: return
+        runCatching {
+            com.mochyy.mochymusic.modules.SpotifyWebTokenHarvester.ensureFreshSession(ctx, mod)
+        }
+    }
+
     fun setModules(list: List<ServiceIntegrationModule>) {
         byId.clear()
         list.forEach { byId[it.serviceId] = it }
@@ -49,21 +64,25 @@ object ServiceIntegrationBackend {
 
     suspend fun resolveLink(serviceId: String, url: String): ResolvedLinkResult? {
         val module = byId[serviceId] ?: return null
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.resolveLink(url) }.getOrNull()
     }
 
     suspend fun search(serviceId: String, query: String, limit: Int = 20): IntegrationSearchResult {
         val module = byId[serviceId] ?: return IntegrationSearchResult()
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.search(query, limit) }.getOrDefault(IntegrationSearchResult())
     }
 
     suspend fun personalizedShelves(serviceId: String): List<IntegrationShelf> {
         val module = byId[serviceId] ?: return emptyList()
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.personalizedShelves() }.getOrDefault(emptyList())
     }
 
     suspend fun categories(serviceId: String): List<IntegrationCategory> {
         val module = byId[serviceId] ?: return emptyList()
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.categories() }.getOrDefault(emptyList())
     }
 
@@ -74,11 +93,13 @@ object ServiceIntegrationBackend {
         limit: Int = 25,
     ): List<IntegrationTrack> {
         val module = byId[serviceId] ?: return emptyList()
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.recommendations(seedTracks, seedArtists, limit) }.getOrDefault(emptyList())
     }
 
     suspend fun topStats(serviceId: String, timeRange: String = "short_term", limit: Int = 25): IntegrationTopStats {
         val module = byId[serviceId] ?: return IntegrationTopStats(timeRange)
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.topStats(timeRange, limit) }.getOrDefault(IntegrationTopStats(timeRange))
     }
 
@@ -91,6 +112,7 @@ object ServiceIntegrationBackend {
         isrc: String? = null,
     ): String? {
         val module = byId[serviceId] ?: return null
+        ensureFreshSessionIfNeeded(serviceId)
         return runCatching { module.matchTrackLink(title, artists, album, durationMs, isrc) }.getOrNull()
     }
 

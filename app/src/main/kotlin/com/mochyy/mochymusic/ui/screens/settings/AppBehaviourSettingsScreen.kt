@@ -26,8 +26,12 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.mochyy.mochymusic.BuildConfig
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.constants.AlbumsFromLikedSongsKey
+import com.mochyy.mochymusic.constants.AutoUpdateCheckKey
+import com.mochyy.mochymusic.constants.AutoUpdateDownloadKey
+import com.mochyy.mochymusic.constants.AutoUpdateWifiOnlyKey
 import com.mochyy.mochymusic.constants.DataSaverKey
 import com.mochyy.mochymusic.constants.DataSaverMobileOnlyKey
 import com.mochyy.mochymusic.constants.DisableAiFilterKey
@@ -41,6 +45,8 @@ import com.mochyy.mochymusic.constants.ProxyEnabledKey
 import com.mochyy.mochymusic.constants.ProxyUrlKey
 import com.mochyy.mochymusic.constants.SYSTEM_DEFAULT
 import com.mochyy.mochymusic.constants.YtReportPlaysKey
+import com.mochyy.mochymusic.core.updater.UpdateState
+import com.mochyy.mochymusic.core.updater.saveAutoUpdateCheckSetting
 import com.mochyy.mochymusic.core.updater.saveUpdateNotificationsSetting
 import com.mochyy.mochymusic.i18n.AppLanguage
 import com.mochyy.mochymusic.i18n.activityOrNull
@@ -51,6 +57,8 @@ import com.mochyy.mochymusic.ui.component.SettingsItem
 import com.mochyy.mochymusic.ui.component.SubSettingsScaffold
 import com.mochyy.mochymusic.ui.component.SubSettingsSearchBar
 import com.mochyy.mochymusic.ui.player.LarpLevel
+import com.mochyy.mochymusic.ui.screens.update.rememberUpdateState
+import com.mochyy.mochymusic.ui.screens.update.showUpdateSheet
 import com.mochyy.mochymusic.utils.AiMusicFilter
 import com.mochyy.mochymusic.utils.AppProxy
 import com.mochyy.mochymusic.utils.rememberEnumPreference
@@ -71,6 +79,7 @@ fun AppBehaviourSettingsScreen(navController: NavController) {
         // larpaspriority
         SettingsSection(title = null, items = larpItems().matching(query))
         SettingsSection(stringResource(R.string.general_app_settings), generalItems().matching(query))
+        SettingsSection("Cập nhật tự động", autoUpdateItems().matching(query))
         SettingsSection(stringResource(R.string.settings_section_network), networkItems(navController).matching(query))
         SettingsSection(stringResource(R.string.settings_section_library_privacy), libraryItems().matching(query))
         SettingsSection(stringResource(R.string.settings_section_recommendations), recommendationItems().matching(query))
@@ -165,6 +174,62 @@ private fun languageItem(): SettingsItem {
         iconShape = CircleShape,
         enabled = activity != null,
         onClick = { overlay.showAppLanguageSheet(selected = language, onSelect = { pick(it) }) },
+    )
+}
+
+@Composable
+private fun autoUpdateItems(): List<SettingsItem> {
+    val context = LocalContext.current
+    val overlay = LocalZoomOutOverlayState.current
+    val updateState by rememberUpdateState()
+    val (autoCheck, setAutoCheck) = rememberPreference(AutoUpdateCheckKey, defaultValue = true)
+    val (autoDownload, setAutoDownload) = rememberPreference(AutoUpdateDownloadKey, defaultValue = true)
+    val (wifiOnly, setWifiOnly) = rememberPreference(AutoUpdateWifiOnlyKey, defaultValue = true)
+
+    val statusText = when (val s = updateState) {
+        is UpdateState.Available -> "Có bản mới ${s.release.version} · Chạm để cập nhật"
+        UpdateState.Checking -> "Đang kiểm tra… (hiện tại v${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE})"
+        UpdateState.UpToDate -> "Đang ở bản mới nhất · v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
+        is UpdateState.Failed -> "Hiện tại v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) · Chạm để thử lại"
+    }
+
+    return listOf(
+        switchItem(
+            key = "Auto update check",
+            title = "Tự động kiểm tra cập nhật",
+            description = "Tự kiểm tra bản dựng mới trên GitHub mỗi khi mở ứng dụng",
+            icon = painterResource(R.drawable.update),
+            checked = autoCheck,
+            onCheckedChange = { enabled ->
+                setAutoCheck(enabled)
+                saveAutoUpdateCheckSetting(context, enabled)
+            },
+        ),
+        switchItem(
+            key = "Auto download updates",
+            title = "Tự động tải sẵn bản cập nhật",
+            description = "Tải trước tệp APK ở nền và xác minh chữ ký để cài ngay chỉ với 1 chạm",
+            icon = painterResource(R.drawable.download),
+            checked = autoDownload,
+            onCheckedChange = setAutoDownload,
+            subOptionOf = autoCheck,
+        ),
+        switchItem(
+            key = "Auto download Wi-Fi only",
+            title = "Chỉ tự tải qua Wi-Fi",
+            description = "Không tự động tải bản cập nhật bằng mạng di động 4G/5G",
+            icon = painterResource(R.drawable.wifi_proxy),
+            checked = wifiOnly,
+            onCheckedChange = setWifiOnly,
+            subOptionOf = autoCheck && autoDownload,
+        ),
+        linkItem(
+            key = "Check updates now",
+            title = "Kiểm tra cập nhật ngay",
+            value = statusText,
+            icon = painterResource(R.drawable.deployed_app_update),
+            onClick = { overlay.showUpdateSheet(updateState) },
+        ),
     )
 }
 

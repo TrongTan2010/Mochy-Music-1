@@ -99,6 +99,21 @@ internal fun ImportSourceIcon(source: ImportSource, size: Dp, modifier: Modifier
     val service = source.service()
     if (service != null) {
         ProviderSquircle(service, size = size, modifier = modifier)
+    } else if (source == ImportSource.SOUNDCLOUD) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(SquircleShape)
+                .background(Color(0xFFFF5500)),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.integration_soundcloud),
+                contentDescription = source.label,
+                tint = Color.White,
+                modifier = Modifier.size(size * 0.62f),
+            )
+        }
     } else {
         Box(
             contentAlignment = Alignment.Center,

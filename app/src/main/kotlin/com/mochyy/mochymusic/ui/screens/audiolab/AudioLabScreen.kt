@@ -215,6 +215,7 @@ private fun equalizerStatus(eq: EqSettings, userPresets: Map<String, String>): S
 private fun qualityName(q: AudioQuality, firstProvider: String?): String = when (firstProvider) {
     com.mochyy.mochymusic.module.monochrome.MonochromeModule.Id -> stringResource(R.string.lab_quality_monochrome)
     com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> stringResource(R.string.lab_quality_apple_music)
+    com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> "Spotify · AAC"
     com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> "Navidrome · Lossless"
     else -> stringResource(
         R.string.lab_quality_youtube,

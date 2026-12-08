@@ -88,8 +88,14 @@ fun SongDetailsSheet(
     val database = LocalDatabase.current
     val context = LocalContext.current
     // loaded here, so the card under the song and the about sheet share one lookup and the sheet opens already filled
-    val about by remember(song.id) { SongAboutLoader.load(song, database, context.applicationContext) }
-        .collectAsState(initial = SongAbout(artist = song.artists.joinToString(", ") { it.name }))
+    val about by remember(song.id) {
+        SongAboutLoader.load(song, database, context.applicationContext)
+    }.collectAsState(
+        initial = SongAbout(
+            artist = song.artists.joinToString(", ") { it.name },
+            isSoundCloudTrack = song.id.startsWith("SC_"),
+        ),
+    )
 
     var showAbout by remember { mutableStateOf(false) }
     var showStream by remember { mutableStateOf(false) }
@@ -336,15 +342,21 @@ private fun DoneButton(onClick: () -> Unit) {
 /** Artist id -> photo url, for this run: the sheet asks again every time it opens. */
 private val ArtistAvatars = ConcurrentHashMap<String, String>()
 
-// the artist's own photo, the library's copy if the artist is in it otherwise the one on their youtube music page, null until or unless one is found
+// the artist's own photo: library copy or CatalogBackend; null until found
 @Composable
-private fun rememberArtistAvatar(artistId: String): State<String?> {
+private fun rememberArtistAvatar(
+    artistId: String,
+): State<String?> {
     val database = LocalDatabase.current
     return produceState(initialValue = ArtistAvatars[artistId], artistId) {
         if (value != null) return@produceState
         val url = withContext(Dispatchers.IO) {
             database.artist(artistId).first()?.artist?.thumbnailUrl
-                ?: CatalogBackend.artist(artistId).getOrNull()?.artist?.thumbnail
+                ?: if (!artistId.startsWith("SC_ARTIST_")) {
+                    CatalogBackend.artist(artistId).getOrNull()?.artist?.thumbnail
+                } else {
+                    null
+                }
         }?.resize(120, 120)
         if (url != null) {
             ArtistAvatars[artistId] = url

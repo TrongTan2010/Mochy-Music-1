@@ -63,14 +63,18 @@ private val HOOK_JS = """
   var wanted = { 'authorization': 1, 'media-user-token': 1, 'client-token': 1, 'app-platform': 1, 'spotify-app-version': 1 };
   var seen = {};
   var seenCount = 0;
+  function resolveUrl(u) {
+    try { return new URL(String(u || ''), location.href).toString(); } catch (e) { return String(u || location.href); }
+  }
   function reportRaw(name, value, url) {
     try {
       if (!name || !value) return;
+      var absUrl = resolveUrl(url);
       var key = name + '|' + value;
       if (seen[key]) return;
       if (seenCount > 400) { seen = {}; seenCount = 0; }
       seen[key] = 1; seenCount++;
-      window.$BRIDGE_NAME.onHeader(name, String(value), String(url || location.href));
+      window.$BRIDGE_NAME.onHeader(name, String(value), absUrl);
     } catch (e) {}
   }
   function report(name, value, url) {
@@ -82,22 +86,23 @@ private val HOOK_JS = """
   }
   function reportTokenResponse(url, text) {
     try {
-      url = String(url || '');
+      var absUrl = resolveUrl(url);
       if (!text || text.charAt(0) !== '{') return;
-      if (url.indexOf('/api/token') >= 0 || url.indexOf('/get_access_token') >= 0) {
+      if (absUrl.indexOf('/api/token') >= 0 || absUrl.indexOf('/get_access_token') >= 0) {
         var parsed = JSON.parse(text);
         if (parsed && (parsed.accessToken || parsed.clientId)) {
           var payload = {
             token: parsed.accessToken || null,
             anonymous: typeof parsed.isAnonymous === 'boolean' ? parsed.isAnonymous : null,
-            clientId: parsed.clientId || null
+            clientId: parsed.clientId || null,
+            expiresAt: parsed.accessTokenExpirationTimestampMs || null
           };
-          reportRaw('$SPOTIFY_TOKEN_HEADER', JSON.stringify(payload), url);
+          reportRaw('$SPOTIFY_TOKEN_HEADER', JSON.stringify(payload), absUrl);
         }
-      } else if (url.indexOf('/clienttoken') >= 0) {
+      } else if (absUrl.indexOf('/clienttoken') >= 0) {
         var ct = JSON.parse(text);
         var granted = ct && ct.granted_token && ct.granted_token.token;
-        if (granted) report('client-token', granted, url);
+        if (granted) report('client-token', granted, absUrl);
       }
     } catch (e) {}
   }
@@ -221,6 +226,7 @@ private val HOOK_JS = """
 """.trimIndent()
 
 // callback must not be named like the method or kotlin calls the method itself and overflows the stack
+@androidx.annotation.Keep
 private class CaptureBridge(private val report: (String, String, String) -> Unit) {
     @JavascriptInterface
     fun onHeader(name: String?, value: String?, url: String?) {
@@ -339,6 +345,10 @@ fun CaptureWebContent(
                 request.requestHeaders?.forEach { (name, value) ->
                     if (name.lowercase() in SESSION_HEADERS) currentOnHeader(name, value, url)
                 }
+                runCatching { request.url?.getQueryParameter("oauth_token") }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { token -> currentOnHeader("oauth_token", token, url) }
                 return null
             }
         }
@@ -468,6 +478,7 @@ internal fun isPlayerPage(url: String?, playerOrigins: Set<String>): Boolean {
 
 // allows requests to exact player origins or https subdomains under apiHosts without letting prefix-spoofed hosts through
 internal fun isAllowedRequestUrl(url: String?, playerOrigins: Set<String>, apiHosts: Set<String>): Boolean {
+    if (!url.isNullOrBlank() && url.startsWith("/") && !url.startsWith("//")) return true
     if (isPlayerPage(url, playerOrigins)) return true
     if (url.isNullOrBlank() || apiHosts.isEmpty()) return false
     val target = runCatching { java.net.URI(url) }.getOrNull() ?: return false

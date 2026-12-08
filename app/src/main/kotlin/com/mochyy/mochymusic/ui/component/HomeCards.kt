@@ -5,6 +5,7 @@ package com.mochyy.mochymusic.ui.component
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,25 +62,25 @@ import coil3.compose.AsyncImage
 val HomeContentInset = 36.dp
 val HomeCardSpacing = 15.dp
 
-private val HomeTracking = (-0.06).em
+private val HomeTracking = (-0.025).em
 
-private val HomeLabelStyleCache = subheadingTextStyle(
-    TextStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 19.sp, letterSpacing = HomeTracking),
+private val HomeLabelStyleCache = headingTextStyle(
+    TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp, letterSpacing = HomeTracking),
 )
 val HomeLabelStyle: TextStyle get() = HomeLabelStyleCache.current()
 
 private val HomeTitleStyleCache = headingTextStyle(
-    TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = HomeTracking),
+    TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 30.sp, letterSpacing = HomeTracking),
 )
 val HomeTitleStyle: TextStyle get() = HomeTitleStyleCache.current()
 
 private val HomeCardTitleStyleCache = globalTextStyle(
-    TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = (-0.03).em),
+    TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = (-0.01).em),
 )
 private val HomeCardTitleStyle: TextStyle get() = HomeCardTitleStyleCache.current()
 
 private val HomeCardSubtitleStyleCache = globalTextStyle(
-    TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 15.sp, letterSpacing = (-0.02).em),
+    TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.em),
 )
 private val HomeCardSubtitleStyle: TextStyle get() = HomeCardSubtitleStyleCache.current()
 
@@ -88,9 +89,24 @@ private val HomeRankStyleCache = headingTextStyle(
 )
 private val HomeRankStyle: TextStyle get() = HomeRankStyleCache.current()
 
-private val SectionLabelColor = Color.White.copy(alpha = 0.69f)
-private val HomeRowShape by squarable { RoundedCornerShape(14.dp) }
-val HomeRowHeight = 54.dp
+private val SectionLabelColor = Color.White.copy(alpha = 0.96f)
+private val HomeRowShape by squarable { RoundedCornerShape(18.dp) }
+private val HomeRowGlassFill = Brush.verticalGradient(
+    0f to Color(0xFF242736).copy(alpha = 0.54f),
+    1f to Color(0xFF151722).copy(alpha = 0.62f),
+)
+private val HomeRowGlassRim = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.18f),
+    0.5f to Color.White.copy(alpha = 0.05f),
+    1f to Color.White.copy(alpha = 0.09f),
+)
+private val CoverRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.28f),
+    0.5f to Color.White.copy(alpha = 0.06f),
+    1f to Color.White.copy(alpha = 0.14f),
+)
+val HomeRowHeight = 66.dp
+private val HomeRowCoverSize = 52.dp
 
 // a song row's height, the home row height or taller when a big system font makes the title and artist lines need more room, a fixed 54dp cut both lines off at the top and bottom
 @Composable
@@ -178,12 +194,21 @@ fun HomeSectionTitle(
 
 @Composable
 private fun SectionChevron() {
-    Icon(
-        painter = painterResource(R.drawable.ic_chevron_right),
-        contentDescription = null,
-        tint = Color.White.copy(alpha = 0.55f),
-        modifier = Modifier.size(18.dp),
-    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .border(0.75.dp, CoverRimBrush, CircleShape),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.86f),
+            modifier = Modifier.size(15.dp),
+        )
+    }
 }
 
 /** square (or round, for artists) cover with two lines under it. no outline, on purpose. */
@@ -218,15 +243,30 @@ fun HomeCoverCard(
     cover: (@Composable (Dp) -> Unit)? = null,
 ) {
     val size = homeCardSize()
-    val shape = if (circular) CircleShape else RoundedCornerShape(HomeCardCornerRadius)
+    val cornerRadius = HomeCardCornerRadius
+    val shape = remember(circular, cornerRadius) {
+        if (circular) CircleShape else RoundedCornerShape(cornerRadius)
+    }
+    val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius + 6.dp) }
+    val plateModifier = if (!circular) {
+        Modifier
+            .width(size + 16.dp)
+            .clip(cardShape)
+            .background(LiquidGlassCardFillBrush, cardShape)
+            .border(0.75.dp, LiquidGlassCardRimBrush, cardShape)
+            .padding(8.dp)
+    } else {
+        Modifier.width(size)
+    }
 
-    Column(modifier = modifier.width(size)) {
+    Column(modifier = modifier.then(plateModifier)) {
         Box(
             modifier = Modifier
                 .size(size)
                 .homeSharedElement(sharedElementKey, coverUrl = thumbnailUrl)
                 .clip(shape)
-                .background(BoneColor),
+                .background(BoneColor)
+                .border(if (circular) 1.dp else 0.75.dp, CoverRimBrush, shape),
         ) {
             if (cover != null) {
                 cover(size)
@@ -244,7 +284,7 @@ fun HomeCoverCard(
         Text(
             text = title,
             style = HomeCardTitleStyle,
-            color = Color.White.copy(alpha = 0.92f),
+            color = Color.White.copy(alpha = 0.95f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = if (circular) TextAlign.Center else TextAlign.Start,
@@ -256,7 +296,7 @@ fun HomeCoverCard(
                 Text(
                     text = subtitle,
                     style = HomeCardSubtitleStyle,
-                    color = Color.White.copy(alpha = 0.5f),
+                    color = Color.White.copy(alpha = 0.58f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -310,7 +350,8 @@ fun HomeVideoCard(
     isPlaying: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(HomeCardCornerRadius)
+    val cornerRadius = HomeCardCornerRadius
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     var useFallback by remember(videoId) { mutableStateOf(false) }
 
     Box(
@@ -318,10 +359,19 @@ fun HomeVideoCard(
             .width(width)
             .height(width / HomeVideoCardAspect)
             .clip(shape)
-            .background(BoneColor),
+            .background(BoneColor)
+            .border(0.75.dp, LiquidGlassCardRimBrush, shape),
     ) {
+        val videoContext = androidx.compose.ui.platform.LocalContext.current
+        val videoModel = remember(videoContext, useFallback, fallbackThumbnailUrl, videoId) {
+            coil3.request.ImageRequest.Builder(videoContext)
+                .data(if (useFallback) fallbackThumbnailUrl else "https://i.ytimg.com/vi/$videoId/hq720.jpg")
+                .size(640, 360)
+                .precision(coil3.size.Precision.INEXACT)
+                .build()
+        }
         AsyncImage(
-            model = if (useFallback) fallbackThumbnailUrl else "https://i.ytimg.com/vi/$videoId/hq720.jpg",
+            model = videoModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             onError = { if (!useFallback) useFallback = true },
@@ -380,9 +430,11 @@ fun HomeTrackRow(
     coverModifier: Modifier = Modifier,
     /** A song's id: marks the row when the song is downloaded or an imported file. */
     songId: String? = null,
+    /** Shows a circular frosted-glass quick Play/Pause button on the trailing side of the row. */
+    showQuickPlay: Boolean = false,
 ) = HomeTrackRow(
     thumbnailUrl, title, subtitle, isActive, { isPlaying }, onClick, onLongClick, onMoreClick, modifier,
-    rank, coverShape, coverModifier, songId,
+    rank, coverShape, coverModifier, songId, showQuickPlay,
 )
 
 // isPlaying is read only inside the cover's indicator, so a play or pause doesn't recompose every row
@@ -402,17 +454,22 @@ fun HomeTrackRow(
     coverShape: Shape = RoundedCornerShape((HomeCardCornerRadius * 0.56f).coerceIn(0.dp, 20.dp)),
     coverModifier: Modifier = Modifier,
     songId: String? = null,
+    showQuickPlay: Boolean = false,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .height(homeRowHeight())
+            .clip(HomeRowShape)
+            .background(HomeRowGlassFill, HomeRowShape)
+            .border(0.75.dp, HomeRowGlassRim, HomeRowShape)
             .combinedClickable(
                 interactionSource = null,
                 indication = TrackRowHighlight,
                 onClick = onClick,
                 onLongClick = onLongClick,
-            ),
+            )
+            .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
         if (rank != null) {
             Text(
@@ -420,20 +477,22 @@ fun HomeTrackRow(
                 style = HomeRankStyle,
                 color = Color.White,
                 maxLines = 1,
-                modifier = Modifier.width(37.dp),
+                modifier = Modifier.width(34.dp),
             )
         }
         Box(
             modifier = coverModifier
-                .size(HomeRowHeight)
+                .size(HomeRowCoverSize)
                 .clip(coverShape)
-                .background(BoneColor),
+                .background(BoneColor)
+                .border(0.75.dp, CoverRimBrush, coverShape),
         ) {
             ItemThumbnail(
                 thumbnailUrl = thumbnailUrl,
                 isActive = isActive,
                 isPlaying = isPlaying,
                 shape = coverShape,
+                imageSizePx = 192,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -446,7 +505,7 @@ fun HomeTrackRow(
                 text = title,
                 songId = songId,
                 style = HomeCardTitleStyle.copy(fontSize = 15.sp),
-                color = if (isActive) Color.White else Color.White.copy(alpha = 0.92f),
+                color = if (isActive) AppleMusicAccent else Color.White.copy(alpha = 0.92f),
             )
             if (!subtitle.isNullOrEmpty()) {
                 Text(
@@ -457,6 +516,10 @@ fun HomeTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (showQuickPlay) {
+            QuickPlayButton(isActive = isActive, isPlaying = isPlaying, onClick = onClick)
+            Spacer(Modifier.width(4.dp))
         }
         if (onMoreClick != null) Box(
             contentAlignment = Alignment.Center,
@@ -479,6 +542,34 @@ fun HomeTrackRow(
                 )
             }
         }
+    }
+}
+
+private val QuickPlayHighlight = RoundedHighlight(cornerRadius = 16.dp)
+
+// Isolated so reading isPlaying() only recomposes the active track's 32dp button, never the whole row
+@Composable
+private fun QuickPlayButton(
+    isActive: Boolean,
+    isPlaying: () -> Boolean,
+    onClick: () -> Unit,
+) {
+    val activePlaying = if (isActive) isPlaying() else false
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(if (isActive) AppleMusicAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
+            .border(0.75.dp, CoverRimBrush, CircleShape)
+            .clickable(interactionSource = null, indication = QuickPlayHighlight, onClick = onClick),
+    ) {
+        Icon(
+            painter = painterResource(if (activePlaying) R.drawable.pause else R.drawable.play),
+            contentDescription = stringResource(if (activePlaying) R.string.pause else R.string.play),
+            tint = if (isActive) AppleMusicAccent else Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -513,7 +604,6 @@ fun HomeSectionBones(modifier: Modifier = Modifier) {
     }
 }
 
-private val HopInCardBg = Color(0xFF1A1A1C)
 val HopInCardHeight = 60.dp
 
 // compact horizontal pill card used in the hop in 2x2 speed-dial grid at the top of home
@@ -531,16 +621,26 @@ fun HomeHopInCard(
     sharedElementKey: String? = null,
     cover: (@Composable (Dp, Shape) -> Unit)? = null,
 ) {
-    val radius = (HomeCardCornerRadius * 0.65f).coerceIn(0.dp, 18.dp)
-    val shape = RoundedCornerShape(radius)
+    val cornerRadius = HomeCardCornerRadius
+    val shape = remember(cornerRadius) { RoundedCornerShape((cornerRadius * 0.65f).coerceIn(0.dp, 18.dp)) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .height(HopInCardHeight)
             .clip(shape)
-            .lookFill(LookTheme.cardFill(HopInCardBg), shape)
+            .then(
+                if (LookTheme.noBlur || LookTheme.border != null) {
+                    Modifier.lookFill(LookTheme.cardFill(Color(0xFF1A1B24)), shape)
+                } else {
+                    Modifier
+                        .background(LiquidGlassCardFillBrush, shape)
+                        .border(0.75.dp, LiquidGlassCardRimBrush, shape)
+                }
+            )
             .combinedClickable(
+                interactionSource = null,
+                indication = HomeCardHighlight,
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),

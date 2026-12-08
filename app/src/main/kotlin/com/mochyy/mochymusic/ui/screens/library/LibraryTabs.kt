@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.res.stringResource
@@ -119,19 +121,37 @@ fun LibraryTabChips(
 
 @Composable
 private fun LibraryTabChip(tab: LibraryTab, isSelected: Boolean, onSelect: (LibraryTab) -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val background by animateColorAsState(
         targetValue = if (isSelected) ChipSelected else Chip,
         animationSpec = tween(220),
         label = "libraryTabChip",
     )
+    val scaleState = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.93f
+            isSelected -> 1.03f
+            else -> 1f
+        },
+        animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.DockTabPopSpring,
+        ),
+        label = "libraryTabScale",
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(RoundedCornerShape(percent = 50))
             .background(background)
             .clickable(
                 role = Role.Tab,
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = RemoteFocus,
                 onClick = { onSelect(tab) },
             )

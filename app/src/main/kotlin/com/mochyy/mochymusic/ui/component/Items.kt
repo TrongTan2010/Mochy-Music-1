@@ -178,6 +178,7 @@ inline fun ListItem(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
+            .bounceClick(pressedScale = 0.96f)
             .padding(contentPadding)
             .height(ListItemHeight)
             .clip(shape)

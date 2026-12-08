@@ -136,9 +136,28 @@ fun AudioQualityScreen(
                 else -> Effective(AudioQuality.LOSSLESS, "Navidrome", "Original · lossless")
             }
         }
+        ServiceIds.NAVIDROME -> {
+            val pick = entries.firstOrNull { it.module.info.id == first }?.picks?.get("quality")
+            when (pick) {
+                "opus192" -> Effective(AudioQuality.HIGH, "Navidrome", "Opus 192")
+                "mp3_320" -> Effective(AudioQuality.HIGH, "Navidrome", "MP3 320")
+                "mp3_192" -> Effective(AudioQuality.MEDIUM, "Navidrome", "MP3 192")
+                "flac" -> Effective(AudioQuality.LOSSLESS, "Navidrome", "FLAC · lossless")
+                else -> Effective(AudioQuality.LOSSLESS, "Navidrome", "Original · lossless")
+            }
+        }
         JioSaavnModule.Id -> {
             val pick = entries.firstOrNull { it.id == first }?.picks?.get(JioSaavnModule.ChoiceQuality) ?: JioSaavnModule.Option320
             Effective(if (pick == JioSaavnModule.Option96) AudioQuality.MEDIUM else AudioQuality.HIGH, "JioSaavn", "AAC $pick")
+        }
+        ServiceIds.SOUNDCLOUD -> {
+            val pick = entries.firstOrNull { it.id == first }?.picks?.get("quality") ?: "auto"
+            val label = when (pick) {
+                "opus" -> "HLS Opus"
+                "mp3" -> "MP3 128"
+                else -> "MP3 / Opus"
+            }
+            Effective(AudioQuality.HIGH, "SoundCloud", label)
         }
         SourceModules.YouTubeId -> {
             val tier = if (quality == AudioQuality.AUTO) (if (metered) AudioQuality.MEDIUM else AudioQuality.HIGH) else quality
@@ -259,7 +278,9 @@ private fun Footnote(text: String) {
 
 internal fun providerLogo(id: String): Int? = when (id) {
     ServiceIds.APPLE_MUSIC -> R.drawable.provider_apple_music
+    ServiceIds.SPOTIFY -> R.drawable.provider_spotify
     ServiceIds.NAVIDROME -> R.drawable.provider_navidrome
+    ServiceIds.SOUNDCLOUD -> R.drawable.integration_soundcloud
     MonochromeModule.Id -> R.drawable.provider_monochrome
     SourceModules.YouTubeId -> R.drawable.provider_youtube_music
     else -> null

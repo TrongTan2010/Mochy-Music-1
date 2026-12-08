@@ -78,6 +78,10 @@ fun AlternatePlayerStyle(
     preview: Boolean = false,
 ) {
     when (style) {
+        PlayerStyle.APPLE_MUSIC -> AppleMusicPlayerStyle(actions, modifier, preview)
+        PlayerStyle.LIQUID_GLASS -> LiquidGlassPlayerStyle(actions, modifier, preview)
+        PlayerStyle.VINYL_CD -> VinylCdPlayerStyle(actions, modifier, preview)
+        PlayerStyle.MINIMAL_DARK -> MinimalDarkPlayerStyle(actions, modifier, preview)
         PlayerStyle.POSTER -> PosterPlayerStyle(actions, modifier, preview)
         PlayerStyle.TIMELINE -> TimelinePlayerStyle(actions, modifier, preview)
         PlayerStyle.LYRICS -> LyricsPlayerStyle(actions, modifier, preview)
@@ -189,7 +193,7 @@ internal fun StyleFrame(
 
 /** The backdrop's warp clock, shared by the copies crossfading along the row. */
 @Composable
-private fun rememberBackdropClock(running: Boolean): () -> Float {
+internal fun rememberBackdropClock(running: Boolean): () -> Float {
     val time = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val showing = rememberStyleShowing()
     androidx.compose.runtime.LaunchedEffect(running, showing) {
@@ -198,8 +202,12 @@ private fun rememberBackdropClock(running: Boolean): () -> Float {
         androidx.compose.runtime.snapshotFlow { showing() }.collectLatest { shown ->
             if (!shown) return@collectLatest
             time.floatValue = backdropTime(System.nanoTime())
+            var lastNs = 0L
             while (true) {
                 androidx.compose.animation.core.withInfiniteAnimationFrameNanos { frameTimeNanos ->
+                    // 100-second ambient mesh drift looks identical at ~30fps while cutting full-screen GPU redraws by 50–75%
+                    if (lastNs != 0L && frameTimeNanos - lastNs < 32_000_000L) return@withInfiniteAnimationFrameNanos
+                    lastNs = frameTimeNanos
                     time.floatValue = backdropTime(frameTimeNanos)
                 }
             }

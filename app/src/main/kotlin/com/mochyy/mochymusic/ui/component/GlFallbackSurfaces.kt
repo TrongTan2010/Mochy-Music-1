@@ -157,7 +157,10 @@ internal fun FallbackModuleChromeGlass(
     obscuredOverride: (() -> Boolean)? = null,
 ) {
     val density = LocalDensity.current
-    val accent = MaterialTheme.colorScheme.primary.toArgb()
+    val accent = (
+        (if (UiCustomTheme.dynamicDockColor) UiCustomTheme.detectedSongAccent else null)
+            ?: MaterialTheme.colorScheme.primary
+        ).toArgb()
     val low = LocalBlurQuality.current == BlurQuality.LOW
     val blurPx = with(density) { glass.blurDp.dp.toPx() } * (if (low) 0.7f else 1f)
     val marginPx = ceil(with(density) { glass.marginDp.dp.toPx() } + blurPx * 1.5f + 2f).toInt()

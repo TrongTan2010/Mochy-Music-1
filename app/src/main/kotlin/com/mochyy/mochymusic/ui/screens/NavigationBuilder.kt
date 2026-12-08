@@ -191,7 +191,12 @@ private fun NavGraphBuilder.composable(
     // a module's page can stand in for any page here, every route at once (ModuleTakeover)
     content = { entry ->
         val scope = this
-        com.mochyy.mochymusic.ui.screens.settings.modules.ModuleTakeover(route, entry) { scope.content(entry) }
+        com.mochyy.mochymusic.ui.utils.ColorOSPageTransitionShell(
+            transition = scope.transition,
+            enabled = !route.opensFromCover(),
+        ) {
+            com.mochyy.mochymusic.ui.screens.settings.modules.ModuleTakeover(route, entry) { scope.content(entry) }
+        }
     },
 )
 
@@ -216,7 +221,7 @@ fun NavGraphBuilder.navigationBuilder(
             if (initialState.destination.route.opensFromCover()) {
                 scaleIn(HomeReturnEase, initialScale = 0.92f) + fadeIn(HomeReturnEase, initialAlpha = 0.45f)
             } else {
-                fadeIn(tween(150))
+                null
             }
         },
     ) {
@@ -444,12 +449,20 @@ fun NavGraphBuilder.navigationBuilder(
         )
     }
 
+    composable(com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeScreen(navController = navController)
+    }
+
     composable(com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordRoute) {
         com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordScreen(navController = navController)
     }
 
     composable(com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupRoute) {
         com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupScreen(navController = navController)
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationScreen(navController = navController)
     }
 
     composable(
@@ -621,7 +634,7 @@ fun NavGraphBuilder.navigationBuilder(
     composable(
         route = com.mochyy.mochymusic.ui.screens.settings.modules.ModuleStoreRoutePattern,
         arguments = listOf(navArgument("post") { type = NavType.StringType }),
-        enterTransition = { fadeIn(tween(300)) },
+        enterTransition = { com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navCoverEnter() },
         popExitTransition = {
             scaleOut(animationSpec = tween(260), targetScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 0.22f)) + fadeOut(tween(180))
         },
@@ -674,31 +687,36 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(
-        route = "search/{query}",
+        route = "search/{query}?source={source}",
         arguments = listOf(
             navArgument("query") {
                 type = NavType.StringType
             },
+            navArgument("source") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
         ),
         enterTransition = {
-            fadeIn(tween(250))
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navSearchEnter()
         },
         exitTransition = {
             when {
                 targetState.destination.route.opensFromCover() -> libraryExitTo(targetState.destination.route)
-                targetState.destination.route?.startsWith("search/") == true -> fadeOut(tween(200))
-                else -> fadeOut(tween(200)) + slideOutHorizontally { -it / 2 }
+                targetState.destination.route?.startsWith("search/") == true -> com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navSearchExit()
+                else -> com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushExit()
             }
         },
         popEnterTransition = {
             when {
                 initialState.destination.route.opensFromCover() -> coverReturnFrom(initialState.destination.route)
-                initialState.destination.route?.startsWith("search/") == true -> fadeIn(tween(250))
-                else -> fadeIn(tween(250)) + slideInHorizontally { -it / 2 }
+                initialState.destination.route?.startsWith("search/") == true -> com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navSearchEnter()
+                else -> com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopEnter()
             }
         },
         popExitTransition = {
-            fadeOut(tween(200))
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navSearchExit()
         },
     ) {
         CompositionLocalProvider(LocalNavAnimatedContentScope provides this) {
@@ -714,9 +732,9 @@ fun NavGraphBuilder.navigationBuilder(
             },
         ),
 
-        enterTransition = { fadeIn(tween(300)) },
-        exitTransition = { libraryExitTo(targetState.destination.route) ?: fadeOut(tween(200)) },
-        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: fadeIn(tween(300)) },
+        enterTransition = { com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navCoverEnter() },
+        exitTransition = { libraryExitTo(targetState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushExit() },
+        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopEnter() },
 
         popExitTransition = {
             scaleOut(
@@ -802,9 +820,9 @@ fun NavGraphBuilder.navigationBuilder(
                 type = NavType.StringType
             },
         ),
-        enterTransition = { fadeIn(tween(300)) },
-        exitTransition = { libraryExitTo(targetState.destination.route) ?: fadeOut(tween(200)) },
-        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: fadeIn(tween(300)) },
+        enterTransition = { com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navCoverEnter() },
+        exitTransition = { libraryExitTo(targetState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushExit() },
+        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopEnter() },
 
         popExitTransition = {
             scaleOut(
@@ -830,9 +848,9 @@ fun NavGraphBuilder.navigationBuilder(
                 defaultValue = false
             },
         ),
-        enterTransition = { fadeIn(tween(300)) },
-        exitTransition = { libraryExitTo(targetState.destination.route) ?: fadeOut(tween(200)) },
-        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: fadeIn(tween(300)) },
+        enterTransition = { com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navCoverEnter() },
+        exitTransition = { libraryExitTo(targetState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushExit() },
+        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopEnter() },
 
         popExitTransition = {
             scaleOut(
@@ -854,9 +872,9 @@ fun NavGraphBuilder.navigationBuilder(
                 type = NavType.StringType
             },
         ),
-        enterTransition = { fadeIn(tween(300)) },
-        exitTransition = { libraryExitTo(targetState.destination.route) ?: fadeOut(tween(200)) },
-        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: fadeIn(tween(300)) },
+        enterTransition = { com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navCoverEnter() },
+        exitTransition = { libraryExitTo(targetState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPushExit() },
+        popEnterTransition = { coverReturnFrom(initialState.destination.route) ?: com.mochyy.mochymusic.ui.utils.MochyMotionTokens.navPopEnter() },
 
         popExitTransition = {
             scaleOut(
@@ -937,5 +955,9 @@ fun NavGraphBuilder.navigationBuilder(
 
     coverSourceComposable("library/artists") {
         com.mochyy.mochymusic.ui.screens.library.LibraryArtistsScreen(navController = navController)
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.settings.UiCustomizerRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.UiCustomizerScreen(navController = navController)
     }
 }

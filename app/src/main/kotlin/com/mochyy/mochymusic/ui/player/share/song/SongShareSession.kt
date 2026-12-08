@@ -115,12 +115,22 @@ internal data class ShareLyricsLook(
 )
 
 @Stable
-internal class SongShareSession(val song: MediaMetadata) {
+internal class SongShareSession(
+    val song: MediaMetadata,
+    initialLink: com.mochyy.mochymusic.utils.ResolvedSongLink? = null,
+    initialSource: com.mochyy.mochymusic.utils.ResolvedLinkSource? = null,
+) {
     val share = ShareSong(song.title, song.artists.joinToString { it.name }, song.thumbnailUrl)
 
-    // starts with YouTube Music fallback and upgrades asynchronously to Spotify / Apple Music when preferred
-    var link by mutableStateOf<String?>(ServiceLinkResolver.youtubeFallback(song))
-    var linkProvider by mutableStateOf<String?>(null)
+    // Smartly resolved based on the active playback source (SoundCloud vs YouTube Music), plus upstream Spotify/Apple Music upgrade.
+    var link by mutableStateOf<String?>(initialLink?.url ?: ServiceLinkResolver.youtubeFallback(song))
+    var linkProvider by mutableStateOf<String?>(initialLink?.source?.label)
+    var linkSource by mutableStateOf<com.mochyy.mochymusic.utils.ResolvedLinkSource?>(initialLink?.source ?: initialSource)
+    var linkLoading by mutableStateOf(initialLink == null && initialSource != null)
+    var soundCloudLink by mutableStateOf<String?>(
+        initialLink?.takeIf { it.source == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud }?.url,
+    )
+    var soundCloudLoading by mutableStateOf(false)
 
     val durationMs: Long = song.duration.coerceAtLeast(0) * 1000L
 

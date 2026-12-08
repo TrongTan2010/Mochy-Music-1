@@ -5,7 +5,13 @@ package com.mochyy.mochymusic.backend
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import com.mochyy.mochymusic.constants.HomeSearchProviderKey
+import com.mochyy.mochymusic.constants.PreferredShareLinkSourceKey
+import com.mochyy.mochymusic.constants.SpotifyClientModeKey
 import com.mochyy.mochymusic.models.MediaMetadata
+import com.mochyy.mochymusic.module.ServiceIds
+import com.mochyy.mochymusic.utils.dataStore
+import com.mochyy.mochymusic.utils.get
 import com.mochyy.mochymusic.modules.graph.AppRoutes
 import com.mochyy.mochymusic.modules.graph.SlotItems
 import java.util.concurrent.ConcurrentHashMap
@@ -17,6 +23,7 @@ object ServiceLinkResolver {
     const val SOURCE_YOUTUBE = "youtube"
     const val SOURCE_SPOTIFY = "spotify"
     const val SOURCE_APPLE_MUSIC = "applemusic"
+    const val SOURCE_SOUNDCLOUD = "soundcloud"
 
     private const val MAX_CACHE = 256
     private val cache = ConcurrentHashMap<String, String>()
@@ -31,6 +38,21 @@ object ServiceLinkResolver {
 
     /** the first link the app graph's share stack can make for [song], a YouTube Music link as the floor */
     suspend fun resolvePreferredSongLink(context: Context, song: MediaMetadata): String? {
+        val pref = runCatching { context.dataStore.get(PreferredShareLinkSourceKey, SOURCE_AUTO) }
+            .getOrDefault(SOURCE_AUTO)
+        val activeHomeProvider = activeProviderId(context)
+
+        val targetService = when (pref) {
+            SOURCE_SPOTIFY -> ServiceIds.SPOTIFY
+            SOURCE_APPLE_MUSIC -> ServiceIds.APPLE_MUSIC
+            SOURCE_SOUNDCLOUD -> ServiceIds.SOUNDCLOUD
+            SOURCE_YOUTUBE -> null
+            else -> activeHomeProvider?.takeIf { ServiceIntegrationBackend.isSignedIn(it) }
+        }
+
+        if (targetService != null && ServiceIntegrationBackend.isInstalled(targetService)) {
+            resolveLinkFor(targetService, song)?.let { return it }
+        }
         for (source in AppRoutes.shareSources()) {
             if (source == SlotItems.Catalog) return youtubeFallback(song)
             resolveLinkFor(source, song)?.let { return it }
@@ -38,7 +60,14 @@ object ServiceLinkResolver {
         return youtubeFallback(song)
     }
 
-    /** explicitly resolves a Spotify or Apple Music link for [song] via the installed service pack */
+    suspend fun activeProviderId(context: Context): String? {
+        val explicit = runCatching { context.dataStore.get(HomeSearchProviderKey, "") }.getOrDefault("")
+        if (explicit.isNotBlank()) return explicit
+        val legacySpotify = runCatching { context.dataStore.get(SpotifyClientModeKey, false) }.getOrDefault(false)
+        return if (legacySpotify) ServiceIds.SPOTIFY else null
+    }
+
+    /** explicitly resolves a Spotify, Apple Music, or SoundCloud link for [song] via the installed service pack */
     suspend fun resolveLinkFor(serviceId: String, song: MediaMetadata): String? {
         val key = cacheKey(serviceId, song)
         cache[key]?.let { return it }
@@ -70,13 +99,28 @@ object ServiceLinkResolver {
         url == null -> null
         url.contains("open.spotify.com", ignoreCase = true) -> "Spotify"
         url.contains("music.apple.com", ignoreCase = true) -> "Apple Music"
+        url.contains("soundcloud.com", ignoreCase = true) -> "SoundCloud"
         url.contains("music.youtube.com", ignoreCase = true) -> "YouTube Music"
         else -> null
     }
 
     /** the service share links come from first, null when it's YouTube Music */
-    suspend fun preferredSourceLabel(context: Context): String? =
-        AppRoutes.shareSources().firstOrNull()?.takeIf(AppRoutes::isService)?.let { ServiceIntegrationBackend.module(it)?.info?.name }
+    suspend fun preferredSourceLabel(context: Context): String? {
+        AppRoutes.shareSources().firstOrNull()?.takeIf(AppRoutes::isService)
+            ?.let { ServiceIntegrationBackend.module(it)?.info?.name }
+            ?.let { return it }
+        val pref = runCatching { context.dataStore.get(PreferredShareLinkSourceKey, SOURCE_AUTO) }
+            .getOrDefault(SOURCE_AUTO)
+        val activeHomeProvider = activeProviderId(context)
+        return when {
+            pref == SOURCE_SPOTIFY && ServiceIntegrationBackend.isInstalled(ServiceIds.SPOTIFY) -> "Spotify"
+            pref == SOURCE_APPLE_MUSIC && ServiceIntegrationBackend.isInstalled(ServiceIds.APPLE_MUSIC) -> "Apple Music"
+            pref == SOURCE_SOUNDCLOUD && ServiceIntegrationBackend.isInstalled(ServiceIds.SOUNDCLOUD) -> "SoundCloud"
+            pref == SOURCE_AUTO && activeHomeProvider != null && ServiceIntegrationBackend.isSignedIn(activeHomeProvider) ->
+                ServiceIntegrationBackend.module(activeHomeProvider)?.info?.name
+            else -> null
+        }
+    }
 
     fun copyToClipboard(context: Context, label: String, url: String): Boolean {
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false

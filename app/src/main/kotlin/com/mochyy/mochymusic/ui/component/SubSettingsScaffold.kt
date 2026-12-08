@@ -72,6 +72,7 @@ import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.LookTheme
 import com.mochyy.mochymusic.ui.theme.lookFill
 import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.utils.pageContentEntrance
 import com.mochyy.mochymusic.ui.utils.stableStatusBars
 
 private val PagePadding = 20.dp
@@ -143,9 +144,9 @@ fun SubSettingsScaffold(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-
                 // keep capturing live while collapsed instead of freezing during scroll, and skip completely while uncollapsed at rest
                 .glassRoot(glassState, isActive = { collapse.value > 0.01f })
+                .pageContentEntrance()
                 .verticalScroll(scrollState)
                 .padding(horizontal = PagePadding)
         ) {
@@ -171,9 +172,10 @@ fun SubSettingsScaffold(
                         .align(Alignment.TopCenter)
                         .graphicsLayer { alpha = collapseProgress }
                 ) {
+                    // Fixed blur radius faded via GPU alpha above -> zero native RenderEffect rebuilds per scroll frame
                     ProgressiveGlassBackground(
                         state = glassState,
-                        maxBlurRadius = { 40f * collapseProgress },
+                        maxBlurRadius = { 36f },
                         foundationColor = headerFoundationColor.copy(alpha = 0.55f),
                         direction = BlurDirection.BottomToTop,
                         steps = 2,

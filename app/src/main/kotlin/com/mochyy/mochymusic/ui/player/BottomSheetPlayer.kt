@@ -376,12 +376,17 @@ private fun PlayerSheet(
     // the flagship keeps its moving-colour background while the turntable uses the shared player background
     var turntableBackground by rememberEnumPreference(PlayerBackgroundStyleKey, PlayerBackgroundStyle.COVER_GRADIENT)
     var flagshipBackground by rememberEnumPreference(FlagshipBackgroundStyleKey, PlayerBackgroundStyle.AMBIENT)
-    val backgroundStyle = if (isFlagship) flagshipBackground else turntableBackground
+    val (dynamicCoverBlur) = rememberPreference(com.mochyy.mochymusic.constants.DynamicCoverBlurKey, defaultValue = true)
+    val backgroundStyle = when {
+        !dynamicCoverBlur -> PlayerBackgroundStyle.SOLID
+        isFlagship -> flagshipBackground
+        else -> turntableBackground
+    }
     var transportLayout by rememberEnumPreference(FlagshipTransportLayoutKey, FlagshipTransportLayout.THREE)
     // the colours the flagship's backdrop and cover fade drift between
     val ambient = rememberAmbientColors()
-    // what sits under the play buttons: the card deck or the volume bar
-    val (barStyle, onBarStyle) = rememberEnumPreference(FlagshipBottomBarStyleKey, PlayerBottomBarStyle.STACK)
+    // what sits under the play buttons: default to VOLUME (Apple Music bottom toolbar with Lyrics, Output Device & Queue)
+    val (barStyle, onBarStyle) = rememberEnumPreference(FlagshipBottomBarStyleKey, PlayerBottomBarStyle.VOLUME)
     val cardLook = FlagshipCardLook
     StudioCameraEffect(studio, studioCapture, studioPieces, barStyle)
     // while the bar is edited both its styles are built, each lifted off the player for the editor
@@ -509,6 +514,12 @@ private fun PlayerSheet(
             if (open) playerFullyOpen = true else if (closed) playerFullyOpen = false
         }
     }
+    // Support natural horizontal screen rotation when the full player is expanded (respects system Auto-Rotate lock);
+    // composed before the style-turn landscape lock so a manual rotate toggle still takes precedence when active
+    com.mochyy.mochymusic.ui.utils.HoldOrientation(
+        orientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
+        active = playerFullyOpen && !onTv,
+    )
     // user landscape keeps to the phone's rotation lock; the sensor one ignored it and flipped the player whenever the phone tilted
     com.mochyy.mochymusic.ui.utils.HoldOrientation(
         orientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE,
@@ -959,6 +970,16 @@ private fun PlayerSheet(
             collapsedSwipe = miniSwipe,
             // the full video mode closes, opens its pane and scrolls by itself; the sheet read its swipes upright and fought its lists for them
             dragsWhenOpen = { currentPlayerStyle != PlayerStyle.VIDEO },
+            contentRevealStart = if (playerStyle.flagshipFamily && !landscapeFlagship) {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PlayerSecondaryRevealStart
+            } else {
+                StyleHiddenBelow
+            },
+            contentCollapseFadeFloor = if (playerStyle.flagshipFamily && !landscapeFlagship) {
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PlayerSecondaryCollapseFadeFloor
+            } else {
+                0.45f
+            },
             onTouchActivity = handleState::onTouchActivity,
             pureBlack = pureBlack,
             sharedContent = {
@@ -1004,6 +1025,7 @@ private fun PlayerSheet(
                     onVideoShowingChange = { videoShowing = it },
                     ambient = if (isFlagship || backgroundStyle == PlayerBackgroundStyle.AMBIENT) ambient else null,
                     frostedCover = isFlagship,
+                    controlsHiddenProvider = { controlsHiddenState.value },
                 )
             },
             onDismiss = {
@@ -1022,6 +1044,8 @@ private fun PlayerSheet(
                 }
                 // what the style's own gestures ask when a touch lands, so a close beginning recomposes none of it
                 val styleInteractive = remember(state) { { styleOpen } }
+                val styleLyricsProgress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+                val styleQueueProgress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1068,10 +1092,31 @@ private fun PlayerSheet(
                         com.mochyy.mochymusic.ui.player.styles.AlternatePlayerStyle(
                             style = playerStyle,
                             actions = styleActions,
-                            // under a lyrics page that fills the screen it needn't be drawn
+                            // Recedes smoothly in 3D as Lyrics or Queue blooms over it (pure draw-phase, zero recomposition)
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = if (styleCovered || styleQueueCovered) 0f else 1f },
+                                .graphicsLayer {
+                                    val overlayP = maxOf(styleLyricsProgress.floatValue, styleQueueProgress.floatValue)
+                                        .coerceIn(0f, 1f)
+                                    val covered = styleCovered || styleQueueCovered
+                                    if (covered) {
+                                        alpha = 0f
+                                    } else if (overlayP > 0.002f && com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsActive) {
+                                        val isColorOS = com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle ==
+                                            com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
+                                        val recedeDepth = if (isColorOS) 0.09f else 0.06f
+                                        val s = 1f - recedeDepth * overlayP
+                                        scaleX = s
+                                        scaleY = s
+                                        translationY = -(if (isColorOS) 10.dp else 14.dp).toPx() * overlayP
+                                        alpha = (1f - overlayP * (if (isColorOS) 0.50f else 0.58f)).coerceIn(0f, 1f)
+                                    } else {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        translationY = 0f
+                                        alpha = 1f
+                                    }
+                                },
                         )
                     }
                 }
@@ -1080,6 +1125,8 @@ private fun PlayerSheet(
                     if (!styleOpen) {
                         styleLyricsOpen = false
                         styleQueueOpen = false
+                        styleLyricsProgress.floatValue = 0f
+                        styleQueueProgress.floatValue = 0f
                     }
                 }
                 androidx.compose.runtime.DisposableEffect(state, styleLyricsOpen, styleQueueOpen) {
@@ -1100,7 +1147,18 @@ private fun PlayerSheet(
                     playerStyle = playerStyle,
                     actions = styleActions,
                     onCoveredChange = { styleCovered = it },
+                    progressState = styleLyricsProgress,
                     onSwitchSource = { showLyricsSource = true },
+                    onTranslate = { showLyricsTranslation = true },
+                    onMoreMenu = {
+                        menuFromLyrics = true
+                        showActionMenu = true
+                    },
+                    onOutput = { showDeviceOutput = true },
+                    onQueue = {
+                        styleLyricsOpen = false
+                        styleQueueOpen = true
+                    },
                 )
                 com.mochyy.mochymusic.ui.player.styles.StyleOrModuleQueuePage(
                     open = styleQueueOpen && styleOpen,
@@ -1108,10 +1166,16 @@ private fun PlayerSheet(
                     playerStyle = playerStyle,
                     actions = styleActions,
                     onCoveredChange = { styleQueueCovered = it },
+                    progressState = styleQueueProgress,
                 )
                 com.mochyy.mochymusic.ui.player.styles.ModuleSheetHost(styleActions, playerOpen = styleInteractive)
-                // the ipod, the full video mode and the bedside each have their own close, a bar over them would just be in the way; a module player can take it away too
-                if (!onTv && playerStyle != PlayerStyle.IPOD && playerStyle != PlayerStyle.VIDEO && !playerStyle.isBedside &&
+                // hide PlayerHandle on styles with their own top handle and whenever full-screen Lyrics/Queue is open
+                val styleHasOwnHandle = playerStyle == PlayerStyle.APPLE_MUSIC ||
+                    playerStyle == PlayerStyle.LIQUID_GLASS ||
+                    playerStyle == PlayerStyle.VINYL_CD ||
+                    playerStyle == PlayerStyle.MINIMAL_DARK
+                if (!onTv && !styleLyricsOpen && !styleQueueOpen && !styleHasOwnHandle &&
+                    playerStyle != PlayerStyle.IPOD && playerStyle != PlayerStyle.VIDEO && !playerStyle.isBedside &&
                     !com.mochyy.mochymusic.ui.player.styles.moduleHidesHandle(playerStyle)
                 ) PlayerHandle(
                     state = handleState,
@@ -1150,6 +1214,7 @@ private fun PlayerSheet(
                     onChevronPlaced = { chevronButtonRect = it },
                     onSongInfo = { if (!studioEngaged) showSongDetails = true },
                     onSwitchLyricsSource = { showLyricsSource = true },
+                    onTranslate = { showLyricsTranslation = true },
                     onDoubleTapCover = { position ->
                         if (!studioEngaged) {
                             likeBurst.likeFromDoubleTap(position, trackInfo.liked, playerConnection::toggleLike)
@@ -1312,12 +1377,17 @@ private fun PlayerSheet(
                 sourceRectProvider = { songInfoSourceRect },
                 sheetProgressProvider = progressProvider,
 
-                targetY = statusBarTopInset + 38.dp,
+                targetY = statusBarTopInset + 48.dp,
                 screenWidth = screenWidth,
                 // the Turntable's title is set differently, so its header title fades in over it
                 handOff = !isTurntable,
                 // the queue page's heart sits at the header's end; the title fades out before it
                 endRoom = { queuePageProgress },
+                modifier = Modifier.graphicsLayer {
+                    val hidden = controlsHiddenState.value
+                    alpha = 1f - hidden
+                    translationY = -18.dp.toPx() * hidden
+                },
             )
             // above the title after a like and moving with it into the header, the crossmix flag is read here so a flip recomposes the label, not the player
             com.mochyy.mochymusic.ui.utils.OwnScope {
@@ -1326,7 +1396,7 @@ private fun PlayerSheet(
                 mixing = playerConnection.isCrossmixing.collectAsState().value,
                 sourceRectProvider = { songInfoSourceRect },
                 headerTitleX = LyricsHeaderArtX + LyricsHeaderArtSize + 18.dp,
-                headerTitleY = statusBarTopInset + 38.dp,
+                headerTitleY = statusBarTopInset + 48.dp,
                 lyricsProgressProvider = { lyricsProgress },
                 sheetProgressProvider = progressProvider,
             )
@@ -1357,8 +1427,17 @@ private fun PlayerSheet(
 
                         .graphicsLayer {
                             val hidden = controlsHiddenState.value
-                            alpha = 1f - hidden
-                            translationY = hidden * size.height * 0.75f
+                            val p = progressProvider()
+                            val wave = if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                                1f
+                            } else {
+                                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.smoothRange(p, 0.72f, 1f)
+                            }
+                            alpha = (1f - hidden) * wave
+                            translationY = hidden * size.height * 0.75f + (1f - wave) * 20.dp.toPx()
+                            val s = 0.95f + 0.05f * wave
+                            scaleX = s
+                            scaleY = s
                             letTouchesThroughWhenHidden()
                         }
                 )
@@ -1377,8 +1456,17 @@ private fun PlayerSheet(
                     .studioPiece(studioPieces, StudioPieces.VOLUME_BAR)
                     .graphicsLayer {
                         val hidden = controlsHiddenState.value
-                        alpha = 1f - hidden
-                        translationY = hidden * size.height * 0.75f
+                        val p = progressProvider()
+                        val wave = if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                            1f
+                        } else {
+                            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.smoothRange(p, 0.72f, 1f)
+                        }
+                        alpha = (1f - hidden) * wave
+                        translationY = hidden * size.height * 0.75f + (1f - wave) * 20.dp.toPx()
+                        val s = 0.95f + 0.05f * wave
+                        scaleX = s
+                        scaleY = s
                         letTouchesThroughWhenHidden()
                     }
                 FlagshipBottomBar(
@@ -1736,12 +1824,19 @@ private fun PlayerSheet(
             // a module's own sheet, asked for from the other menu, opens over the flagship too
             com.mochyy.mochymusic.ui.player.styles.ModuleSheetHost(styleActions, playerOpen = { state.isExpanded })
 
-            // over everything on the player, pages included; a tv closes it with the back button instead
+            // Fade PlayerHandle away whenever Lyrics or Queue is open so it never overlaps the song cover header
             if (!onTv) PlayerHandle(
                 state = handleState,
                 sheet = state,
                 statusBarTop = statusBarTopInset,
-                enabled = { !studio.engaged },
+                enabled = { !studio.engaged && !showLyrics && !showQueue },
+                onMenuClick = {
+                    menuFromLyrics = showLyrics
+                    showActionMenu = true
+                },
+                hiddenAmount = {
+                    maxOf(controlsHiddenState.value, transition.headerProgress.coerceIn(0f, 1f))
+                },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
@@ -2019,7 +2114,7 @@ private fun PlayerSheet(
             )
             val endTimestamp by rememberEnumPreference(
                 com.mochyy.mochymusic.constants.PlayerEndTimestampKey,
-                com.mochyy.mochymusic.constants.PlayerEndTimestamp.END_TIME,
+                com.mochyy.mochymusic.constants.PlayerEndTimestamp.TIME_LEFT,
             )
             val artworkPalette = com.mochyy.mochymusic.ui.theme.ArtworkPalette.from(com.mochyy.mochymusic.LocalArtworkColor.current)
             if (playerStyle == PlayerStyle.MODULE) com.mochyy.mochymusic.ui.player.studio.ModuleEditOverlay(studio, moduleEditor, morphingGlassState)

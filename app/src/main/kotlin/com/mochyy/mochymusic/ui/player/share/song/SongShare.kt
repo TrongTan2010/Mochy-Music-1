@@ -102,8 +102,18 @@ private fun SongShareDialog(
         val context = LocalContext.current
         val database = LocalDatabase.current
         val playerConnection = LocalPlayerConnection.current
-        val session = remember {
-            SongShareSession(song).also { started ->
+        val service = playerConnection?.service
+        val session = remember(song.id) {
+            val activeSource = com.mochyy.mochymusic.utils.SongLinkResolver.activeSource(
+                song,
+                service?.playingFrom?.value?.get(song.id),
+            )
+            val cachedLink = com.mochyy.mochymusic.utils.SongLinkResolver.cachedSmartLink(song, service)
+            SongShareSession(
+                song = song,
+                initialLink = cachedLink,
+                initialSource = activeSource,
+            ).also { started ->
                 if (pick != null && heldLyrics != null) {
                     started.kind = SongShareKind.Lyrics
                     started.pick = pick
@@ -142,6 +152,32 @@ private fun SongShareDialog(
             launch { loadShareArt(context, session) }
             launch { loadAnimatedCover(context, session) }
             launch { findMusicVideo(session) }
+            launch {
+                if (session.link == null && session.linkSource != null) {
+                    session.linkLoading = true
+                    val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.mochyy.mochymusic.utils.SongLinkResolver.resolveSmartLink(song, service)
+                    }
+                    session.link = resolved?.url
+                    if (resolved != null) {
+                        session.linkSource = resolved.source
+                        if (resolved.source == com.mochyy.mochymusic.utils.ResolvedLinkSource.SoundCloud) {
+                            session.soundCloudLink = resolved.url
+                        }
+                    }
+                    session.linkLoading = false
+                }
+                if (session.soundCloudLink == null &&
+                    !com.mochyy.mochymusic.utils.SongLinkResolver.isLocalSong(song) &&
+                    com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isInstalled(com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD)
+                ) {
+                    session.soundCloudLoading = true
+                    session.soundCloudLink = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.mochyy.mochymusic.utils.SongLinkResolver.resolveSoundCloudLink(song, service)
+                    }
+                    session.soundCloudLoading = false
+                }
+            }
             if (heldLyrics == null) {
                 loadShareLyrics(session, database, playerConnection?.service?.lyricsHelper)
             } else {

@@ -715,6 +715,7 @@ class ServiceIntegrationViewModel @Inject constructor(
         ServiceIds.APPLE_MUSIC -> ImportSource.APPLE_MUSIC
         ServiceIds.SPOTIFY -> ImportSource.SPOTIFY
         ServiceIds.NAVIDROME -> ImportSource.NAVIDROME
+        ServiceIds.SOUNDCLOUD -> ImportSource.SOUNDCLOUD
         else -> null
     }
 

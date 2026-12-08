@@ -2,18 +2,31 @@ package com.mochyy.mochymusic.core.updater
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.mochyy.mochymusic.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
 
 const val GithubOwner = "realidkroo"
 const val GithubRepo = "Mochy-Music"
+
+const val UpdateReleasesOwner = "TrongTan2010"
+const val UpdateReleasesRepo = "Mochy-Music-1"
+const val UpdateReleasesRepoUrl = "https://github.com/$UpdateReleasesOwner/$UpdateReleasesRepo"
 
 const val GithubProfileUrl = "https://github.com/$GithubOwner"
 const val GithubRepoUrl = "https://github.com/$GithubOwner/$GithubRepo"
@@ -24,7 +37,7 @@ const val ThreadsUrl = "https://www.threads.net/@furfurrfoxx"
 const val DiscordUrl = "https://discord.gg/NTmqVphbRY"
 
 private const val ReleasesApi =
-    "https://api.github.com/repos/$GithubOwner/$GithubRepo/releases?per_page=20"
+    "https://api.github.com/repos/$UpdateReleasesOwner/$UpdateReleasesRepo/releases?per_page=20"
 
 data class GithubRelease(
     val title: String,
@@ -84,8 +97,8 @@ fun parseFullVersion(text: String): FullVersion {
 
 private const val CacheTtlMillis = 15L * 60L * 1000L
 
-// older releases in this repo are the app under its old ids (musicfy, then com.mochyy.mochymusic), so updating or "downgrading" to one would add a second app instead
-private val FirstReleaseWithThisId = FullVersion(major = 10, minor = 0, patch = 0)
+// Fork releases stay on 1.2.2-bNNN under com.mochyy.mochymusic
+private val FirstNewMochyRelease = FullVersion(major = 10, minor = 0, patch = 0)
 
 /** A release with the version it was parsed to, so it can be compared without parsing again. */
 private class ParsedRelease(val version: FullVersion, val release: GithubRelease)
@@ -128,18 +141,24 @@ private fun ParsedRelease.inChannel(channel: UpdateChannel) = channel == UpdateC
 /** The newest release on [channel], whatever is installed. */
 suspend fun getLatestRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> =
     getReleases(force).map { list ->
-        list.filter { it.inChannel(channel) && it.version.copy(buildNumber = 0) >= FirstReleaseWithThisId }.maxByOrNull { it.version }?.release
+        list.filter { it.inChannel(channel) && it.version.copy(buildNumber = 0) < FirstNewMochyRelease }
+            .maxByOrNull { it.version }
+            ?.release
     }
+
+/** Upstream 10.0.0 migration is not used on this fork. */
+suspend fun getNewMochyRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> =
+    Result.success(null)
 
 // what downgrade to offers or null when there's none, on release the newest release before the installed version where an older build of the same version doesn't count, on nightly the nightly before this one, and a nightly never steps down to a release since that can break the library
 suspend fun getPreviousRelease(channel: UpdateChannel, force: Boolean = false): Result<GithubRelease?> {
-    val installed = parseFullVersion(BuildConfig.VERSION_NAME).copy(buildNumber = 0)
+    val installed = installedFullVersion()
     return getReleases(force).map { list ->
         when {
             channel == UpdateChannel.Release && installedIsNightly -> null
-            channel == UpdateChannel.Release -> list.filter { !it.release.isNightly && it.version.copy(buildNumber = 0) < installed }
+            channel == UpdateChannel.Release -> list.filter { !it.release.isNightly && it.version < installed }
             !installedIsNightly -> null
-            else -> list.filter { it.release.isNightly && it.version.copy(buildNumber = 0) < installed }
+            else -> list.filter { it.release.isNightly && it.version < installed }
         }?.maxByOrNull { it.version }?.release
     }
 }
@@ -152,7 +171,13 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "mochy-android")
         }
-        val json = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = try {
+            val code = connection.responseCode
+            if (code !in 200..299) error("GitHub returned HTTP $code")
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
         val releases = JSONArray(json)
         val appArch = runCatching { BuildConfig.ARCHITECTURE }.getOrDefault("universal")
 
@@ -166,7 +191,6 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
                 val fullVer = parseFullVersion("$title $tag")
 
                 if (fullVer.major == 0 && fullVer.minor == 0 && fullVer.patch == 0) continue
-                if (fullVer.copy(buildNumber = 0) < FirstReleaseWithThisId) continue
 
                 val displayVersion = if (fullVer.buildNumber > 0) "${fullVer.name} (${fullVer.buildNumber})" else fullVer.name
 
@@ -184,22 +208,33 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
                 var fallbackSize = 0L
 
                 if (assets != null) {
+                    val wantDebug = BuildConfig.DEBUG
                     for (a in 0 until assets.length()) {
                         val asset = assets.getJSONObject(a)
                         val name = asset.optString("name").orEmpty()
                         if (!name.endsWith(".apk", ignoreCase = true)) continue
+                        val lower = name.lowercase()
+                        val isDebugAsset = lower.contains("-debug") || lower.contains("_debug") || lower.contains(".debug")
+                        val isReleaseAsset = lower.contains("-release") || lower.contains("_release")
+                        if (!wantDebug && isDebugAsset) continue
+                        if (wantDebug && isReleaseAsset) continue
+
                         val url = asset.optString("browser_download_url").orEmpty()
                         val size = asset.optLong("size", 0L)
 
-                        if (appArch.isNotBlank() && appArch != "universal" && name.contains(appArch, ignoreCase = true)) {
-                            selectedUrl = url
-                            selectedName = name
-                            selectedSize = size
-                        } else if (name.contains("universal", ignoreCase = true)) {
-                            universalUrl = url
-                            universalName = name
-                            universalSize = size
-                        } else if (fallbackUrl == null) {
+                        if (appArch.isNotBlank() && appArch != "universal" && lower.contains(appArch.lowercase())) {
+                            if (selectedUrl == null || (!wantDebug && isReleaseAsset)) {
+                                selectedUrl = url
+                                selectedName = name
+                                selectedSize = size
+                            }
+                        } else if (lower.contains("universal")) {
+                            if (universalUrl == null || (!wantDebug && isReleaseAsset)) {
+                                universalUrl = url
+                                universalName = name
+                                universalSize = size
+                            }
+                        } else if (fallbackUrl == null || (!wantDebug && isReleaseAsset)) {
                             fallbackUrl = url
                             fallbackName = name
                             fallbackSize = size
@@ -223,7 +258,7 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
                             tag = tag,
                             version = displayVersion,
                             body = release.optString("body").orEmpty(),
-                            htmlUrl = release.optString("html_url").orEmpty().ifBlank { "$GithubRepoUrl/releases" },
+                            htmlUrl = release.optString("html_url").orEmpty().ifBlank { "$UpdateReleasesRepoUrl/releases" },
                             apkUrl = apkUrl,
                             apkName = apkName,
                             apkSizeBytes = apkSize,
@@ -237,11 +272,13 @@ private suspend fun fetchReleases(): Result<List<ParsedRelease>> = withContext(D
     }
 }
 
-fun isNewerThanInstalled(candidateVersionText: String): Boolean {
-    val candidate = parseFullVersion(candidateVersionText)
-    val installed = parseFullVersion(BuildConfig.VERSION_NAME)
-    return candidate > installed
+private fun installedFullVersion(): FullVersion {
+    val parsed = parseFullVersion(BuildConfig.VERSION_NAME)
+    return if (parsed.buildNumber == 0) parsed.copy(buildNumber = BuildConfig.VERSION_CODE) else parsed
 }
+
+fun isNewerThanInstalled(candidateVersionText: String): Boolean =
+    parseFullVersion(candidateVersionText) > installedFullVersion()
 
 suspend fun downloadApk(
     context: Context,
@@ -255,6 +292,9 @@ suspend fun downloadApk(
         if (isDownloaded(context, release) && ApkVerifier.verifyUpdateApk(context, target)) {
             onProgress(1f)
             return@runCatching target
+        }
+        ApkVerifier.updatesDir(context).listFiles()?.forEach { existing ->
+            if (existing.isFile && existing.name != target.name) runCatching { existing.delete() }
         }
         if (target.exists()) target.delete()
 
@@ -352,4 +392,96 @@ fun formatBytes(bytes: Long): String = when {
     bytes <= 0 -> "unknown size"
     bytes >= 1_000_000 -> String.format("%.1f MB", bytes / 1_000_000f)
     else -> String.format("%.0f KB", bytes / 1000f)
+}
+
+sealed interface BackgroundDownloadState {
+    data object Idle : BackgroundDownloadState
+    data class Downloading(val releaseTag: String, val progress: Float) : BackgroundDownloadState
+    data class Ready(val releaseTag: String, val file: File) : BackgroundDownloadState
+    data class Failed(val releaseTag: String, val message: String) : BackgroundDownloadState
+}
+
+private val bgDownloadLock = Any()
+private var bgDownloadJob: Job? = null
+private var bgDownloadTag: String? = null
+private val _autoDownloadState = MutableStateFlow<BackgroundDownloadState>(BackgroundDownloadState.Idle)
+val autoDownloadState: StateFlow<BackgroundDownloadState> = _autoDownloadState.asStateFlow()
+
+@Suppress("DEPRECATION")
+fun isOnUnmeteredWifi(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    } else {
+        !cm.isActiveNetworkMetered
+    }
+}
+
+/** Removes cached update APKs once the phone is already up to date (or older partial files). */
+fun cleanupObsoleteUpdateApks(context: Context) {
+    updateScope.launch {
+        val active = synchronized(bgDownloadLock) { bgDownloadJob?.isActive == true }
+        if (active) return@launch
+        ApkVerifier.updatesDir(context).listFiles()?.forEach { file ->
+            if (file.isFile) runCatching { file.delete() }
+        }
+    }
+}
+
+/**
+ * Starts (or attaches to) a deduplicated background APK download on [updateScope].
+ * Verifies package ID + signing certificate via [ApkVerifier] before exposing [BackgroundDownloadState.Ready].
+ */
+fun startBackgroundDownload(
+    context: Context,
+    release: GithubRelease,
+    wifiOnly: Boolean = false,
+    onReady: ((File) -> Unit)? = null,
+) {
+    if (release.apkUrl.isNullOrBlank()) return
+    val appContext = context.applicationContext
+    val releaseKey = release.tag.ifBlank { release.version }
+
+    if (isDownloaded(appContext, release)) {
+        val readyFile = apkFileFor(appContext, release)
+        _autoDownloadState.value = BackgroundDownloadState.Ready(releaseKey, readyFile)
+        onReady?.invoke(readyFile)
+        return
+    }
+    if (wifiOnly && !isOnUnmeteredWifi(appContext)) return
+
+    synchronized(bgDownloadLock) {
+        if (bgDownloadJob?.isActive == true && bgDownloadTag == releaseKey) return
+        bgDownloadJob?.cancel()
+        bgDownloadTag = releaseKey
+        _autoDownloadState.value = BackgroundDownloadState.Downloading(releaseKey, 0f)
+        bgDownloadJob = updateScope.launch {
+            var lastEmitted = -1f
+            val result = downloadApk(appContext, release) { progress ->
+                if (progress >= 1f || abs(progress - lastEmitted) >= 0.02f) {
+                    lastEmitted = progress
+                    _autoDownloadState.value = BackgroundDownloadState.Downloading(releaseKey, progress)
+                }
+            }
+            result.fold(
+                onSuccess = { file ->
+                    _autoDownloadState.value = BackgroundDownloadState.Ready(releaseKey, file)
+                    onReady?.invoke(file)
+                },
+                onFailure = { err ->
+                    _autoDownloadState.value = BackgroundDownloadState.Failed(
+                        releaseTag = releaseKey,
+                        message = err.message ?: "Tải bản cập nhật thất bại",
+                    )
+                },
+            )
+            synchronized(bgDownloadLock) {
+                if (bgDownloadTag == releaseKey) {
+                    bgDownloadJob = null
+                }
+            }
+        }
+    }
 }

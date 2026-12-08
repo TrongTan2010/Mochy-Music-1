@@ -138,13 +138,30 @@ fun SearchScreen(
     // the app graph's search stack decides who search opens on; a sign in or out can change it too
     val routePlan by com.mochyy.mochymusic.modules.graph.AppRoutes.plan.collectAsState()
     val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
-    val activeServiceName = remember(routePlan, svcVersion) {
-        com.mochyy.mochymusic.viewmodels.ServiceHomeProvider.activeSearchModule()?.info?.name
+    val searchSources = rememberAvailableSearchSources()
+    val defaultHomeSourceId = remember(homeProviderPref, legacySpotifyPref, svcVersion) {
+        val id = homeProviderPref.ifBlank { if (legacySpotifyPref) com.mochyy.mochymusic.module.ServiceIds.SPOTIFY else "" }
+        id.takeIf { it.isNotBlank() && com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isSignedIn(it) }
     }
-    // nothing in the search stack can answer (unplugged, emptied, or no catalog and no service): search stays on your library
-    val localOnlySearch = remember(offlineMode, routePlan, svcVersion, catalogAvailable) {
-        offlineMode || com.mochyy.mochymusic.modules.graph.AppRoutes.searchSources().isEmpty()
+    var selectedSourceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var initializedDefaultSource by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(defaultHomeSourceId, searchSources) {
+        if (!initializedDefaultSource) {
+            selectedSourceId = defaultHomeSourceId ?: searchSources.firstOrNull()?.id
+            initializedDefaultSource = true
+        } else if (selectedSourceId != null && searchSources.none { it.id == selectedSourceId }) {
+            selectedSourceId = searchSources.firstOrNull()?.id
+        }
     }
+    val selectedSource = remember(selectedSourceId, searchSources) {
+        searchSources.firstOrNull { it.id == selectedSourceId } ?: searchSources.firstOrNull()
+    }
+    val activeServiceName = remember(selectedSource) {
+        selectedSource?.takeIf { it.id != null }?.label
+    }
+    val hasMultipleSources = searchSources.size > 1
+    val sourceBarExtra = if (hasMultipleSources) 44.dp else 0.dp
+    val localOnlySearch = offlineMode || (!catalogAvailable && selectedSource?.id == null)
     val profilePicStr by rememberPreference(ProfilePicUriKey, defaultValue = "")
 
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -178,7 +195,7 @@ fun SearchScreen(
         { maxOf(collapse.value, activeProgress.value) }
     }
 
-    val commit: (String) -> Unit = remember(navController, pauseSearchHistory, localOnlySearch) {
+    val commit: (String) -> Unit = remember(navController, pauseSearchHistory, localOnlySearch, selectedSourceId) {
         { raw ->
             val text = raw.trim()
             if (localOnlySearch && text.isNotEmpty()) {
@@ -201,7 +218,7 @@ fun SearchScreen(
                         navController.navigate("online_playlist/${parsed.id}")
 
                     null ->
-                        navController.navigate(searchRoute(text))
+                        navController.navigate(searchRoute(text, selectedSourceId))
                 }
                 if (!pauseSearchHistory) {
                     coroutineScope.launch(Dispatchers.IO) {
@@ -275,6 +292,8 @@ fun SearchScreen(
                     SearchBrowseContent(
                         listState = browseListState,
                         navController = navController,
+                        topPadding = searchTopBarHeight(withTitle = true, extra = sourceBarExtra),
+                        selectedSourceId = selectedSource?.id,
                         activeServiceName = activeServiceName,
                     )
                 }
@@ -299,6 +318,7 @@ fun SearchScreen(
                             }
                         },
                         navController = navController,
+                        topPadding = searchTopBarHeight(withTitle = true, extra = sourceBarExtra),
                     )
                 }
             }
@@ -311,6 +331,17 @@ fun SearchScreen(
             title = stringResource(R.string.search),
             trailing = {
                 SearchAvatar(imageUrl = profilePicStr.ifBlank { null }, onClick = { navController.navigateToTab("settings") })
+            },
+            below = if (hasMultipleSources) {
+                {
+                    SearchSourceRow(
+                        sources = searchSources,
+                        selectedSourceId = selectedSourceId,
+                        onSelect = { selectedSourceId = it },
+                    )
+                }
+            } else {
+                null
             },
         ) {
             SearchField(
@@ -383,8 +414,14 @@ private fun SearchBrowseContent(
     // tiles in a row: two upright, three in the wider pane on its side
     columns: Int = 2,
     topPadding: Dp = searchTopBarHeight(withTitle = true),
+    selectedSourceId: String? = null,
     activeServiceName: String? = null,
 ) {
+    LaunchedEffect(selectedSourceId) {
+        viewModel.setSelectedSource(selectedSourceId)
+        listState.scrollToItem(0)
+    }
+
     val sections by viewModel.moodAndGenres.collectAsState()
     val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
     val bottomInset = LocalPlayerAwareWindowInsets.current
@@ -465,11 +502,14 @@ private fun SearchBrowseContent(
                                 ].orEmpty(),
                                 onClick = {
                                     if (item.endpoint.browseId.startsWith(com.mochyy.mochymusic.viewmodels.SERVICE_CATEGORY_PREFIX)) {
+                                        val categorySource = com.mochyy.mochymusic.viewmodels.parseServiceCategorySource(
+                                            item.endpoint.browseId,
+                                        ) ?: selectedSourceId
                                         val categoryQuery = com.mochyy.mochymusic.viewmodels.parseServiceCategoryQuery(
                                             item.endpoint.browseId,
                                             item.title,
                                         )
-                                        navController.navigate(searchRoute(categoryQuery))
+                                        navController.navigate(searchRoute(categoryQuery, categorySource))
                                     } else {
                                         navController.navigate(
                                             "genre/${item.endpoint.browseId}?params=${item.endpoint.params}"

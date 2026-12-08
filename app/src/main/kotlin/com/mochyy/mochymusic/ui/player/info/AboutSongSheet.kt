@@ -86,8 +86,14 @@ fun AboutSongSheet(
     onDismiss: () -> Unit,
     onOpenArtist: (String) -> Unit,
 ) {
-    val (sourceId, setSourceId) = rememberPreference(AboutSongSourceKey, AboutSource.Musixmatch.id)
-    val source = AboutSource.entries.firstOrNull { it.id == sourceId } ?: AboutSource.Musixmatch
+    val defaultSourceId = if (about.isSoundCloudTrack) AboutSource.Modules.id else AboutSource.Musixmatch.id
+    val (sourceId, setSourceId) = rememberPreference(AboutSongSourceKey, defaultSourceId)
+    val savedSource = AboutSource.entries.firstOrNull { it.id == sourceId } ?: AboutSource.Musixmatch
+    val source = if (about.isSoundCloudTrack && savedSource == AboutSource.YouTube) {
+        AboutSource.Modules
+    } else {
+        savedSource
+    }
     var showSources by remember { mutableStateOf(false) }
     val stack = LocalMenuSheetStack.current ?: rememberMenuSheetStack()
 

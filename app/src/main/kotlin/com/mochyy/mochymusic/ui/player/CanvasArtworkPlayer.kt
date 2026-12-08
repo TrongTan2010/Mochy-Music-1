@@ -15,7 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -239,7 +239,7 @@ fun CanvasArtworkPlayer(
         }
     }
 
-    val alpha by animateFloatAsState(
+    val alphaState = animateFloatAsState(
         targetValue = if (isVideoReady) 1f else 0f,
         animationSpec = tween(durationMillis = 300),
         label = "canvasAlpha"
@@ -288,7 +288,7 @@ fun CanvasArtworkPlayer(
                 )
             }
         },
-        modifier = modifier.alpha(alpha),
+        modifier = modifier.graphicsLayer { alpha = alphaState.value },
     )
 }
 

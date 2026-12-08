@@ -10,6 +10,9 @@ object ServiceIds {
     const val APPLE_MUSIC = "applemusic"
     const val SPOTIFY = "spotify"
     const val NAVIDROME = "navidrome"
+    const val SOUNDCLOUD = "soundcloud"
+    const val NHACCUATUI = "nhaccuatui"
+    const val NETEASE = "netease"
 }
 
 /** pseudo-headers exchanged between Mochy's sign-in sheets and service modules */

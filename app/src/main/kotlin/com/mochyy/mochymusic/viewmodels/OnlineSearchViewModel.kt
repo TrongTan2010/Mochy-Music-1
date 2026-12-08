@@ -15,13 +15,17 @@ import com.mochyy.mochymusic.backend.ServiceIntegrationBackend
 import com.mochyy.mochymusic.constants.HideExplicitKey
 import com.mochyy.mochymusic.constants.HideVideoSongsKey
 import com.mochyy.mochymusic.constants.HideYoutubeShortsKey
+import com.mochyy.mochymusic.db.MusicDatabase
 import com.mochyy.mochymusic.extensions.toMediaItem
 import com.mochyy.mochymusic.importer.ImportMatches
 import com.mochyy.mochymusic.importer.ImportSource
 import com.mochyy.mochymusic.importer.TrackMatcher
 import com.mochyy.mochymusic.models.ItemsPage
+import com.mochyy.mochymusic.models.MediaMetadata
 import com.mochyy.mochymusic.models.toMediaMetadata
+import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.IntegrationArtist
+import com.mochyy.mochymusic.module.IntegrationCapability
 import com.mochyy.mochymusic.module.IntegrationSearchResult
 import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.ServiceIds
@@ -57,17 +61,20 @@ class OnlineSearchViewModel
 @Inject
 constructor(
     @ApplicationContext val context: Context,
+    private val database: MusicDatabase,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     // navigation already decoded it, decoding again turned a typed + into a space
     val query = savedStateHandle.get<String>("query").orEmpty()
+    private val initialSourceParam = savedStateHandle.get<String>("source")?.trim()?.takeIf { it.isNotEmpty() }
+
     val filter = MutableStateFlow<com.mochyy.mochymusic.module.catalog.SearchFilter?>(null)
     var summaryPage by mutableStateOf<SearchSummaryPage?>(null)
     var summaryFailed by mutableStateOf(false)
     val viewStateMap = mutableStateMapOf<String, ItemsPage?>()
     val failedFilters = mutableStateMapOf<String, Boolean>()
 
-    /** non-null when an installed service module (Spotify, Apple Music, etc.) is replacing Mochy Search */
+    /** null = YouTube Music catalog; non-null = selected ServiceIntegrationModule id */
     var activeServiceId by mutableStateOf<String?>(null)
         private set
     var activeServiceName by mutableStateOf<String?>(null)
@@ -76,55 +83,130 @@ constructor(
         private set
     var serviceSearching by mutableStateOf(false)
         private set
+    var serviceAuthRequired by mutableStateOf(false)
+        private set
     var serviceBusyTrackKey by mutableStateOf<String?>(null)
         private set
 
-    /** every source search can switch between, from the app graph's search stack, the first one being where it opens */
-    val sources: List<Pair<String, String>> = AppRoutes.searchSources().map { id -> id to sourceName(id) }
-
-    var selectedSource by mutableStateOf(sources.firstOrNull()?.first ?: SlotItems.Catalog)
-        private set
-
-    private var searchJob: Job? = null
+    private val cachedServiceResults = mutableMapOf<String, IntegrationSearchResult>()
+    private var activeServiceJob: Job? = null
+    private var youtubeCollectorStarted = false
 
     init {
-        start(selectedSource)
-    }
-
-    /** runs the same search on another source from the stack, the chips above the results */
-    fun selectSource(id: String) {
-        if (id == selectedSource) return
-        selectedSource = id
-        serviceResult = null
-        summaryPage = null
-        viewStateMap.clear()
-        start(id)
-    }
-
-    private fun sourceName(id: String): String =
-        if (AppRoutes.isService(id)) ServiceIntegrationBackend.module(id)?.info?.name ?: id
-        else CatalogBackend.activeProviderName.value ?: "YouTube Music"
-
-    private fun start(source: String) {
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            val activeMod = if (AppRoutes.isService(source)) ServiceIntegrationBackend.module(source) else null
-            if (activeMod != null) {
-                activeServiceId = activeMod.serviceId
-                activeServiceName = activeMod.info.name
-                serviceSearching = true
-                val res = withContext(Dispatchers.IO) {
-                    runCatching { activeMod.search(query, limit = 25) }.getOrElse { IntegrationSearchResult() }
+        viewModelScope.launch {
+            val explicitMod = initialSourceParam?.let { ServiceIntegrationBackend.module(it) }
+                ?.takeIf { IntegrationCapability.Search in it.integrationCapabilities }
+            val defaultMod = explicitMod ?: ServiceHomeProvider.activeSearchModule()
+                ?: if (!CatalogBackend.isAvailable.value) {
+                    ServiceIntegrationBackend.all().firstOrNull { IntegrationCapability.Search in it.integrationCapabilities }
+                } else {
+                    null
                 }
-                serviceResult = res
-                serviceSearching = false
-                return@launch
-            }
+            selectSource(defaultMod?.serviceId)
+        }
+    }
+
+    fun selectSource(sourceId: String?) {
+        val cleanId = sourceId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanId == null) {
+            activeServiceJob?.cancel()
             activeServiceId = null
             activeServiceName = null
+            serviceResult = null
+            serviceSearching = false
+            serviceAuthRequired = false
+            filter.value = null
+            ensureYouTubeCollector()
+            return
+        }
 
-            filter.collect { activeFilter ->
-                loadFilter(activeFilter)
+        val mod = ServiceIntegrationBackend.module(cleanId) ?: return
+        activeServiceJob?.cancel()
+        activeServiceId = cleanId
+        activeServiceName = displayNameFor(cleanId, mod.info.name)
+        filter.value = null
+
+        val needsSignIn = cleanId in AccountRequiredServices && mod.accountState() !is AccountState.SignedIn
+        serviceAuthRequired = needsSignIn
+        if (needsSignIn) {
+            serviceResult = null
+            serviceSearching = false
+            return
+        }
+
+        val cached = cachedServiceResults[cleanId]
+        if (cached != null) {
+            serviceResult = cached
+            serviceSearching = false
+            return
+        }
+
+        serviceResult = null
+        serviceSearching = true
+        activeServiceJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { mod.search(query, limit = 25) }.getOrElse { IntegrationSearchResult() }
+            }
+            cachedServiceResults[cleanId] = res
+            if (activeServiceId == cleanId) {
+                serviceResult = res
+                serviceSearching = false
+            }
+        }
+    }
+
+    fun retryActiveSource() {
+        val id = activeServiceId ?: return
+        cachedServiceResults.remove(id)
+        selectSource(id)
+    }
+
+    private fun ensureYouTubeCollector() {
+        if (youtubeCollectorStarted) return
+        youtubeCollectorStarted = true
+        viewModelScope.launch {
+            filter.collect { filter ->
+                if (activeServiceId != null) return@collect
+                if (filter == null) {
+                    if (summaryPage == null) {
+                        CatalogBackend
+                            .searchSummary(query)
+                            .onSuccess {
+                                val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+                                val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+                                val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
+                                summaryPage =
+                                    it.filterExplicit(
+                                        hideExplicit,
+                                    ).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts).withoutRepeats()
+                            }.onFailure {
+                                reportException(it)
+                            }
+                    }
+                } else {
+                    if (viewStateMap[filter.value] == null) {
+                        CatalogBackend
+                            .search(query, filter)
+                            .onSuccess { result ->
+                                val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+                                val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+                                val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
+                                viewStateMap[filter.value] =
+                                    ItemsPage(
+                                        result.items
+                                            .distinctBy { it.id }
+                                            .filterExplicit(
+                                                hideExplicit,
+                                            )
+                                            .filterVideoSongs(hideVideoSongs)
+                                            .filterYoutubeShorts(hideYoutubeShorts),
+                                        result.continuation,
+                                    )
+                            }.onFailure {
+                                reportException(it)
+                            }
+                    }
+                }
             }
         }
     }
@@ -219,8 +301,43 @@ constructor(
 
     fun playServiceTrack(track: IntegrationTrack, playerConnection: PlayerConnection) {
         val serviceId = activeServiceId ?: return
-        val importSource = importSourceOf(serviceId)
+        val serviceName = activeServiceName ?: serviceId
         val key = trackKey(track)
+
+        // Direct-playable packs play natively from the chosen source (SoundCloud, NhacCuaTui, NetEase, Navidrome)
+        if (serviceId in DirectPlaybackServices && !track.id.isNullOrBlank()) {
+            val allTracks = serviceResult?.tracks?.filter { !it.id.isNullOrBlank() }.orEmpty().ifEmpty { listOf(track) }
+            val startIndex = allTracks.indexOfFirst { trackKey(it) == key }.coerceAtLeast(0)
+            val metadataList = allTracks.map { t -> t.toDirectMediaMetadata(serviceId) }
+            viewModelScope.launch(Dispatchers.IO) {
+                withContext(Dispatchers.Main) { serviceBusyTrackKey = key }
+                try {
+                    metadataList.getOrNull(startIndex)?.let { chosen ->
+                        runCatching { database.query { insert(chosen) } }
+                    }
+                    withContext(Dispatchers.Main) {
+                        playerConnection.playQueue(
+                            ListQueue(
+                                title = serviceName,
+                                items = metadataList.map { it.toMediaItem() },
+                                startIndex = startIndex,
+                            ),
+                        )
+                    }
+                    // Save remaining tracks in the queue in the background so Next/Prev also have metadata ready
+                    metadataList.forEachIndexed { idx, meta ->
+                        if (idx != startIndex) runCatching { database.query { insert(meta) } }
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        if (serviceBusyTrackKey == key) serviceBusyTrackKey = null
+                    }
+                }
+            }
+            return
+        }
+
+        val importSource = importSourceOf(serviceId)
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { serviceBusyTrackKey = key }
             try {
@@ -245,6 +362,50 @@ constructor(
                 }
             }
         }
+    }
+
+    private fun IntegrationTrack.toDirectMediaMetadata(serviceId: String): MediaMetadata {
+        val rawId = id ?: "${title}_$artist".hashCode().toString()
+        val mediaId = if (serviceId == ServiceIds.SOUNDCLOUD) "SC_$rawId" else "svc:$serviceId:$rawId"
+        val artistNames = artist
+            .split(",", "&", "feat.", "ft.")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { listOf(artist.ifBlank { "Unknown" }) }
+        return MediaMetadata(
+            id = mediaId,
+            title = title,
+            artists = artistNames.map { MediaMetadata.Artist(id = null, name = it) },
+            duration = durationMs?.let { (it / 1000L).toInt().coerceAtLeast(0) } ?: 0,
+            thumbnailUrl = artworkUrl,
+            album = album?.takeIf { it.isNotBlank() }?.let {
+                MediaMetadata.Album(id = "svc:$serviceId:alb:${it.hashCode()}", title = it)
+            },
+        )
+    }
+
+    private fun displayNameFor(serviceId: String, fallback: String): String = when (serviceId) {
+        ServiceIds.SOUNDCLOUD -> "SoundCloud"
+        ServiceIds.NHACCUATUI -> "NhacCuaTui"
+        ServiceIds.NETEASE -> "NetEase 163"
+        ServiceIds.SPOTIFY -> "Spotify"
+        ServiceIds.APPLE_MUSIC -> "Apple Music"
+        ServiceIds.NAVIDROME -> "Navidrome"
+        else -> fallback
+    }
+
+    companion object {
+        private val DirectPlaybackServices = setOf(
+            ServiceIds.SOUNDCLOUD,
+            ServiceIds.NHACCUATUI,
+            ServiceIds.NETEASE,
+            ServiceIds.NAVIDROME,
+        )
+        private val AccountRequiredServices = setOf(
+            ServiceIds.SPOTIFY,
+            ServiceIds.APPLE_MUSIC,
+            ServiceIds.NAVIDROME,
+        )
     }
 
     fun startServiceRadio(seed: IntegrationTrack, playerConnection: PlayerConnection) {
@@ -340,6 +501,7 @@ constructor(
         ServiceIds.SPOTIFY -> ImportSource.SPOTIFY
         ServiceIds.APPLE_MUSIC -> ImportSource.APPLE_MUSIC
         ServiceIds.NAVIDROME -> ImportSource.NAVIDROME
+        ServiceIds.SOUNDCLOUD -> ImportSource.SOUNDCLOUD
         else -> ImportSource.OTHER
     }
 }

@@ -74,62 +74,59 @@ internal fun subheadingTextStyle(base: TextStyle): RoleTextStyle = RoleTextStyle
 
 internal fun globalTextStyle(base: TextStyle): RoleTextStyle = RoleTextStyle(FontRole.GLOBAL, base)
 
-private val GlobalFontWeight = FontWeight.SemiBold
-private val GlobalLetterSpacing = (-0.05).em
-
 /** the app's text styles in [font], kept for callers that pass a single family */
 fun appTypography(font: FontFamily): Typography {
     val single = ResolvedRoleFont(fontId = BuiltinInterId, family = font, isDefaultInter = font === BundledInter)
     return appTypography(ResolvedFonts(heading = single, subheading = single, global = single))
 }
 
-/** the app's text styles with heading, subheading, and global roles applied */
+/** the app's text styles with heading, subheading, and global roles applied (Apple optical scale) */
 internal fun appTypography(resolved: ResolvedFonts): Typography {
-    fun heading(sizeSp: Int, lineSp: Int) = resolved.heading.applyTo(
+    fun heading(sizeSp: Int, lineSp: Int, trackingEm: Float) = resolved.heading.applyTo(
         TextStyle(
             fontFamily = resolved.heading.family,
-            fontWeight = GlobalFontWeight,
+            fontWeight = FontWeight.Bold,
             fontSize = sizeSp.sp,
             lineHeight = lineSp.sp,
-            letterSpacing = GlobalLetterSpacing,
+            letterSpacing = trackingEm.em,
         ),
     )
 
-    fun subheading(sizeSp: Int, lineSp: Int) = resolved.subheading.applyTo(
+    fun subheading(sizeSp: Int, lineSp: Int, trackingEm: Float) = resolved.subheading.applyTo(
         TextStyle(
             fontFamily = resolved.subheading.family,
-            fontWeight = GlobalFontWeight,
+            fontWeight = FontWeight.SemiBold,
             fontSize = sizeSp.sp,
             lineHeight = lineSp.sp,
-            letterSpacing = GlobalLetterSpacing,
+            letterSpacing = trackingEm.em,
         ),
     )
 
-    fun body(sizeSp: Int, lineSp: Int) = resolved.global.applyTo(
+    fun body(sizeSp: Int, lineSp: Int, trackingEm: Float) = resolved.global.applyTo(
         TextStyle(
             fontFamily = resolved.global.family,
-            fontWeight = GlobalFontWeight,
+            fontWeight = FontWeight.Medium,
             fontSize = sizeSp.sp,
             lineHeight = lineSp.sp,
-            letterSpacing = GlobalLetterSpacing,
+            letterSpacing = trackingEm.em,
         ),
     )
 
     return Typography(
-        displayLarge = heading(57, 64),
-        displayMedium = heading(45, 52),
-        displaySmall = heading(36, 44),
-        headlineLarge = heading(32, 40),
-        headlineMedium = heading(28, 36),
-        headlineSmall = heading(24, 32),
-        titleLarge = heading(22, 28),
-        titleMedium = subheading(16, 24),
-        titleSmall = subheading(14, 20),
-        bodyLarge = body(16, 24),
-        bodyMedium = body(14, 20),
-        bodySmall = body(12, 16),
-        labelLarge = body(14, 20),
-        labelMedium = body(12, 16),
-        labelSmall = body(11, 16),
+        displayLarge = heading(57, 62, -0.03f),
+        displayMedium = heading(45, 50, -0.025f),
+        displaySmall = heading(36, 42, -0.02f),
+        headlineLarge = heading(32, 38, -0.02f),
+        headlineMedium = heading(28, 34, -0.018f),
+        headlineSmall = heading(24, 30, -0.015f),
+        titleLarge = heading(22, 28, -0.015f),
+        titleMedium = subheading(16, 22, -0.01f),
+        titleSmall = subheading(14, 20, -0.005f),
+        bodyLarge = body(16, 23, 0f),
+        bodyMedium = body(14, 20, 0f),
+        bodySmall = body(12, 17, 0.005f),
+        labelLarge = body(14, 20, 0.005f),
+        labelMedium = body(12, 16, 0.01f),
+        labelSmall = body(11, 15, 0.015f),
     )
 }

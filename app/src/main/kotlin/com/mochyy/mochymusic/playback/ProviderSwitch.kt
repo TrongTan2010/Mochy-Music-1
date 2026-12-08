@@ -42,6 +42,15 @@ class ForcedRoute(
     val freshYouTubeQuality: String? = null,
 )
 
+/** outcome of a single attempt to resolve a song on a target provider */
+sealed interface ResolveOutcome {
+    data class Found(val route: ForcedRoute) : ResolveOutcome
+    /** provider definitely doesn't have the track (or can't play it on this device): stop retrying immediately */
+    data object NotFound : ResolveOutcome
+    /** transient network/server failure: worth retrying */
+    data object RetryableError : ResolveOutcome
+}
+
 /** what "force change" in stream info is doing */
 sealed interface ProviderSwitchState {
     data object Idle : ProviderSwitchState
@@ -50,7 +59,7 @@ sealed interface ProviderSwitchState {
     data class Done(val providerId: String) : ProviderSwitchState
 }
 
-/** moves the playing song to a picked provider: stop, ask up to 20 times in a minute, reload at the same spot or from the start */
+/** moves the playing song to a picked provider: stop, try quickly without hanging 60s on NotFound, reload at the same spot or from the start */
 // the service's scope is read on every switch: it's replaced when the service comes back after being stopped
 class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: Host) {
 
@@ -63,8 +72,14 @@ class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: 
 
         fun resumePlayback()
 
-        /** one try at the provider; null when it didn't have the song or didn't answer */
-        suspend fun resolve(providerId: String, mediaId: String): ForcedRoute?
+        /** human-readable name for status toasts */
+        fun providerName(providerId: String): String
+
+        /** non-blocking toast shown for quick one-tap switches from the player menu */
+        fun notifySwitchStatus(message: String)
+
+        /** one try at the provider; distinguishes definite NotFound from transient RetryableError */
+        suspend fun resolve(providerId: String, mediaId: String): ResolveOutcome
 
         /** one try at the provider using an explicit user-selected track query (works for local files too) */
         suspend fun resolveWithQuery(
@@ -72,7 +87,8 @@ class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: 
             mediaId: String,
             query: TrackQuery,
             videoId: String? = null,
-        ): ForcedRoute? = resolve(providerId, mediaId)
+        ): ForcedRoute? = (resolve(providerId, mediaId) as? ResolveOutcome.Found)?.route
+
 
         /** the provider answered: remember it for the song and reload it from there */
         fun switchTo(mediaId: String, route: ForcedRoute, play: Boolean, fromStart: Boolean = false)
@@ -83,8 +99,10 @@ class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: 
 
     private var job: Job? = null
 
-    fun force(providerId: String) {
+    fun force(providerId: String, notifyToast: Boolean = false) {
         val mediaId = host.currentMediaId() ?: return
+        val label = host.providerName(providerId)
+        if (notifyToast) host.notifySwitchStatus("Đang đổi sang $label…")
         job?.cancel()
         job = scope().launch {
             val wasPlaying = host.holdPlayback()
@@ -93,12 +111,21 @@ class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: 
                 var found: ForcedRoute? = null
                 for (attempt in 1..MaxTries) {
                     _state.value = ProviderSwitchState.Working(providerId, attempt, MaxTries)
-                    found = runCatching { host.resolve(providerId, mediaId) }
+                    val outcome = runCatching { host.resolve(providerId, mediaId) }
                         .onFailure { Timber.tag(Tag).w(it, "$providerId try $attempt failed for $mediaId") }
-                        .getOrNull()
-                    if (found != null) break
-                    // a little longer between each try, so a server that's waking up gets the chance
-                    delay((attempt * 400L).coerceAtMost(3_000L))
+                        .getOrDefault(ResolveOutcome.RetryableError)
+                    when (outcome) {
+                        is ResolveOutcome.Found -> {
+                            found = outcome.route
+                            break
+                        }
+                        ResolveOutcome.NotFound -> break
+                        ResolveOutcome.RetryableError -> {
+                            if (attempt < MaxTries) {
+                                delay((attempt * 500L).coerceAtMost(2_000L))
+                            }
+                        }
+                    }
                 }
                 found
             }
@@ -110,10 +137,12 @@ class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: 
             if (route == null) {
                 _state.value = ProviderSwitchState.Failed(providerId)
                 if (wasPlaying) host.resumePlayback()
+                if (notifyToast) host.notifySwitchStatus("Không tìm thấy bài này trên $label")
                 return@launch
             }
             host.switchTo(mediaId, route, wasPlaying, fromStart = false)
             _state.value = ProviderSwitchState.Done(providerId)
+            if (notifyToast) host.notifySwitchStatus("Đang phát từ $label")
         }
     }
 
@@ -162,8 +191,8 @@ class ProviderSwitch(private val scope: () -> CoroutineScope, private val host: 
 
     companion object {
         private const val Tag = "ProviderSwitch"
-        const val MaxTries = 20
-        const val DeadlineMs = 60_000L
+        const val MaxTries = 3
+        const val DeadlineMs = 18_000L
         const val SearchMaxTries = 5
         const val SearchDeadlineMs = 20_000L
     }

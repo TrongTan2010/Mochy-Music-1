@@ -96,6 +96,7 @@ object LaunchGate {
     }
 
     internal fun finish() {
+        holdHome = false
         introDone.value = true
     }
 
@@ -109,31 +110,36 @@ object LaunchGate {
     }
 }
 
-// the flight, still then a gentle start then a long settle into the logo, scale leads the move a little so the big mark has shrunk before it crosses the screen
-private const val FlightMillis = 660
-private val MoveEasing = CubicBezierEasing(0.55f, 0f, 0.1f, 1f)
-private val ScaleEasing = CubicBezierEasing(0.45f, 0f, 0.1f, 1f)
+// Fluid flagship launch-to-Home transition timings (fast, cinematic, zero abrupt snap); all scaled by the launch speed setting
+private const val FlightMillis = 500
+private val MoveEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val ScaleEasing = CubicBezierEasing(0.20f, 1f, 0.32f, 1f)
 
-// the skeleton: each piece rises a little after the one above it
-private const val RiseDelayMillis = 80
-private const val RiseMillis = 520
-private const val RiseStaggerMillis = 50
+// Staggered depth cascade: Top Bar -> Hero -> Shelves -> Bottom Dock & Mini-Player
+// Finishes right as the logo lands (30 + 360 + 3*35 = 495ms ~= FlightMillis) so nothing holds after landing
+private const val RiseDelayMillis = 30
+private const val RiseMillis = 360
+private const val RiseStaggerMillis = 35
 private const val RiseOrders = 4
 private const val RiseTotalMillis = RiseMillis + (RiseOrders - 1) * RiseStaggerMillis
-private val RiseEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private val RiseDistance = 56.dp
+private val RiseEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private val RiseDistance = 28.dp
 
-// the essentials get this long then the intro plays regardless, generous because home's first real composition is the heaviest frame of the launch and must land while the mark stands still, a debug build can take a couple of seconds
-private const val EssentialsTimeoutMillis = 2_500L
+// the essentials (player, theme, Home's first composition) get up to this long while the mark
+// stands still, so the heaviest frame never lands mid-flight; then the intro plays regardless
+private const val EssentialsTimeoutMillis = 650L
 
-// the splash steps aside once the first frame is up; a launch with no splash at all moves on after this
-private const val SplashTimeoutMillis = 1_500L
+// the splash steps aside once the first frame is up; a launch whose exit callback never fires moves on quickly
+private const val SplashTimeoutMillis = 240L
 
-// blur through the middle of the morph, in the mark's own units (it scales with the mark)
-private const val BlurPeak = 8f
+// soft motion blur through the middle of the curved flight
+private const val BlurPeak = 5.5f
 
 // the anime icon bouncing out into the mark, ripple and all
-private const val PreludeMillis = 1_100
+private const val PreludeMillis = 700
+
+// concentric sonar pulse around the centered logo on the pure black splash before flight
+private const val SonarIntroMillis = 760
 
 // an adaptive icon on the splash: its 108dp layers drawn at 240dp, shown through a 160dp circle
 private const val IconLayerSize = 240f / 288f * 235f
@@ -163,8 +169,16 @@ class LaunchIntroState internal constructor(
     val plays: Boolean,
     // the anime icon the splash showed (android 13+); null starts from the filled mark as always
     internal val icon: AppIcon? = null,
+    // the launch animation speed from Customisation: 2 runs it twice as fast, 0.5 at half speed
+    speed: Float = 1f,
 ) {
+    internal val speed = speed.coerceIn(0.25f, 4f)
+
+    /** [millis] at the chosen launch speed */
+    internal fun scaled(millis: Int): Int = (millis / speed).toInt().coerceAtLeast(1)
+
     internal val prelude = Animatable(if (plays && icon != null) 0f else 1f)
+    internal val sonar = Animatable(if (plays) 0f else 1f)
     internal val flight = Animatable(if (plays) 0f else 1f)
     internal val rise = Animatable(if (plays) 0f else 1f)
 
@@ -209,7 +223,10 @@ fun Modifier.launchRise(order: Int, distance: Dp = RiseDistance): Modifier {
     if (state.done) return this
     return graphicsLayer {
         val e = state.riseAt(order)
+        val scale = 0.965f + 0.035f * e
         alpha = e
+        scaleX = scale
+        scaleY = scale
         translationY = (1f - e) * distance.toPx()
         // faded per draw rather than through a buffer: some of these pieces are screen-sized
         compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -262,46 +279,61 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean, hold: 
     val iconArt = remember { state.icon?.let { LaunchIconArt(context, it) } }
 
     LaunchedEffect(state) {
-        // while Who's Listening is on screen, hold the mark still instead of letting the essentials timeout fly underneath it
-        if (currentHold) snapshotFlow { !currentHold }.first { it }
-        val shownAt = SystemClock.uptimeMillis()
-        val inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
-            snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
-        } != null
-        // the system splash still covers us until the first frame is up, and flying unnder it would spend the start of the flight where nobody can see it
-        LaunchGate.awaitSplashGone(SplashTimeoutMillis)
-        Timber.tag("LaunchIntro").d(
-            "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
-            SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
-            ready, state.homeComposed, state.markBounds != null,
-        )
-        // whatever just came up draws its first (heavy) frame while the mark is still standing
-        withFrameNanos { }
-        withFrameNanos { }
-        if (state.prelude.value < 1f) {
-            state.prelude.animateTo(1f, tween(PreludeMillis, easing = LinearEasing))
-        }
-        val flightAt = SystemClock.uptimeMillis()
-        var worstFrame = 0L
-        coroutineScope {
-            val watch = launch {
-                var last = withFrameNanos { it }
-                while (true) {
-                    val now = withFrameNanos { it }
-                    worstFrame = maxOf(worstFrame, (now - last) / 1_000_000L)
-                    last = now
-                }
+        try {
+            // while Who's Listening is on screen, hold the mark still instead of letting the essentials timeout fly underneath it
+            if (currentHold) snapshotFlow { !currentHold }.first { it }
+            val shownAt = SystemClock.uptimeMillis()
+            // the system splash still covers us until the first frame is up; flying under it would
+            // spend the start of the flight where nobody can see it
+            LaunchGate.awaitSplashGone(SplashTimeoutMillis)
+            // whatever just came up draws its first (heavy) frame while the mark is still standing
+            withFrameNanos { }
+            withFrameNanos { }
+            if (state.prelude.value < 1f) {
+                state.prelude.animateTo(1f, tween(state.scaled(PreludeMillis), easing = LinearEasing))
             }
-            launch { state.rise.animateTo(1f, tween(RiseTotalMillis, RiseDelayMillis, LinearEasing)) }
-            state.flight.animateTo(1f, tween(FlightMillis, easing = LinearEasing))
+            // Run concentric sonar rings concurrently while awaiting essentials + Home logo bounds
+            var inTime = false
+            coroutineScope {
+                val sonarJob = launch {
+                    state.sonar.animateTo(1f, tween(state.scaled(SonarIntroMillis), easing = LinearEasing))
+                }
+                inTime = withTimeoutOrNull(EssentialsTimeoutMillis) {
+                    snapshotFlow { ready && state.homeComposed && state.markBounds != null }.first { it }
+                } != null
+                sonarJob.join()
+            }
+            Timber.tag("LaunchIntro").d(
+                "take-off after %dms, essentials %s (player+theme=%b home=%b logo=%b)",
+                SystemClock.uptimeMillis() - shownAt, if (inTime) "ready" else "timed out",
+                ready, state.homeComposed, state.markBounds != null,
+            )
+            // Release Home content hold as the brief flight begins so real cached rows appear right away
+            LaunchGate.holdHome = false
+            val flightAt = SystemClock.uptimeMillis()
+            var worstFrame = 0L
+            coroutineScope {
+                val watch = launch {
+                    var last = withFrameNanos { it }
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        worstFrame = maxOf(worstFrame, (now - last) / 1_000_000L)
+                        last = now
+                    }
+                }
+                launch { state.rise.animateTo(1f, tween(state.scaled(RiseTotalMillis), state.scaled(RiseDelayMillis), LinearEasing)) }
+                state.flight.animateTo(1f, tween(state.scaled(FlightMillis), easing = LinearEasing))
+                state.landed = true
+                watch.cancel()
+            }
+            Timber.tag("LaunchIntro").d(
+                "landed %dms after take-off, worst frame %dms", SystemClock.uptimeMillis() - flightAt, worstFrame,
+            )
+        } finally {
+            LaunchGate.finish()
             state.landed = true
-            watch.cancel()
+            state.done = true
         }
-        Timber.tag("LaunchIntro").d(
-            "landed %dms after take-off, worst frame %dms", SystemClock.uptimeMillis() - flightAt, worstFrame,
-        )
-        LaunchGate.finish()
-        state.done = true
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -317,8 +349,56 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean, hold: 
                     }
                 }
                 .drawBehind {
-                    val backdrop = 1f - smoothstep(0.18f, 0.7f, state.flight.value)
-                    if (backdrop > 0f) drawRect(Color.Black.copy(alpha = backdrop))
+                    val f = state.flight.value
+                    val s = state.sonar.value
+                    val backdrop = 1f - smoothstep(0.10f, 0.78f, f)
+                    if (backdrop > 0f) {
+                        drawRect(Color.Black.copy(alpha = backdrop))
+                    }
+                    // Monochrome concentric sonar rings radiating around the centered Mochy logo
+                    if (backdrop > 0.01f && state.prelude.value >= 0.99f) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val minDim = min(size.width, size.height)
+                        val baseR = minDim * 0.145f
+
+                        // Primary crisp inner ring around the centered logo
+                        val primaryIn = smoothstep(0f, 0.18f, s)
+                        val primaryOut = 1f - smoothstep(0f, 0.55f, f)
+                        val primaryAlpha = (0.52f * primaryIn * primaryOut).coerceIn(0f, 1f)
+                        if (primaryAlpha > 0.005f) {
+                            val primaryR = baseR * (0.96f + 0.28f * s + 0.71f * f)
+                            drawCircle(
+                                color = Color.White.copy(alpha = primaryAlpha),
+                                radius = primaryR,
+                                center = center,
+                                style = Stroke(width = 1.35.dp.toPx()),
+                            )
+                        }
+
+                        // Three staggered concentric pulse rings radiating outward smoothly
+                        val offsets = floatArrayOf(0f, 0.22f, 0.44f)
+                        val flightFade = 1f - smoothstep(0.15f, 0.72f, f)
+                        for (i in offsets.indices) {
+                            val raw = ((s * 0.88f + f * 0.55f) - offsets[i]) / 0.78f
+                            if (raw > 0.001f && raw < 1f) {
+                                val inv = 1f - raw
+                                val eased = 1f - inv * inv * inv
+                                val ringR = baseR * 1.02f + (minDim * (0.42f + 0.12f * i)) * eased
+                                val fadeIn = smoothstep(0f, 0.14f, raw)
+                                val fadeOut = inv * inv
+                                val ringAlpha = ((0.34f - 0.06f * i) * fadeIn * fadeOut * flightFade).coerceIn(0f, 1f)
+                                if (ringAlpha > 0.004f) {
+                                    val strokePx = ((1.35f - 0.15f * i) * (1f - 0.45f * raw)).dp.toPx()
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = ringAlpha),
+                                        radius = ringR,
+                                        center = center,
+                                        style = Stroke(width = strokePx),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
         )
 
@@ -361,12 +441,18 @@ fun LaunchIntroOverlay(state: LaunchIntroState, essentialsReady: Boolean, hold: 
                 .graphicsLayer {
                     val baseUnit = SplashIconSize.toPx() / SplashViewport
                     val ratio = frame.unit / baseUnit
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                    translationX = frame.layerTopLeft.x
-                    translationY = frame.layerTopLeft.y
-                    scaleX = ratio
-                    scaleY = ratio
                     val p = state.prelude.value
+                    val s = state.sonar.value
+                    val breath = if (p >= 1f && state.flight.value == 0f && s < 1f) {
+                        0.92f + 0.08f * springOut(s).coerceIn(0f, 1.06f)
+                    } else {
+                        1f
+                    }
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                    translationX = frame.layerTopLeft.x - (breath - 1f) * (Pivot.x - LayerBounds.left) * frame.unit
+                    translationY = frame.layerTopLeft.y - (breath - 1f) * (Pivot.y - LayerBounds.top) * frame.unit
+                    scaleX = ratio * breath
+                    scaleY = ratio * breath
                     val blur = if (p < 1f) preludeLook(p).blur else BlurPeak * bell((state.flight.value - 0.04f) / 0.76f)
                     renderEffect = BlurEffectCache.element(blur * baseUnit)
                 }
@@ -427,7 +513,10 @@ private fun Density.placementAt(state: LaunchIntroState, size: IntSize): MarkPla
     }
 
     val unit = startUnit * (endUnit / startUnit).pow(ScaleEasing.transform(t))
-    val pivot = lerp(startOrigin + Pivot * startUnit, endOrigin + Pivot * endUnit, MoveEasing.transform(t))
+    val basePivot = lerp(startOrigin + Pivot * startUnit, endOrigin + Pivot * endUnit, MoveEasing.transform(t))
+    // Gentle outward arc during the flight so the mark sweeps organically into Home's top bar
+    val arcLift = Offset(-18.dp.toPx() * bell(t), 10.dp.toPx() * bell(t))
+    val pivot = basePivot + arcLift
     return MarkPlacement(origin = pivot - Pivot * unit, unit = unit)
 }
 

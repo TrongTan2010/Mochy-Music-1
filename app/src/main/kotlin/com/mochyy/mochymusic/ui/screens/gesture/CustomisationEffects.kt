@@ -55,6 +55,8 @@ import com.mochyy.mochymusic.constants.DisableBlurKey
 import com.mochyy.mochymusic.constants.ElementBlurKey
 import com.mochyy.mochymusic.constants.EnableElementBlurAnimatorKey
 import com.mochyy.mochymusic.constants.EnableProgressiveBlurKey
+import com.mochyy.mochymusic.constants.LaunchIntroEnabledKey
+import com.mochyy.mochymusic.constants.LaunchIntroSpeedKey
 import com.mochyy.mochymusic.constants.LyricsMotionStyle
 import com.mochyy.mochymusic.constants.LyricsMotionStyleKey
 import com.mochyy.mochymusic.constants.PlayerNavBarDefault
@@ -93,12 +95,18 @@ internal fun BlurSection(modifier: Modifier = Modifier) {
     val (disableBlur, onDisableBlur) = rememberPreference(DisableBlurKey, defaultValue = false)
     val (progressive, onProgressive) = rememberPreference(EnableProgressiveBlurKey, defaultValue = true)
     val (quality, onQuality) = rememberEnumPreference(BlurQualityKey, com.mochyy.mochymusic.ui.component.DefaultBlurQuality)
+    val (chromeGlass, onChromeGlass) = rememberEnumPreference(
+        com.mochyy.mochymusic.constants.ChromeGlassStyleKey,
+        com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS,
+    )
     val (strength, onStrength) = rememberPreference(BlurStrengthPxKey, defaultValue = DefaultBlurStrength)
     val haptic = LocalHapticFeedback.current
     var lastTick by remember { mutableIntStateOf((strength / 5f).roundToInt()) }
     val blurOn = !disableBlur
     val defaultQuality = com.mochyy.mochymusic.ui.component.DefaultBlurQuality
-    val changed = disableBlur || !progressive || quality != defaultQuality || kotlin.math.abs(strength - DefaultBlurStrength) >= 0.5f
+    val changed = disableBlur || !progressive || quality != defaultQuality ||
+        chromeGlass != com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS ||
+        kotlin.math.abs(strength - DefaultBlurStrength) >= 0.5f
 
     Column(modifier.fillMaxWidth()) {
         EffectCard(
@@ -110,6 +118,9 @@ internal fun BlurSection(modifier: Modifier = Modifier) {
                 onDisableBlur(false)
                 onProgressive(true)
                 onQuality(defaultQuality)
+                onChromeGlass(com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS)
+                com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle =
+                    com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS
                 onStrength(DefaultBlurStrength)
                 lastTick = (DefaultBlurStrength / 5f).roundToInt()
             },
@@ -120,6 +131,30 @@ internal fun BlurSection(modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.graphicsLayer { alpha = if (blurOn) 1f else 0.45f },
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(PillShape)
+                        .background(LabColors.Row)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text("Chất liệu kính", style = PillTextStyle, color = Color.White)
+                    Spacer(Modifier.height(7.dp))
+                    MiniSegmented(
+                        options = listOf("Kính lỏng", "Kính mờ"),
+                        selectedIndex = if (chromeGlass == com.mochyy.mochymusic.constants.ChromeGlassStyle.FROSTED) 1 else 0,
+                        onSelect = { idx ->
+                            val next = if (idx == 0) {
+                                com.mochyy.mochymusic.constants.ChromeGlassStyle.LIQUID_GLASS
+                            } else {
+                                com.mochyy.mochymusic.constants.ChromeGlassStyle.FROSTED
+                            }
+                            onChromeGlass(next)
+                            com.mochyy.mochymusic.ui.component.UiCustomTheme.chromeGlassStyle = next
+                        },
+                        enabled = blurOn,
+                    )
+                }
                 PillSwitchRow(
                     title = stringResource(R.string.appearance_progressive_blur),
                     checked = progressive,
@@ -184,10 +219,22 @@ internal fun ElementBlurSection(modifier: Modifier = Modifier) {
     }
 }
 
-// every animation in the app: off stops them all, the speed sits on top of android's own animation scale
+// every animation in the app: off stops them all, plus preset picker (HyperOS / ColorOS) and 2 separate motion toggles
 @Composable
 internal fun AnimationSection(modifier: Modifier = Modifier) {
     val (enabled, onEnabled) = rememberPreference(EnableElementBlurAnimatorKey, defaultValue = true)
+    val (motionStyle, onMotionStyle) = rememberEnumPreference(
+        com.mochyy.mochymusic.constants.TransitionMotionStyleKey,
+        defaultValue = com.mochyy.mochymusic.constants.TransitionMotionStyle.HYPEROS,
+    )
+    val (appTransitions, onAppTransitions) = rememberPreference(
+        com.mochyy.mochymusic.constants.AppTransitionsEnabledKey,
+        defaultValue = true,
+    )
+    val (playerLyricsTransitions, onPlayerLyricsTransitions) = rememberPreference(
+        com.mochyy.mochymusic.constants.PlayerLyricsTransitionsEnabledKey,
+        defaultValue = true,
+    )
     val (speed, onSpeed) = rememberPreference(AnimationSpeedKey, defaultValue = 1f)
     val haptic = LocalHapticFeedback.current
     val stops = AnimationSpeeds
@@ -198,14 +245,69 @@ internal fun AnimationSection(modifier: Modifier = Modifier) {
             title = stringResource(R.string.appearance_animation),
             checked = enabled,
             onCheckedChange = onEnabled,
-            value = if (enabled) animationSpeedLabel(speed) else stringResource(R.string.customise_off),
+            value = if (enabled) {
+                "${if (motionStyle == com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS) "ColorOS" else "HyperOS"} · ${animationSpeedLabel(speed)}"
+            } else {
+                stringResource(R.string.customise_off)
+            },
             preview = { AnimationPreview() },
         ) {
-            Text(
-                text = stringResource(if (speed == 1f) R.string.customise_animation_follows else R.string.customise_animation_on_top),
-                style = CaptionStyle,
-                color = Color.White.copy(alpha = 0.5f),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(if (speed == 1f) R.string.customise_animation_follows else R.string.customise_animation_on_top),
+                    style = CaptionStyle,
+                    color = Color.White.copy(alpha = 0.5f),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(PillShape)
+                        .background(LabColors.Row)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text("Phong cách chuyển cảnh", style = PillTextStyle, color = Color.White)
+                    Spacer(Modifier.height(7.dp))
+                    MiniSegmented(
+                        options = listOf("HyperOS", "ColorOS"),
+                        selectedIndex = if (motionStyle == com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS) 1 else 0,
+                        onSelect = { idx ->
+                            val next = if (idx == 0) {
+                                com.mochyy.mochymusic.constants.TransitionMotionStyle.HYPEROS
+                            } else {
+                                com.mochyy.mochymusic.constants.TransitionMotionStyle.COLOROS
+                            }
+                            onMotionStyle(next)
+                            com.mochyy.mochymusic.ui.utils.AppMotion.motionStyle = next
+                        },
+                        enabled = enabled,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(11.dp))
+        com.mochyy.mochymusic.ui.screens.audiolab.LabCard(padding = 16.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.mochyy.mochymusic.ui.screens.audiolab.LabToggleRow(
+                    title = "Chuyển cảnh toàn app",
+                    subtitle = "Tab Dock, Cài đặt, Thư viện, Tìm kiếm, SoundCloud & hộp thoại",
+                    checked = appTransitions && enabled,
+                    onCheckedChange = { next ->
+                        onAppTransitions(next)
+                        com.mochyy.mochymusic.ui.utils.AppMotion.appTransitionsEnabled = next
+                    },
+                    enabled = enabled,
+                )
+                com.mochyy.mochymusic.ui.screens.audiolab.LabToggleRow(
+                    title = "Chuyển cảnh Player ↔ Lyrics",
+                    subtitle = "Hiệu ứng thu phóng 3D giữa Trình phát nhạc, Lời bài hát & Hàng đợi",
+                    checked = playerLyricsTransitions && enabled,
+                    onCheckedChange = { next ->
+                        onPlayerLyricsTransitions(next)
+                        com.mochyy.mochymusic.ui.utils.AppMotion.playerLyricsTransitionsEnabled = next
+                    },
+                    enabled = enabled,
+                )
+            }
         }
         Spacer(Modifier.height(11.dp))
         CustomiseSliderCard(
@@ -223,7 +325,44 @@ internal fun AnimationSection(modifier: Modifier = Modifier) {
             },
             enabled = enabled,
         )
+        Spacer(Modifier.height(11.dp))
+        LaunchAnimationControls()
     }
+}
+
+// the logo flying into Home on a cold start: on or off, and how fast it runs; read at the next launch
+@Composable
+private fun LaunchAnimationControls() {
+    val (launchOn, onLaunchOn) = rememberPreference(LaunchIntroEnabledKey, defaultValue = true)
+    val (launchSpeed, onLaunchSpeed) = rememberPreference(LaunchIntroSpeedKey, defaultValue = 1f)
+    val haptic = LocalHapticFeedback.current
+    val stops = AnimationSpeeds
+    val index = stops.indexOfFirst { it >= launchSpeed - 0.01f }.takeIf { it >= 0 } ?: stops.lastIndex
+
+    com.mochyy.mochymusic.ui.screens.audiolab.LabCard(padding = 20.dp) {
+        com.mochyy.mochymusic.ui.screens.audiolab.LabToggleRow(
+            title = stringResource(R.string.customise_launch_animation),
+            subtitle = stringResource(R.string.customise_launch_animation_desc),
+            checked = launchOn,
+            onCheckedChange = onLaunchOn,
+        )
+    }
+    Spacer(Modifier.height(11.dp))
+    CustomiseSliderCard(
+        title = stringResource(R.string.customise_launch_animation_speed),
+        valueText = if (launchOn) animationSpeedLabel(launchSpeed) else stringResource(R.string.customise_off),
+        startLabel = stringResource(R.string.customise_slower),
+        endLabel = stringResource(R.string.customise_faster),
+        fraction = index / stops.lastIndex.toFloat(),
+        onFractionChange = { f ->
+            val next = stops[(f * stops.lastIndex).roundToInt()]
+            if (next != launchSpeed) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onLaunchSpeed(next)
+            }
+        },
+        enabled = launchOn,
+    )
 }
 
 // the four lyric styles to swipe through, each singing on its card as it really would, with the readings and the translation they're drawn with under them

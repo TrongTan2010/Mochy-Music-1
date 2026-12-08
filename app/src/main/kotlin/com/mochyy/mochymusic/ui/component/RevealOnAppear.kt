@@ -11,9 +11,11 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -39,19 +41,25 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import kotlinx.coroutines.delay
 import kotlin.math.min
 
-private val RevealEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private const val BonesFadeOutMs = 280
-private const val RevealGapMs = 120
-private const val RevealFadeInMs = 520
-private val RevealSlideDistance = 20.dp
-private const val BonesWaveMs = 2000
+private val RevealEasing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut
+private val Ios26RevealSpring = spring<Float>(
+    dampingRatio = 0.88f,
+    stiffness = 420f,
+    visibilityThreshold = 0.001f,
+)
+private const val BonesFadeOutMs = 140
+private const val RevealGapMs = 0
+private const val RevealFadeInMs = 240
+private val RevealSlideDistance = 12.dp
+private const val BonesWaveMs = 1450
 
-// reveals that start together (a whole page of rows landing at once) go one after another
+// reveals that start together (a whole page of rows landing at once) go one after another (< 100ms total cascade)
 private const val BurstWindowMs = 120L
-private const val BurstStepMs = 60
-private const val BurstMaxSteps = 6
+private const val BurstStepMs = 24
+private const val BurstMaxSteps = 4
 
 /** colour of a loading bone, before the wave modulates it (no grey under a look theme) */
 val BoneColor: Color get() = com.mochyy.mochymusic.ui.theme.LookTheme.placeholderFill(Color(0xFFD9D9D9).copy(alpha = 0.22f))
@@ -90,7 +98,11 @@ class RevealSeenState(initial: Collection<String> = emptyList()) {
 fun rememberRevealSeenState(): RevealSeenState =
     rememberSaveable(saver = RevealSeenState.Saver) { RevealSeenState() }
 
-// bones while the data is null then the bones fade out, a short empty beat, and the content fades and slides up into place, only the loading to loaded switch animates and later updates swap in place so a refresh never flickers
+/**
+ * bones while [data] is null, then: bones fade out and the content blooms softly into place with
+ * iOS 26 depth scale and slide. only the loading -> loaded switch animates, later data updates swap
+ * in place so a refresh never flickers.
+ */
 @Composable
 fun <T : Any> RevealWhenLoaded(
     data: T?,
@@ -104,15 +116,20 @@ fun <T : Any> RevealWhenLoaded(
         targetState = data,
         contentKey = { it != null },
         transitionSpec = {
-            if (targetState != null) {
-                val delay = BonesFadeOutMs + RevealGapMs
+            if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                fadeIn(tween(com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = RevealEasing))
+                    .togetherWith(fadeOut(tween(com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ReducedMotionCrossfadeMillis, easing = RevealEasing)))
+                    .using(SizeTransform(clip = false))
+            } else if (targetState != null) {
+                val delay = RevealGapMs
                 (fadeIn(tween(RevealFadeInMs, delayMillis = delay, easing = RevealEasing)) +
+                    scaleIn(Ios26RevealSpring, initialScale = 0.965f) +
                     slideInVertically(tween(RevealFadeInMs, delayMillis = delay, easing = RevealEasing)) { slidePx })
-                    .togetherWith(fadeOut(tween(BonesFadeOutMs)))
+                    .togetherWith(fadeOut(tween(BonesFadeOutMs, easing = RevealEasing)))
                     .using(SizeTransform(clip = false))
             } else {
-                fadeIn(tween(BonesFadeOutMs))
-                    .togetherWith(fadeOut(tween(BonesFadeOutMs)))
+                fadeIn(tween(BonesFadeOutMs, easing = RevealEasing))
+                    .togetherWith(fadeOut(tween(BonesFadeOutMs, easing = RevealEasing)))
                     .using(SizeTransform(clip = false))
             }
         },
@@ -123,7 +140,11 @@ fun <T : Any> RevealWhenLoaded(
     }
 }
 
-// fades and slides an item up the first time it shows for its key, enabled holds it hidden until something else is ready like a screen transition settling without losing the only once part, and with cascade items that appear together take turns
+/**
+ * springs an item smoothly into place with subtle depth scale the first time it shows for [key].
+ * [enabled] holds it hidden until something else is ready without losing the only-once part.
+ * with [cascade], items that appear together take turns instead of all moving at once.
+ */
 @Composable
 fun Modifier.revealOnAppear(
     key: String,
@@ -141,20 +162,27 @@ fun Modifier.revealOnAppear(
         // marked up front: a fast fling that disposes the row mid-animation shouldn't replay it later
         seenState.markSeen(key)
         val wait = delayMillis + if (cascade) seenState.nextBurstDelay() else 0
-        progress.animateTo(1f, tween(RevealFadeInMs, delayMillis = wait, easing = RevealEasing))
+        if (wait > 0) delay(wait.toLong())
+        progress.animateTo(1f, Ios26RevealSpring)
     }
 
     val slidePx = with(LocalDensity.current) { RevealSlideDistance.toPx() }
     return graphicsLayer {
         val p = progress.value
-        alpha = p
+        val s = 0.955f + 0.045f * p
+        alpha = p.coerceIn(0f, 1f)
+        scaleX = s
+        scaleY = s
         translationY = (1f - p) * slidePx
         // faded per draw: as a buffer every revealing card was a gpu layer of its own for half a second, dozens at once in a fling
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
 }
 
-// hosts loading bones and runs one soft opacity wave down through them, the wave is read in the draw pass only so nothing recomposes while it loops
+/**
+ * hosts loading bones and runs a sleek diagonal glass shimmer wave across them.
+ * read in the draw pass only, so nothing recomposes while it loops.
+ */
 @Composable
 fun BonesHost(
     modifier: Modifier = Modifier,
@@ -175,16 +203,18 @@ fun BonesHost(
             .damageBoundary()
             .drawWithContent {
                 drawContent()
+                val w = size.width
                 val h = size.height
-                val band = h * 0.8f + 1f
-                val center = -band + phase.value * (h + band * 2f)
+                val span = w + h
+                val band = span * 0.38f + 1f
+                val travel = -band + phase.value * (span + band * 2f)
                 drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.45f),
+                    brush = Brush.linearGradient(
+                        0f to Color.Black.copy(alpha = 0.38f),
                         0.5f to Color.Black,
-                        1f to Color.Black.copy(alpha = 0.45f),
-                        startY = center - band,
-                        endY = center + band,
+                        1f to Color.Black.copy(alpha = 0.38f),
+                        start = androidx.compose.ui.geometry.Offset(travel - band * 0.6f, travel - band * 0.6f),
+                        end = androidx.compose.ui.geometry.Offset(travel + band * 0.6f, travel + band * 0.6f),
                     ),
                     blendMode = BlendMode.DstIn,
                 )

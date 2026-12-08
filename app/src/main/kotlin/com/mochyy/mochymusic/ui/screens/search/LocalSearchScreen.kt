@@ -216,6 +216,7 @@ fun LocalSearchScreen(
                             }
                         },
                         modifier = Modifier
+                            .animateItem()
                             .combinedClickable(
                                 onClick = {
                                     if (item.id == mediaMetadata?.id) {

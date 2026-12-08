@@ -23,11 +23,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
@@ -42,13 +42,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.BuildConfig
 import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.core.updater.BackgroundDownloadState
 import com.mochyy.mochymusic.core.updater.GithubRelease
-import com.mochyy.mochymusic.core.updater.downloadApk
+import com.mochyy.mochymusic.core.updater.autoDownloadState
 import com.mochyy.mochymusic.core.updater.formatBytes
 import com.mochyy.mochymusic.core.updater.installApk
+import com.mochyy.mochymusic.core.updater.startBackgroundDownload
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.player.menu.MenuSheetSurface
-import kotlinx.coroutines.launch
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 import com.mochyy.mochymusic.ui.theme.CircleShape
@@ -66,11 +67,11 @@ fun UpdatePromptSheet(
     onReveal: ((Float) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val releaseKey = release.tag.ifBlank { release.version }
+    val bgState by autoDownloadState.collectAsState()
 
-    var downloading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val progress = remember { mutableFloatStateOf(0f) }
+    var installWhenReady by remember { mutableStateOf(false) }
 
     var readyToInstall by remember(release.apkName) {
         mutableStateOf(com.mochyy.mochymusic.core.updater.isDownloaded(context, release))
@@ -78,7 +79,6 @@ fun UpdatePromptSheet(
 
     var needsPermission by remember { mutableStateOf(false) }
     val installPermissionMessage = stringResource(R.string.supplemental_install_permission)
-    val downloadFailedMessage = stringResource(R.string.download_failed)
 
     val startInstall: (java.io.File) -> Unit = { file ->
         if (installApk(context, file)) {
@@ -90,13 +90,36 @@ fun UpdatePromptSheet(
         }
     }
 
+    val downloading = bgState is BackgroundDownloadState.Downloading &&
+        (bgState as BackgroundDownloadState.Downloading).releaseTag == releaseKey
+    val currentProgress = (bgState as? BackgroundDownloadState.Downloading)
+        ?.takeIf { it.releaseTag == releaseKey }
+        ?.progress ?: 0f
+
+    LaunchedEffect(bgState, installWhenReady, releaseKey) {
+        when (val s = bgState) {
+            is BackgroundDownloadState.Ready -> if (s.releaseTag == releaseKey) {
+                readyToInstall = true
+                if (installWhenReady) {
+                    installWhenReady = false
+                    startInstall(s.file)
+                }
+            }
+            is BackgroundDownloadState.Failed -> if (s.releaseTag == releaseKey && installWhenReady) {
+                installWhenReady = false
+                error = s.message
+            }
+            else -> Unit
+        }
+    }
+
     MenuSheetSurface(
         onDismiss = onDismiss,
         modifier = modifier,
         wrapHeight = true,
         fullDetent = 0.92f,
 
-        dismissEnabled = !downloading,
+        dismissEnabled = !installWhenReady,
         revealProvider = onReveal,
     ) { _ ->
         Column(
@@ -207,7 +230,7 @@ fun UpdatePromptSheet(
             Spacer(modifier = Modifier.height(22.dp))
 
             val animatedProgress by animateFloatAsState(
-                targetValue = progress.floatValue,
+                targetValue = currentProgress,
                 animationSpec = tween(durationMillis = 120),
                 label = "promptDownloadProgress",
             )
@@ -218,7 +241,7 @@ fun UpdatePromptSheet(
                     downloading -> stringResource(R.string.supplemental_update_downloading, (animatedProgress * 100).toInt())
                     release.apkUrl == null -> stringResource(R.string.supplemental_update_no_apk)
                     needsPermission -> stringResource(R.string.supplemental_install_here)
-                    readyToInstall -> stringResource(R.string.supplemental_install_here)
+                    readyToInstall -> "Cài đặt ngay (đã tải sẵn)"
                     else -> stringResource(R.string.supplemental_install_here)
                 },
                 dimmed = release.apkUrl == null,
@@ -226,19 +249,10 @@ fun UpdatePromptSheet(
                     error = null
                     val existing = com.mochyy.mochymusic.core.updater.apkFileFor(context, release)
                     if (com.mochyy.mochymusic.core.updater.isDownloaded(context, release)) {
-
                         startInstall(existing)
                     } else {
-                        downloading = true
-                        progress.floatValue = 0f
-                        scope.launch {
-                            val result = downloadApk(context, release) { progress.floatValue = it }
-                            downloading = false
-                            result.fold(
-                                onSuccess = { startInstall(it) },
-                                onFailure = { error = it.message ?: downloadFailedMessage },
-                            )
-                        }
+                        installWhenReady = true
+                        startBackgroundDownload(context = context, release = release, wifiOnly = false)
                     }
                 },
             )

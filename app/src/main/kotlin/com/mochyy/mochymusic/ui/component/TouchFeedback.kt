@@ -14,25 +14,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.ui.theme.LookTheme
 import com.mochyy.mochymusic.ui.theme.flickerOf
+import com.mochyy.mochymusic.ui.utils.AppMotion
+import com.mochyy.mochymusic.ui.utils.MochyMotionTokens
 import kotlinx.coroutines.launch
 
-/** the pressed row from the Figma: #1E1E1E on the black pages, and the same lift on any darker colour */
-val HighlightColor = Color.White.copy(alpha = 0.12f)
+/** Luminous soft touch wash on pressed cards and rows */
+val HighlightColor = Color.White.copy(alpha = 0.14f)
+
+private val PressRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.38f),
+    0.45f to Color.White.copy(alpha = 0.08f),
+    1f to Color.White.copy(alpha = 0.12f),
+)
 
 // a soft rounded box that fades in behind whatever is pressed in place of material's square ripple, darwn under the content so nothing gets clipped and it can spill past the bounds or sit inside them so a card or row gets some room around it
 @Immutable
@@ -69,28 +85,44 @@ private class RoundedHighlightNode(
     private val color: Color,
 ) : Modifier.Node(), DrawModifierNode {
     private val strength = Animatable(0f)
+    private val pressScale = Animatable(1f)
+    private var isFocused = false
+    private var cachedStrokePx = -1f
+    private var cachedStroke = Stroke(3f)
 
     override fun onAttach() {
         coroutineScope.launch {
             val presses = ArrayList<PressInteraction.Press>()
-            var focused = false
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
                     is PressInteraction.Press -> presses.add(interaction)
                     is PressInteraction.Release -> presses.remove(interaction.press)
                     is PressInteraction.Cancel -> presses.remove(interaction.press)
                     // the tv remote resting on it keeps the box lit, so people can see where they are
-                    is FocusInteraction.Focus -> focused = true
-                    is FocusInteraction.Unfocus -> focused = false
+                    is FocusInteraction.Focus -> isFocused = true
+                    is FocusInteraction.Unfocus -> isFocused = false
                     else -> return@collect
                 }
-                if (presses.isNotEmpty() || focused) {
-                    launch { strength.animateTo(1f, tween(90)) }
+                if (presses.isNotEmpty() || isFocused) {
+                    launch { strength.animateTo(1f, tween(55, easing = MochyMotionTokens.EaseOut)) }
+                    if (presses.isNotEmpty() && !isFocused && !AppMotion.isReducedMotion) {
+                        launch { pressScale.animateTo(0.945f, MochyMotionTokens.TactilePressSpring) }
+                    }
                 } else {
                     launch {
                         // a quick tap lets go before the box has shown at all, so flash it first
-                        if (strength.value < 1f) strength.animateTo(1f, tween(70))
-                        strength.animateTo(0f, tween(340))
+                        if (strength.value < 0.85f) strength.animateTo(1f, tween(45, easing = MochyMotionTokens.EaseOut))
+                        strength.animateTo(0f, tween(240, easing = MochyMotionTokens.EaseOut))
+                    }
+                    if (!AppMotion.isReducedMotion) {
+                        launch {
+                            if (pressScale.value > 0.965f) {
+                                pressScale.animateTo(0.945f, tween(40, easing = MochyMotionTokens.EaseOut))
+                            }
+                            pressScale.animateTo(1f, MochyMotionTokens.TactileBounceSpring)
+                        }
+                    } else if (pressScale.value != 1f) {
+                        launch { pressScale.snapTo(1f) }
                     }
                 }
             }
@@ -99,27 +131,51 @@ private class RoundedHighlightNode(
 
     override fun ContentDrawScope.draw() {
         val s = strength.value
-        if (s > 0f) {
-            val dx = spillX.toPx()
-            val dy = spillY.toPx()
-            val flash = if (LookTheme.flickerPress) LookTheme.press else null
-            if (flash != null) {
-                // a look theme's tap: a square flash in its own colour that catches and drops like an old screen on the way in and out
-                drawRect(
-                    color = flash.copy(alpha = FlickerFlashAlpha * flickerOf(s)),
-                    topLeft = Offset(-dx, -dy),
-                    size = Size(size.width + dx * 2f, size.height + dy * 2f),
-                )
-            } else {
-                drawRoundRect(
-                    color = color.copy(alpha = color.alpha * s),
-                    topLeft = Offset(-dx, -dy),
-                    size = Size(size.width + dx * 2f, size.height + dy * 2f),
-                    cornerRadius = CornerRadius(cornerRadius.toPx()),
-                )
-            }
+        val flash = if (LookTheme.flickerPress) LookTheme.press else null
+        val sc = if (!isFocused && !AppMotion.isReducedMotion && flash == null) pressScale.value else 1f
+        if (s <= 0f && sc == 1f) {
+            drawContent()
+            return
         }
-        drawContent()
+        scale(sc) {
+            if (s > 0f) {
+                val dx = spillX.toPx()
+                val dy = spillY.toPx()
+                val topLeft = Offset(-dx, -dy)
+                val rectSize = Size(size.width + dx * 2f, size.height + dy * 2f)
+                if (flash != null) {
+                    // a look theme's tap: a square flash in its own colour that catches and drops like an old screen on the way in and out
+                    drawRect(
+                        color = flash.copy(alpha = FlickerFlashAlpha * flickerOf(s)),
+                        topLeft = topLeft,
+                        size = rectSize,
+                    )
+                } else {
+                    val radius = CornerRadius(cornerRadius.toPx())
+                    drawRoundRect(
+                        color = color.copy(alpha = color.alpha * s),
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = radius,
+                    )
+                    // crisp top-lit luminous rim on press (GPU-only, zero per-frame allocations)
+                    val strokePx = 1.dp.toPx()
+                    if (strokePx != cachedStrokePx) {
+                        cachedStrokePx = strokePx
+                        cachedStroke = Stroke(strokePx)
+                    }
+                    drawRoundRect(
+                        brush = PressRimBrush,
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = radius,
+                        style = cachedStroke,
+                        alpha = s,
+                    )
+                }
+            }
+            this@draw.drawContent()
+        }
     }
 }
 
@@ -183,23 +239,36 @@ fun Modifier.backdropClick(onClick: () -> Unit = {}): Modifier =
 @Composable
 fun Modifier.pressBounce(
     interactionSource: InteractionSource,
-    pressedScale: Float = 0.88f,
+    pressedScale: Float = MochyMotionTokens.TactilePressedScale,
+    haptic: Boolean = true,
 ): Modifier {
     val scale = remember { Animatable(1f) }
-    LaunchedEffect(interactionSource, pressedScale) {
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(interactionSource, pressedScale, haptic) {
         var pressed = 0
         interactionSource.interactions.collect { interaction ->
+            if (AppMotion.isReducedMotion) {
+                if (scale.value != 1f) scale.snapTo(1f)
+                if (haptic && interaction is PressInteraction.Press) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                return@collect
+            }
             when (interaction) {
                 is PressInteraction.Press -> {
                     pressed++
-                    launch { scale.animateTo(pressedScale, spring(dampingRatio = 1f, stiffness = 1600f)) }
+                    if (haptic) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    // Interruptible velocity-preserving spring on pointer-down
+                    launch { scale.animateTo(pressedScale, MochyMotionTokens.TactilePressSpring) }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     pressed = (pressed - 1).coerceAtLeast(0)
                     if (pressed == 0) {
                         launch {
-                            if (scale.value > pressedScale + 0.03f) scale.animateTo(pressedScale, tween(70))
-                            scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 520f))
+                            if (scale.value > pressedScale + 0.02f) {
+                                scale.animateTo(pressedScale, tween(40, easing = MochyMotionTokens.EaseOut))
+                            }
+                            scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring)
                         }
                     }
                 }
@@ -210,4 +279,68 @@ fun Modifier.pressBounce(
         scaleX = scale.value
         scaleY = scale.value
     }
+}
+
+/**
+ * Shared physical bounce-click modifier powered strictly by [graphicsLayer] (zero layout relayout,
+ * locked 60–120fps). Scales down via interruptible [MochyMotionTokens.TactilePressSpring] while held,
+ * rebounds cleanly via [MochyMotionTokens.TactileBounceSpring], and fires a subtle haptic tick on tap.
+ *
+ * Works with an existing [interactionSource] or standalone via non-consuming [PointerEventPass.Initial]
+ * so it can be added to Play/Next/Prev/Like buttons and song rows without interfering with clicks or scrolling.
+ */
+fun Modifier.bounceClick(
+    pressedScale: Float = MochyMotionTokens.TactilePressedScale,
+    enabled: Boolean = true,
+    interactionSource: InteractionSource? = null,
+    haptic: Boolean = true,
+): Modifier = composed {
+    if (!enabled) return@composed this
+    if (interactionSource != null) {
+        return@composed pressBounce(interactionSource = interactionSource, pressedScale = pressedScale, haptic = haptic)
+    }
+    val scope = rememberCoroutineScope()
+    val scale = remember { Animatable(1f) }
+    val haptics = LocalHapticFeedback.current
+    this
+        .pointerInput(pressedScale, haptic) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.firstOrNull { it.pressed } ?: continue
+                    val startPos = down.position
+                    val slop = viewConfiguration.touchSlop
+                    var cancelledByDrag = false
+                    if (!AppMotion.isReducedMotion) {
+                        scope.launch {
+                            scale.animateTo(pressedScale, MochyMotionTokens.TactilePressSpring)
+                        }
+                    }
+                    while (true) {
+                        val next = awaitPointerEvent(PointerEventPass.Initial)
+                        val active = next.changes.firstOrNull { it.id == down.id }
+                        if (active == null || !active.pressed) break
+                        if (!cancelledByDrag && (active.position - startPos).getDistance() > slop) {
+                            cancelledByDrag = true
+                            if (!AppMotion.isReducedMotion) {
+                                scope.launch { scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring) }
+                            }
+                        }
+                    }
+                    if (!cancelledByDrag) {
+                        if (haptic) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (!AppMotion.isReducedMotion) {
+                            scope.launch { scale.animateTo(1f, MochyMotionTokens.TactileBounceSpring) }
+                        }
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            val s = scale.value
+            if (s != 1f) {
+                scaleX = s
+                scaleY = s
+            }
+        }
 }

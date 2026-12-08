@@ -289,9 +289,24 @@ class ModuleRegistry @Inject constructor(
         return origin == ModuleOrigin.BuiltIn || (origin is ModuleOrigin.Pack && origin.official)
     }
 
+    /** true for official/built-in modules OR this repo's canonical service packs (matching exact id + packId) */
+    fun isKnownServicePack(id: String): Boolean {
+        if (isOfficialOrBuiltIn(id)) return true
+        val origin = modules.firstOrNull { it.first.info.id == id }?.second as? ModuleOrigin.Pack ?: return false
+        return when (id) {
+            com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> origin.packId == "com.mochyy.pack.spotify"
+            com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> origin.packId == "com.mochyy.pack.applemusic"
+            com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> origin.packId == "com.mochyy.pack.soundcloud"
+            else -> false
+        }
+    }
+
     fun all(): List<MochyModule> = modules.map { it.first }
 
-    fun isEnabled(id: String): Boolean = prefs.getBoolean("enabled_$id", id == SourceModules.YouTubeId)
+    fun isEnabled(id: String): Boolean = prefs.getBoolean(
+        "enabled_$id",
+        id == SourceModules.YouTubeId,
+    )
 
     fun hasAcknowledgedScriptWarning(id: String): Boolean = prefs.getBoolean("script_warn_ack_$id", false)
 
@@ -410,8 +425,74 @@ class ModuleRegistry @Inject constructor(
             scope,
         )
         syncLooks(looks)
+        val activeEntries = list.filter { it.active }
+        val activeCatalog = activeEntries.firstNotNullOfOrNull { entry ->
+            when (val m = entry.module) {
+                is BridgedModule -> m.takeIf { it.supportsCatalog }
+                is ByosCatalogModule -> m
+                else -> null
+            }
+        }
+        CatalogBackend.setActive(activeCatalog)
+        val singleLyrics = activeEntries
+            .filter { it.adds(ModuleFeature.Lyrics) }
+            .mapNotNull { entry ->
+                when (val m = entry.module) {
+                    is BridgedModule -> if (!m.supportsMultiLyrics) ModuleLyricsProvider(m) else null
+                    is MultiLyricsModule -> null
+                    is LyricsModule -> ModuleLyricsProvider(m)
+                    else -> null
+                }
+            }
+        val packLyrics = activeEntries.flatMap { entry ->
+            val multi: MultiLyricsModule = when (val m = entry.module) {
+                is BridgedModule -> m.takeIf { it.supportsMultiLyrics }
+                is MultiLyricsModule -> m
+                else -> null
+            } ?: return@flatMap emptyList()
+            multi.lyricsProviders.map { desc -> PackLyricsProvider(multi, desc) }
+        }
+        LyricsProviderRegistry.setModuleProviders(singleLyrics, packLyrics)
+        CoverBackend.setProviders(
+            activeEntries.mapNotNull { entry ->
+                when (val m = entry.module) {
+                    is BridgedModule -> m.takeIf { it.supportsCover }
+                    is CoverModule -> m
+                    else -> null
+                }
+            },
+        )
+        CanvasBackend.setProviders(
+            activeEntries.mapNotNull { entry ->
+                when (val m = entry.module) {
+                    is BridgedModule -> m.takeIf { it.supportsCanvas }
+                    is CanvasModule -> m
+                    else -> null
+                }
+            },
+        )
+        ExtendedMetadataBackend.setProviders(
+            activeEntries.mapNotNull { entry ->
+                when (val m = entry.module) {
+                    is BridgedModule -> m.takeIf { it.supportsExtendedMetadata }
+                    is ExtendedMetadataModule -> m
+                    else -> null
+                }
+            },
+        )
+        ModuleMetadata.sources = activeEntries.filter { it.adds(ModuleFeature.Metadata) }.mapNotNull { it.module as? MetadataModule }
+        ServiceIntegrationBackend.bindContext(context)
+        ServiceIntegrationBackend.setModules(
+            list.mapNotNull { entry ->
+                when (val m = entry.module) {
+                    is BridgedModule -> m.takeIf { it.supportsServiceIntegration }
+                    is ServiceIntegrationModule -> m
+                    else -> null
+                }
+            },
+        )
+        ModuleMenu.publish(activeEntries.mapNotNull { (it.module as? SkinSource)?.skin })
         RoutePublisher.publish(list, plan)
-        ModuleMenu.publish(list.filter { it.active }.mapNotNull { (it.module as? SkinSource)?.skin })
         publishAudio(list, plan)
     }
 
@@ -872,7 +953,10 @@ class ModuleRegistry @Inject constructor(
     // ---- loading --------------------------------------------------------------------------------
 
     private fun load(): List<Pair<MochyModule, ModuleOrigin>> {
-        val builtIn = listOf<MochyModule>(MonochromeModule(), JioSaavnModule()).map { it to ModuleOrigin.BuiltIn }
+        val builtIn = listOf<MochyModule>(
+            MonochromeModule(),
+            JioSaavnModule(),
+        ).map { it to ModuleOrigin.BuiltIn }
         val apps = discover()
         val savedCode = savedCodeModules()
         CodeModules.tidy(context, savedCode.map { it.optString("folder") }.toSet())

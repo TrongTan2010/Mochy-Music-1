@@ -184,6 +184,6 @@ class IslandLyrics(
         const val ChannelId = "island_lyrics"
         const val NotificationId = 890
         const val PlayingTickMs = 90L
-        const val PausedTickMs = 500L
+        const val PausedTickMs = 2_000L
     }
 }

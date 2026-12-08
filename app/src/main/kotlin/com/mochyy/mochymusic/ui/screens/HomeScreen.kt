@@ -73,14 +73,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -103,6 +109,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -149,6 +156,7 @@ import com.mochyy.mochymusic.ui.component.HomeCompactTopBones
 import com.mochyy.mochymusic.ui.component.HomeCoverCard
 import com.mochyy.mochymusic.ui.component.HomeHopInCard
 import com.mochyy.mochymusic.ui.component.HomeTopGlow
+import com.mochyy.mochymusic.ui.component.bounceClick
 import com.mochyy.mochymusic.ui.component.homeRowHeight
 import com.mochyy.mochymusic.ui.component.HomeSectionBones
 import com.mochyy.mochymusic.ui.component.HeroCarouselBones
@@ -306,6 +314,42 @@ private fun <T> HomeTrackGrid(
                 content(index, item)
             }
         }
+    }
+}
+
+@Composable
+private fun HomeAmbientGlow(
+    mediaMetadataState: androidx.compose.runtime.State<com.mochyy.mochymusic.models.MediaMetadata?>,
+    lastPlayedThumbnailUrl: String?,
+    startListeningSongs: List<Song>,
+    launchHold: Boolean,
+    heroScrollProgressProvider: () -> Float,
+) {
+    val currentThumb = mediaMetadataState.value?.thumbnailUrl
+    val ambientCovers = remember(
+        currentThumb,
+        lastPlayedThumbnailUrl,
+        startListeningSongs,
+        launchHold,
+    ) {
+        if (launchHold) {
+            emptyList()
+        } else {
+            listOfNotNull(
+                currentThumb,
+                lastPlayedThumbnailUrl,
+                startListeningSongs.firstOrNull()?.thumbnailUrl,
+                startListeningSongs.getOrNull(1)?.thumbnailUrl,
+            ).distinct().take(2)
+        }
+    }
+    if (ambientCovers.isNotEmpty()) {
+        HomeTopGlow(
+            coverUrls = ambientCovers,
+            depth = 360.dp,
+            visibility = { (0.56f - heroScrollProgressProvider() * 0.24f).coerceIn(0.24f, 0.56f) },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -587,6 +631,7 @@ private fun HomeShell() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     navController: NavController,
@@ -763,6 +808,7 @@ fun HomeScreen(
         profileImageUrl?.let { imageUrl ->
             ImageRequest.Builder(context)
                 .data(imageUrl)
+                .size(144, 144)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .diskCacheKey(imageUrl)
                 .build()
@@ -1000,6 +1046,7 @@ fun HomeScreen(
     }
 
     val ytItemCard: @Composable (CatalogItem) -> Unit = { item ->
+        val activeMeta = mediaMetadataState.value
         HomeCoverCard(
             title = item.title,
             subtitle = when (item) {
@@ -1010,7 +1057,7 @@ fun HomeScreen(
             },
             thumbnailUrl = item.thumbnail,
             circular = item is ArtistItem,
-            isActive = item.id in listOf(mediaMetadataState.value?.album?.id, mediaMetadataState.value?.id),
+            isActive = item.id == activeMeta?.album?.id || item.id == activeMeta?.id,
             isPlaying = isPlayingNow,
             sharedElementKey = when (item) {
                 is AlbumItem -> "album-${item.id}"
@@ -1142,6 +1189,7 @@ fun HomeScreen(
             onClick = { playSong(song) },
             onLongClick = { showSongMenu(song) },
             onMoreClick = { showSongMenu(song) },
+            showQuickPlay = true,
         )
     }
 
@@ -1156,6 +1204,7 @@ fun HomeScreen(
             onClick = { playSong(song) },
             onLongClick = { showSongMenu(song) },
             onMoreClick = { showSongMenu(song) },
+            showQuickPlay = true,
         )
     }
 
@@ -1327,19 +1376,62 @@ fun HomeScreen(
             }
 
             val homeGlassState = remember { GlassState() }
+            val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
+            val isRefreshing by viewModel.isRefreshing.collectAsState()
+            val pullToRefreshState = rememberPullToRefreshState()
+            var showHomeSourceBar by remember { mutableStateOf(false) }
+
+            LaunchedEffect(pullToRefreshState) {
+                snapshotFlow { pullToRefreshState.distanceFraction }
+                    .collect { dist ->
+                        if (dist >= 0.22f && !showHomeSourceBar) {
+                            showHomeSourceBar = true
+                        }
+                    }
+            }
+            LaunchedEffect(lazylistState) {
+                snapshotFlow {
+                    lazylistState.firstVisibleItemIndex > 0 || lazylistState.firstVisibleItemScrollOffset > 36
+                }.collect { scrolled ->
+                    if (scrolled && showHomeSourceBar) {
+                        showHomeSourceBar = false
+                    }
+                }
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pullToRefresh(
+                        isRefreshing = isRefreshing,
+                        state = pullToRefreshState,
+                        enabled = !launchHold,
+                        onRefresh = {
+                            viewModel.refresh()
+                        },
+                    )
             ) {
                 val backgroundColor = Color.Black
+                if (homeStyle == HomeStyle.MOCHYY) {
+                    HomeAmbientGlow(
+                        mediaMetadataState = mediaMetadataState,
+                        lastPlayedThumbnailUrl = lastPlayedSong?.thumbnailUrl,
+                        startListeningSongs = startListeningSongs,
+                        launchHold = launchHold,
+                        heroScrollProgressProvider = heroScrollProgressProvider,
+                    )
+                }
                 CompositionLocalProvider(
                     com.mochyy.mochymusic.ui.component.LocalGridItemPadding provides 0.dp
                 ) {
                     LazyColumn(
                         modifier = Modifier.glassRoot(
                             homeGlassState,
-                            isActive = { heroGlassActive.value }
+                            isActive = {
+                                !disableBlur &&
+                                    heroGlassActive.value &&
+                                    (playerBottomSheetState?.progress ?: 0f) < 0.99f
+                            }
                         ),
                         state = lazylistState,
                         contentPadding = PaddingValues(
@@ -1468,7 +1560,7 @@ fun HomeScreen(
                             recentlyPlayed?.takeIf { it.isNotEmpty() }?.let { items ->
                                 homeItem("recently_played_title", revealSeen, "title") {
                                     HomeSectionTitle(
-                                        title = stringResource(R.string.recently_played),
+                                        title = "Nghe gần đây",
                                         onClick = { navController.navigate("section_detail/recently_played") }
                                     )
                                 }
@@ -1707,7 +1799,7 @@ fun HomeScreen(
                                                     RoundedCornerShape(ThumbnailCornerRadius)
                                                 }
                                                 AsyncImage(
-                                                    model = thumbnailUrl,
+                                                    model = thumbnailUrl.resize(96, 96),
                                                     contentDescription = null,
                                                     modifier = Modifier.lookCover()
                                                         .size(30.dp)
@@ -1802,13 +1894,13 @@ fun HomeScreen(
                                 alpha = p * (1f - sp * 1.5f).coerceIn(0f, 1f)
                             }
                     ) {
+                        // Fixed blur radius faded via GPU alpha above -> zero native RenderEffect rebuilds per scroll/sheet frame
                         ProgressiveGlassBackground(
                             state = homeGlassState,
-                            maxBlurRadius = { 50f * heroScrollProgressProvider().coerceIn(0f, 1f) },
+                            maxBlurRadius = { 44f },
                             foundationColor = backgroundColor,
                             direction = BlurDirection.BottomToTop,
-
-                            steps = 3,
+                            steps = 2,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1857,48 +1949,56 @@ fun HomeScreen(
                         label = "topBarProgress"
                     )
 
-                    // the brand mark over the hero, swapped for a bold home once the hero scrolls away, and it's where the launch intro lands the splash mark
-                    Box(contentAlignment = Alignment.CenterStart) {
+                    // Minimalist greeting + Apple Music iOS 26 style bold "Trang chủ" header
+                    val greeting = remember {
+                        when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                            in 5..11 -> "Chào buổi sáng"
+                            in 12..17 -> "Chào buổi chiều"
+                            else -> "Chào buổi tối"
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_mochy_mark),
                             contentDescription = "Mochy",
-                            tint = com.mochyy.mochymusic.ui.theme.LookTheme.ink ?: Color.White,
+                            tint = com.mochyy.mochymusic.ui.component.AppleMusicAccent,
                             modifier = Modifier
                                 .launchMarkTarget()
-                                .size(HomeMarkWidth, HomeMarkHeight)
-                                .graphicsLayer {
-                                    val a = 1f - topBarProgress
-                                    alpha = a
-                                    val scale = 1f - topBarProgress * 0.25f
-                                    scaleX = scale
-                                    scaleY = scale
-                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                    // drop the blur once hidden and step by 3 px so the 600 ms fade reuses ~5 tiny targets instead of 30
-                                    val blurPx = ((topBarProgress * 15f) / 3f).toInt() * 3f
-                                    renderEffect = if (a > 0.001f && blurPx > 0.5f) BlurEffectCache.element(blurPx) else null
-                                }
+                                .size(24.dp, 26.dp)
                         )
 
-                        Text(
-                            text = stringResource(R.string.home),
-                            style = TextStyle(
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 32.sp,
-                                letterSpacing = (-0.06).em,
-                            ),
-                            color = com.mochyy.mochymusic.ui.theme.LookTheme.ink ?: Color.White,
-                            maxLines = 1,
-                            modifier = Modifier.graphicsLayer {
-                                alpha = topBarProgress
-                                // drop the blur while at alpha 0 and step by 3 px so the title fade reuses ~5 tiny targets
-                                val blurPx = (((1f - topBarProgress) * 15f) / 3f).toInt() * 3f
-                                renderEffect = if (topBarProgress > 0.001f && blurPx > 0.5f) BlurEffectCache.element(blurPx) else null
-                            }
-                        )
+                        Column(modifier = Modifier.launchRise(order = 0, distance = HomeTopBarRise)) {
+                            Text(
+                                text = greeting,
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.01.em,
+                                ),
+                                color = (com.mochyy.mochymusic.ui.theme.LookTheme.ink ?: Color.White).copy(alpha = 0.62f),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "Trang chủ",
+                                style = TextStyle(
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 28.sp,
+                                    letterSpacing = (-0.025).em,
+                                ),
+                                color = com.mochyy.mochymusic.ui.theme.LookTheme.ink ?: Color.White,
+                                maxLines = 1,
+                            )
+                        }
                     }
 
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .launchRise(order = 0, distance = HomeTopBarRise)
                             .graphicsLayer {
@@ -1907,41 +2007,46 @@ fun HomeScreen(
                                 scaleY = scale
                                 transformOrigin = TransformOrigin(1f, 0.5f)
                             }
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(50))
-                            .clickable { navController.navigateToTab("settings") },
-                        contentAlignment = Alignment.CenterEnd
+                            .height(44.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 4.dp)
+                        Box(
+                            modifier = Modifier
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { navController.navigateToTab("settings") },
+                            contentAlignment = Alignment.CenterEnd
                         ) {
-            val avatarBoundsModifier = Modifier
-                            if (profileImageUrl != null) {
-                                AsyncImage(
-                                    model = profileImageRequest,
-                                    placeholder = painterResource(R.drawable.person),
-                                    error = painterResource(R.drawable.person),
-                                    contentDescription = stringResource(R.string.profile_label),
-                                    modifier = avatarBoundsModifier
-                                        .size(36.dp)
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Box(
-                                    modifier = avatarBoundsModifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.person),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            ) {
+                                val avatarBoundsModifier = Modifier
+                                if (profileImageUrl != null) {
+                                    AsyncImage(
+                                        model = profileImageRequest,
+                                        placeholder = painterResource(R.drawable.person),
+                                        error = painterResource(R.drawable.person),
                                         contentDescription = stringResource(R.string.profile_label),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = avatarBoundsModifier
+                                            .size(36.dp)
+                                            .clip(CircleShape),
+                                        contentScale = ContentScale.Crop
                                     )
+                                } else {
+                                    Box(
+                                        modifier = avatarBoundsModifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.person),
+                                            contentDescription = stringResource(R.string.profile_label),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1950,10 +2055,212 @@ fun HomeScreen(
                 }
             }
             }
+
+            PullToRefreshDefaults.Indicator(
+                state = pullToRefreshState,
+                isRefreshing = isRefreshing,
+                containerColor = Color(0xFF1C1C22),
+                color = com.mochyy.mochymusic.ui.component.AppleMusicAccent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = WindowInsets.stableSystemBars.asPaddingValues().calculateTopPadding() + 62.dp),
+            )
+
+            HomePullDownSourceBar(
+                visible = showHomeSourceBar && !launchHold,
+                navController = navController,
+                onDismiss = { showHomeSourceBar = false },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = WindowInsets.stableSystemBars.asPaddingValues().calculateTopPadding() + 72.dp,
+                        start = HomeContentInset,
+                        end = HomeContentInset,
+                    ),
+            )
         }
 
 
         }
     }
+    }
+}
+
+private val HomeGlassCapsuleRim = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.28f),
+    0.5f to Color.White.copy(alpha = 0.06f),
+    1f to Color.White.copy(alpha = 0.14f),
+)
+
+private data class HomeSourceChip(
+    val id: String,
+    val label: String,
+    val iconRes: Int,
+    val signedIn: Boolean,
+)
+
+@Composable
+private fun HomePullDownSourceBar(
+    visible: Boolean,
+    navController: NavController,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
+    val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
+    val (homeProvider, setHomeProvider) = rememberPreference(
+        com.mochyy.mochymusic.constants.HomeSearchProviderKey,
+        defaultValue = "",
+    )
+    val (legacySpotify, setLegacySpotify) = rememberPreference(
+        com.mochyy.mochymusic.constants.SpotifyClientModeKey,
+        defaultValue = false,
+    )
+
+    val chips = remember(svcVersion, catalogAvailable) {
+        val supportedIds = listOf(
+            com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD,
+            com.mochyy.mochymusic.module.ServiceIds.SPOTIFY,
+            com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC,
+            com.mochyy.mochymusic.module.ServiceIds.NAVIDROME,
+        )
+        val installedServices = supportedIds.mapNotNull { id ->
+            val mod = com.mochyy.mochymusic.backend.ServiceIntegrationBackend.module(id) ?: return@mapNotNull null
+            val label = when (id) {
+                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> "SoundCloud"
+                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> "Spotify"
+                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> "Apple Music"
+                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> "Navidrome"
+                else -> mod.info.name
+            }
+            val iconRes = when (id) {
+                com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD -> R.drawable.integration_soundcloud
+                com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> R.drawable.provider_spotify
+                com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> R.drawable.provider_apple_music
+                com.mochyy.mochymusic.module.ServiceIds.NAVIDROME -> R.drawable.provider_navidrome
+                else -> R.drawable.radio
+            }
+            HomeSourceChip(
+                id = id,
+                label = label,
+                iconRes = iconRes,
+                signedIn = com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isSignedIn(id),
+            )
+        }
+        if (installedServices.isEmpty()) {
+            emptyList()
+        } else {
+            buildList {
+                if (catalogAvailable) {
+                    add(
+                        HomeSourceChip(
+                            id = "",
+                            label = "YouTube",
+                            iconRes = R.drawable.provider_youtube_music,
+                            signedIn = true,
+                        ),
+                    )
+                }
+                addAll(installedServices)
+            }
+        }
+    }
+
+    if (chips.size <= 1) return
+
+    val activeId = remember(homeProvider, legacySpotify, chips) {
+        val raw = homeProvider.ifBlank {
+            if (legacySpotify) com.mochyy.mochymusic.module.ServiceIds.SPOTIFY else ""
+        }
+        if (raw.isNotBlank() && chips.any { it.id == raw && it.signedIn }) raw else ""
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(tween(180)) +
+            androidx.compose.animation.slideInVertically(
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.82f,
+                    stiffness = 420f,
+                ),
+                initialOffsetY = { -it / 2 },
+            ),
+        exit = androidx.compose.animation.fadeOut(tween(140)) +
+            androidx.compose.animation.slideOutVertically(
+                animationSpec = tween(160),
+                targetOffsetY = { -it / 2 },
+            ),
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF141418).copy(alpha = 0.88f))
+                .border(0.75.dp, HomeGlassCapsuleRim, RoundedCornerShape(50))
+                .padding(horizontal = 5.dp, vertical = 5.dp),
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(
+                    items = chips,
+                    key = { "home_src_${it.id.ifEmpty { "youtube" }}" },
+                ) { chip ->
+                    val selected = chip.id == activeId
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .bounceClick(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) Color.White
+                                else Color.Transparent,
+                            )
+                            .clickable {
+                                onDismiss()
+                                if (chip.id.isEmpty()) {
+                                    setHomeProvider("")
+                                    setLegacySpotify(false)
+                                } else if (chip.signedIn) {
+                                    setHomeProvider(chip.id)
+                                    setLegacySpotify(chip.id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY)
+                                } else {
+                                    val route = when (chip.id) {
+                                        com.mochyy.mochymusic.module.ServiceIds.SPOTIFY ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.NAVIDROME ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD ->
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
+                                        else -> com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
+                                    }
+                                    navController.navigate(route)
+                                }
+                            }
+                            .padding(horizontal = 13.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(chip.iconRes),
+                            contentDescription = null,
+                            tint = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = chip.label,
+                            fontFamily = InterFontFamily,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = if (selected) Color.Black else Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

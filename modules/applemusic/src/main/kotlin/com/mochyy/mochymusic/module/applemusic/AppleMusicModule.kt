@@ -1504,6 +1504,12 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule, ModuleIdentity 
             0xFFFF5E3AL, 0xFF64D2FFL, 0xFFE67E22L, 0xFFD9383AL,
         )
 
+        private val AppleGenrePalette = longArrayOf(
+            0xFFFA233BL, 0xFFFF2D55L, 0xFF5856D6L, 0xFF00C7BEL,
+            0xFFFF9500L, 0xFFAF52DEL, 0xFF3478F6L, 0xFF30D158L,
+            0xFFFF5E3AL, 0xFF64D2FFL, 0xFFE67E22L, 0xFFD9383AL,
+        )
+
         /** Apple turns non-browser clients away; the web player's own headers */
         private val webHeaders = mapOf(
             "Origin" to "https://music.apple.com",

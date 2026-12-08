@@ -64,6 +64,7 @@ import com.mochyy.mochymusic.constants.LastPlayedLikedSongsTimeKey
 import com.mochyy.mochymusic.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +72,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import java.util.concurrent.ConcurrentHashMap
@@ -78,6 +81,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -204,6 +208,11 @@ class HomeViewModel @Inject constructor(
         // a failed fetch shouldn't stick for the rest of the load
         if (page == null) artistPages.remove(id)
         return page
+    }
+
+    private fun clearArtistPages() {
+        artistPages.values.forEach { it.cancel() }
+        artistPages.clear()
     }
 
     private val recommender = HomeRecommender(database, ::artistPage)
@@ -521,10 +530,11 @@ class HomeViewModel @Inject constructor(
         }
 
         val lastPlayedLikedSongs = context.dataStore.get(LastPlayedLikedSongsTimeKey, 0L)
-        if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
+        val hasRecentLiked = System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7
+        if (hasRecentLiked) {
             val likedCount = database.likedSongsCount().first()
             val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
-                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = likedCoverImage()),
+                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = cachedLikedCoverUrl),
                 songCount = likedCount,
                 songThumbnails = listOf()
             )
@@ -533,6 +543,7 @@ class HomeViewModel @Inject constructor(
         }
 
         recentlyPlayed.value = merged.distinctBy { it.id }.take(15)
+        if (hasRecentLiked) refreshLikedCoverAsync()
     }
 
     private suspend fun loadMostPlayedForHome() {
@@ -695,7 +706,7 @@ class HomeViewModel @Inject constructor(
         if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
             val likedCount = database.likedSongsCount().first()
             val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
-                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = likedCoverImage()),
+                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = cachedLikedCoverUrl),
                 songCount = likedCount,
                 songThumbnails = listOf()
             )
@@ -703,6 +714,7 @@ class HomeViewModel @Inject constructor(
             newList.removeAll { it.id == "liked" }
             newList.add(0, likedPlaylistEntity)
             keepListening.value = newList
+            refreshLikedCoverAsync()
         }
 
         localPlaylists.value = playlists.distinctBy { it.id }
@@ -915,8 +927,10 @@ class HomeViewModel @Inject constructor(
                             .filterNot { it.id in hidden }
                         if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
                     }
-                    homePage.value = page.copy(sections = songVersionsOf(filteredSections))
-                    homeFeedCache.saveHomePage(homePage.value!!)
+                    if (filteredSections.isNotEmpty() || homePage.value == null) {
+                        homePage.value = page.copy(sections = songVersionsOf(filteredSections))
+                        homeFeedCache.saveHomePage(homePage.value!!)
+                    }
                 }.onFailure { reportException(it) }
             }
             launchSafely {
@@ -941,7 +955,8 @@ class HomeViewModel @Inject constructor(
 
     private fun CoroutineScope.launchSafely(block: suspend () -> Unit) = launch(Dispatchers.IO) {
         try {
-            block()
+            // bound each source so one stalled request cannot pin the refresh indicator forever
+            withTimeoutOrNull(15_000L) { block() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -950,6 +965,8 @@ class HomeViewModel @Inject constructor(
     }
 
     private val loadMutex = Mutex()
+    @Volatile
+    private var activeLoadJob: Job? = null
 
     @Volatile
     private var reloadRequested = false
@@ -963,23 +980,27 @@ class HomeViewModel @Inject constructor(
         try {
             do {
                 reloadRequested = false
-                loadOnce()
+                loadOnce(isRefresh = false)
             } while (reloadRequested)
         } finally {
             loadMutex.unlock()
         }
     }
 
-    private suspend fun loadOnce() {
-        isLoading.value = true
+    private suspend fun loadOnce(isRefresh: Boolean = false) {
+        val showInitialLoading = !isRefresh && keepListening.value == null
+        if (showInitialLoading) isLoading.value = true
         signals.markRefreshed()
-        artistPages.clear()
+        clearArtistPages()
 
         selectedChip.value = null
         previousHomePage.value = null
 
-        loadLocalDataPhase()
-        isLoading.value = false
+        try {
+            loadLocalDataPhase()
+        } finally {
+            if (showInitialLoading) isLoading.value = false
+        }
 
         val offlineMode = context.dataStore.get(OfflineModeKey, false)
         val hasCatalog = CatalogBackend.isAvailable.value
@@ -1000,7 +1021,7 @@ class HomeViewModel @Inject constructor(
             if (!offlineMode) loadExtraServiceShelves()
         } finally {
             // drop raw artist pages once the rows built from them are published
-            artistPages.clear()
+            clearArtistPages()
         }
         lastLoadAt = SystemClock.elapsedRealtime()
     }
@@ -1041,17 +1062,31 @@ class HomeViewModel @Inject constructor(
         starterSongs.value = emptyList()
         categoryParts.clear()
 
-        val feed = ServiceHomeProvider.loadHomeFeed(context, database, hideExplicit) ?: return
+        val feed = ServiceHomeProvider.loadHomeFeed(context, database, hideExplicit)
+        val filteredDaily = feed?.dailyDiscover.orEmpty().filterNot { hideAi && (it.recommendation as? SongItem)?.isAiMusic() == true }
+        val filteredCategories = feed?.categories.orEmpty().mapNotNull { row ->
+            row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
+        }
+        val filteredSections = feed?.homePage?.sections.orEmpty().mapNotNull { section ->
+            section.copy(items = section.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
+        }
+
+        // If the selected service returned no shelves (e.g. expired session or empty API response),
+        // fall back to YouTube Music instead of leaving Home blank with only local history
+        if (feed == null || (filteredSections.isEmpty() && filteredCategories.isEmpty() && filteredDaily.isEmpty())) {
+            if (CatalogBackend.isAvailable.value) {
+                context.dataStore.get(InnerTubeCookieKey, "").takeIf { it.isNotEmpty() }?.let { CatalogBackend.cookie = it }
+                loadNetworkDataPhase()
+            }
+            return
+        }
+
         activeHomeServiceName.value = feed.serviceName
 
-        val filteredDaily = feed.dailyDiscover.filterNot { hideAi && (it.recommendation as? SongItem)?.isAiMusic() == true }
         if (filteredDaily.isNotEmpty()) {
             dailyDiscover.value = filteredDaily
         }
 
-        val filteredCategories = feed.categories.mapNotNull { row ->
-            row.copy(items = row.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
-        }
         if (filteredCategories.isNotEmpty()) {
             filteredCategories.groupBy { it.kind }.forEach { (k, v) -> categoryParts[k] = v }
             homeCategories.value = HomeRecommender.arrange(categoryParts.toMap())
@@ -1059,9 +1094,6 @@ class HomeViewModel @Inject constructor(
             homeCategories.value = emptyList()
         }
 
-        val filteredSections = feed.homePage.sections.mapNotNull { section ->
-            section.copy(items = section.items.withoutAi(hideAi)).takeIf { it.items.isNotEmpty() }
-        }
         homePage.value = feed.homePage.copy(sections = filteredSections)
         allTimeHits.value = feed.allTimeHits.withoutAi(hideAi).takeIf { it.isNotEmpty() }
         artistListItems.value = feed.artistGroups.takeIf { it.isNotEmpty() }
@@ -1163,27 +1195,26 @@ class HomeViewModel @Inject constructor(
 
     @Volatile
     private var lastLoadAt = 0L
-    private val listeningRefresh = Mutex()
 
     // home has no pull to refresh, it refreshes itself when your listening says it's worth it, two skips or four songs rebuild the listening rows, half an hour away reloads the page, never more than once a minute or on top of a running load
     fun onListeningBreak() {
         val sinceLoad = SystemClock.elapsedRealtime() - lastLoadAt
-        if (lastLoadAt == 0L || sinceLoad < 60_000L || loadMutex.isLocked || listeningRefresh.isLocked) return
+        if (isRefreshing.value || lastLoadAt == 0L || sinceLoad < 60_000L || loadMutex.isLocked) return
         val stale = sinceLoad > 30 * 60_000L
         val tasteMoved = signals.skipsSinceRefresh >= 2 || signals.playsSinceRefresh >= 4
         if (!stale && !tasteMoved) return
-        viewModelScope.launch(Dispatchers.IO) {
+        activeLoadJob = viewModelScope.launch(Dispatchers.IO) {
             if (stale) load() else refreshFromListening()
         }
     }
 
     // only what grows from your listening, your own rows, the hero's picks and the recommendation and video rows, youtube's feed and the charts don't change with a skip
     private suspend fun refreshFromListening() {
-        if (!listeningRefresh.tryLock()) return
+        if (!loadMutex.tryLock()) return
         try {
             signals.markRefreshed()
             lastLoadAt = SystemClock.elapsedRealtime()
-            artistPages.clear()
+            clearArtistPages()
             loadLocalDataPhase()
             if (context.dataStore.get(OfflineModeKey, false)) return
             if (ServiceHomeProvider.isHomeActive()) {
@@ -1196,8 +1227,8 @@ class HomeViewModel @Inject constructor(
                 launchSafely { loadArtistVideos() }
             }
         } finally {
-            artistPages.clear()
-            listeningRefresh.unlock()
+            clearArtistPages()
+            loadMutex.unlock()
         }
     }
 
@@ -1212,7 +1243,7 @@ class HomeViewModel @Inject constructor(
 
     override fun onCleared() {
         unregisterMemoryTrim()
-        artistPages.clear()
+        clearArtistPages()
         listening?.cancel()
         listening = null
         listeningTo = null
@@ -1257,11 +1288,16 @@ class HomeViewModel @Inject constructor(
     }
 
     fun refresh() {
-        if (isRefreshing.value) return
-        viewModelScope.launch(Dispatchers.IO) {
+        if (!isRefreshing.compareAndSet(false, true)) return
+        val previousJob = activeLoadJob
+        activeLoadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                isRefreshing.value = true
-                load()
+                // supersede any stale in-flight background load so the spinner tracks this fresh pass
+                reloadRequested = false
+                previousJob?.cancelAndJoin()
+                loadMutex.withLock {
+                    loadOnce(isRefresh = true)
+                }
             } finally {
                 isRefreshing.value = false
             }
@@ -1300,7 +1336,7 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        activeLoadJob = viewModelScope.launch(Dispatchers.IO) {
             context.dataStore.data
                 .map { it[InnerTubeCookieKey] }
                 .distinctUntilChanged()
@@ -1362,21 +1398,31 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            // the home stack in app manager changed, or a service signed in or out: home swaps at once, no restart
+            // the home stack in app manager changed, or a service signed in or out, or the provider pick changed: home swaps at once, no restart
             var seenInitial = false
             var lastStack: List<String> = emptyList()
-            combine(com.mochyy.mochymusic.modules.graph.AppRoutes.plan, ServiceIntegrationBackend.stateVersion) { _, ver -> ver }.collect { _ ->
+            var lastVersion = -1
+            combine(
+                context.dataStore.data
+                    .map { (it[HomeSearchProviderKey] ?: "") to (it[SpotifyClientModeKey] ?: false) }
+                    .distinctUntilChanged(),
+                ServiceIntegrationBackend.stateVersion,
+                com.mochyy.mochymusic.modules.graph.AppRoutes.plan,
+            ) { pref, ver, _ -> pref to ver }.collect { (_, ver) ->
                 val nextName = ServiceHomeProvider.activeHomeModule()?.info?.name
                 // your picks being plugged in or out counts as a change to home's stack
                 val picks = if (com.mochyy.mochymusic.modules.graph.AppRoutes.isLive(com.mochyy.mochymusic.modules.graph.Slot.Picks)) listOf("picks") else emptyList()
                 val stack = com.mochyy.mochymusic.modules.graph.AppRoutes.sources(com.mochyy.mochymusic.modules.graph.Slot.Home) + picks
                 if (!seenInitial) {
                     seenInitial = true
+                    lastVersion = ver
                     activeHomeServiceName.value = nextName
                     lastStack = stack
                     return@collect
                 }
-                if (nextName != activeHomeServiceName.value || stack != lastStack) {
+                val packChangedWhileServiceActive = ver != lastVersion && nextName != null
+                lastVersion = ver
+                if (nextName != activeHomeServiceName.value || stack != lastStack || packChangedWhileServiceActive) {
                     activeHomeServiceName.value = nextName
                     lastStack = stack
                     clearOnlineHomeForProviderSwitch()
@@ -1394,6 +1440,31 @@ class HomeViewModel @Inject constructor(
                         loadAccountPlaylists()
                     }
                 }
+        }
+    }
+
+    @Volatile
+    private var cachedLikedCoverUrl: String? = null
+    private var likedCoverJob: kotlinx.coroutines.Job? = null
+
+    private fun refreshLikedCoverAsync() {
+        if (likedCoverJob?.isActive == true) return
+        likedCoverJob = viewModelScope.launch(Dispatchers.IO) {
+            val url = likedCoverImage() ?: return@launch
+            cachedLikedCoverUrl = url
+            fun patch(list: List<LocalItem>?): List<LocalItem>? {
+                if (list == null) return null
+                var changed = false
+                val updated = list.map { item ->
+                    if (item is com.mochyy.mochymusic.db.entities.Playlist && item.id == "liked" && item.playlist.thumbnailUrl != url) {
+                        changed = true
+                        item.copy(playlist = item.playlist.copy(thumbnailUrl = url))
+                    } else item
+                }
+                return if (changed) updated else list
+            }
+            recentlyPlayed.update { patch(it) }
+            keepListening.update { patch(it) }
         }
     }
 

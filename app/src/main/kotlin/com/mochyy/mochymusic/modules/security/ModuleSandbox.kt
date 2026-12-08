@@ -311,9 +311,13 @@ internal object SafeAppSettings {
         Slider("blurstrength", "blur", "Blur strength", "Backdrop glass blur radius", BlurStrengthPxKey, default = 25f, min = 10f, max = 50f, step = 1f, unit = "px"),
         Toggle("elementblur", "blur", "Element blur", "Blur on lyric lines, transitions, and open menus", ElementBlurKey, default = true),
         Choice(
-            "bottombar", "blur", "Bottom bar glass", "Frosted glass or active look module shader", ChromeGlassStyleKey,
-            default = ChromeGlassStyle.FROSTED.name,
-            options = listOf(ChromeGlassStyle.FROSTED.name to "Frosted", ChromeGlassStyle.MODULE.name to "Module"),
+            "bottombar", "blur", "Bottom bar glass", "Liquid Glass, Frosted glass or active look module shader", ChromeGlassStyleKey,
+            default = ChromeGlassStyle.LIQUID_GLASS.name,
+            options = listOf(
+                ChromeGlassStyle.LIQUID_GLASS.name to "Liquid Glass",
+                ChromeGlassStyle.FROSTED.name to "Frosted",
+                ChromeGlassStyle.MODULE.name to "Module",
+            ),
         ),
 
         // customisation
@@ -324,6 +328,10 @@ internal object SafeAppSettings {
             default = PlayerStyle.FLAGSHIP.name,
             options = listOf(
                 PlayerStyle.FLAGSHIP.name to "Flagship",
+                PlayerStyle.APPLE_MUSIC.name to "Apple Music",
+                PlayerStyle.LIQUID_GLASS.name to "Liquid Glass",
+                PlayerStyle.VINYL_CD.name to "Vinyl CD",
+                PlayerStyle.MINIMAL_DARK.name to "Minimal Dark",
                 PlayerStyle.TURNTABLE.name to "Turntable",
                 PlayerStyle.POSTER.name to "Poster",
                 PlayerStyle.TIMELINE.name to "Timeline",

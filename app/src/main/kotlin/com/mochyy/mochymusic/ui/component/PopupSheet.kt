@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -75,6 +76,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -267,12 +269,16 @@ private val TabletBreakpoint = 600.dp
 /** Leaves this much of the screen visible above the sheet - status bar, zoomed-out app behind. */
 private const val MaxSheetHeightFraction = 0.86f
 
-// one spring for every transition in this file, smooth with no overshoot, and its visibility threshold is tiny because the default snapped the last 1% and hitched as the sheet settled
-private val PopupSpring = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessLow,
-    visibilityThreshold = 0.0005f,
-)
+/**
+ * One spring, used everywhere in this file for every transition - smooth, unhurried, no overshoot.
+ * Positions here are fractions of a sheet's travel, so the visibility threshold has to be tiny:
+ * the default (0.01) ended every animation by snapping the last 1% - ~20px on a tall sheet -
+ * which showed as a hitch right as the sheet settled.
+ */
+private val PopupSpring
+    get() = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PopupSheetSpring,
+    )
 
 /** How much the app behind every sheet zooms out. */
 private const val BackdropRecede = 0.08f
@@ -363,8 +369,8 @@ fun PopupSheetHost(
 }
 
 /** Phone/tablet geometry shared by every frame in a stack. */
-// Pre-allocated rounded shapes (0dp..28dp in 0.5dp steps) so popup open/close never allocates shapes per frame.
-private const val PopupBackdropMaxStep = 56
+// Pre-allocated rounded shapes (0dp..34dp in 0.5dp steps) matching iOS 27 bezel depth with zero per-frame allocations.
+private const val PopupBackdropMaxStep = 68
 private val PopupBackdropShapes = Array(PopupBackdropMaxStep + 1) { step ->
     RoundedCornerShape((step * 0.5f).dp)
 }
@@ -487,6 +493,7 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
 ) {
     val scope = rememberCoroutineScope()
     val motion = remember(frame) { FrameMotion(frame, scope) }
+    val haptics = LocalHapticFeedback.current
 
     // the front frame is the topmost one that isn't leaving, everything else is inert with no drag, back or taps through
     val isFront = state.frames.lastOrNull { !it.closing } === frame
@@ -535,16 +542,26 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
     fun settle(velocityPx: Float) {
         pulling = false
         if (!currentInteractive) {
-            if (frame.offset > 0f) motion.animateTo(0f)
+            if (frame.offset != 0f) motion.animateTo(0f)
             return
         }
+        val travel = travelPx()
+        // Apple Fluid Interfaces momentum projection so gentle flicks carry naturally to open or closed
+        val projectedOffset = frame.offset +
+            com.mochyy.mochymusic.ui.utils.MochyMotionTokens.projectMomentum(velocityPx) / travel
         val shouldClose = when {
+            frame.offset < 0f -> false
             velocityPx > FlingCloseThreshold -> true
             velocityPx < -FlingCloseThreshold -> false
-            else -> frame.offset > DragCloseThreshold
+            else -> projectedOffset > DragCloseThreshold
         }
-        val velocity = velocityPx / travelPx()
-        if (shouldClose) close(velocity) else motion.animateTo(0f, velocity)
+        val velocity = velocityPx / travel
+        if (shouldClose) {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+            close(velocity)
+        } else {
+            motion.animateTo(0f, velocity)
+        }
     }
 
     LaunchedEffect(frame) {
@@ -578,7 +595,15 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
 
     val dragHandle = Modifier.draggable(
         state = rememberDraggableState { delta ->
-            frame.offset = (frame.offset + delta / travelPx()).coerceIn(0f, 1f)
+            val travel = travelPx()
+            val step = delta / travel
+            frame.offset = if (delta < 0f && frame.offset <= 0f) {
+                // soft top-edge rubber-band resistance instead of a hard frozen stop
+                val over = (-frame.offset).coerceAtLeast(0f)
+                (frame.offset + step * (0.28f / (1f + over * 18f))).coerceAtLeast(-0.035f)
+            } else {
+                (frame.offset + step).coerceIn(0f, 1f)
+            }
             if (delta > 0f) pulling = true
         },
         orientation = Orientation.Vertical,
@@ -659,31 +684,66 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
                 if (index < 0) return@graphicsLayer
                 val depth = frames.depthAbove(index)
                 val baseY = frames.restingTopOf(index, metrics) - metrics.layoutTop(frame.heightPx)
-                val scale = 1f - (1f - RecedeScale) * depth.coerceAtMost(2f)
-                val depthAlpha = 1f - (depth - 1f).coerceIn(0f, 1f)
+                val enter = (1f - frame.offset).coerceIn(0f, 1f)
+                val floatingModal = centred || metrics.floating
+                val recedeScale = 1f - (1f - RecedeScale) * depth.coerceAtMost(2f)
+                val baseAlpha = 1f - (depth - 1f).coerceIn(0f, 1f)
                 if (com.mochyy.mochymusic.ui.theme.LookTheme.flickerMotion && !pulling && frame.offset > 0.001f) {
-                    val vis = (1f - frame.offset).coerceIn(0f, 1f)
+                    val vis = enter
                     val q = com.mochyy.mochymusic.ui.theme.stepProgress(vis, 300)
                     translationY = baseY
                     translationX = com.mochyy.mochymusic.ui.theme.glitchJitterDp(q).dp.toPx()
-                    scaleX = scale
-                    scaleY = scale * com.mochyy.mochymusic.ui.theme.glitchScaleY(q)
-                    alpha = depthAlpha * com.mochyy.mochymusic.ui.theme.flickerOf(q)
+                    scaleX = recedeScale
+                    scaleY = recedeScale * com.mochyy.mochymusic.ui.theme.glitchScaleY(q)
+                    alpha = baseAlpha * com.mochyy.mochymusic.ui.theme.flickerOf(q)
+                    transformOrigin = TransformOrigin(0.5f, 0f)
                 } else {
-                    translationY = baseY + frame.offset * metrics.travel(size.height)
+                    translationY = if (floatingModal && com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                        baseY
+                    } else {
+                        baseY + frame.offset * metrics.travel(size.height)
+                    }
+                    // Floating/centered popups start from 0.94f + alpha 0f (never 0f scale)
+                    val enterScale = if (floatingModal && !com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                        val base = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PopupInitialScale
+                        base + (1f - base) * enter
+                    } else {
+                        1f
+                    }
+                    val scale = recedeScale * enterScale
                     scaleX = scale
                     scaleY = scale
-                    alpha = depthAlpha
+                    alpha = if (floatingModal || com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) {
+                        baseAlpha * enter
+                    } else {
+                        baseAlpha
+                    }
+                    transformOrigin = if (floatingModal) TransformOrigin.Center else TransformOrigin(0.5f, 0f)
                 }
-                transformOrigin = TransformOrigin(0.5f, 0f)
                 this.shape = shape
                 clip = true
             }
             .drawBehind {
                 // steps up to the row gray as it recedes, so the strip peeking above the front sheet reads as its own layer
-                drawRect(surfaceColor())
+                val base = surfaceColor()
+                if (activeSheet == null && UiCustomTheme.liquidGlassSurfaces && !com.mochyy.mochymusic.ui.theme.LookTheme.noBlur && frame.surface == null) {
+                    drawRect(base.copy(alpha = 0.86f))
+                    drawRect(LiquidGlassCardSheenBrush)
+                } else {
+                    drawRect(base)
+                }
             }
-            .then(if (sheetStroke != null) Modifier.border(sheetStroke, sheetStrokeColor, shape) else Modifier)
+            .then(
+                when {
+                    sheetStroke != null -> Modifier.border(sheetStroke, sheetStrokeColor, shape)
+                    activeSheet == null && UiCustomTheme.liquidGlassSurfaces && !com.mochyy.mochymusic.ui.theme.LookTheme.noBlur -> Modifier.border(
+                        com.mochyy.mochymusic.ui.utils.MochyMotionTokens.LiquidGlassSpecularBorderWidth,
+                        LiquidGlassSheetRimBrush,
+                        shape,
+                    )
+                    else -> Modifier
+                }
+            )
             // the whole sheet is a touch target, or a tap on an empty patch fell through to the backdrop or the sheet behind and closed something
             .pointerInput(Unit) {}
             .then(if (isFront) Modifier else Modifier.clearAndSetSemantics {})

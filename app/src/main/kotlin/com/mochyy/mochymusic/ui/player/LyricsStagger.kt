@@ -12,7 +12,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 
 // how much more each row below the active line lags, per row of distance
-private const val StaggerLagPerRowMs = 55f
+private const val StaggerLagPerRowMs = 62f
 private const val StaggerMaxRows = 9
 
 // style 1's follow-through on an auto scroll: rows below the active line trail the scroll, the further down the later, then catch up on their own

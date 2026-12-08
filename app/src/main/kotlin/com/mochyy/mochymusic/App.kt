@@ -36,12 +36,9 @@ import com.mochyy.mochymusic.utils.reportException
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectIndexed
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -77,9 +74,16 @@ class App : Application(), SingletonImageLoader.Factory {
         // init random-key vault first so transfer restore and settings can use it right away
         com.mochyy.mochymusic.utils.SecretVault.init(this)
         com.mochyy.mochymusic.importer.transfer.TransferRestore.applyPending(this)
-        // the folders a move to another drive left behind, cleared once nothing has them open
-        com.mochyy.mochymusic.playback.StoragePlaces.cleanUpLeftovers(this)
         super.onCreate()
+
+        // Start warming DataStore cache immediately on IO so UI/settings never block the main thread
+        PreferencesCache.start(this, applicationScope)
+        // Warm Liquid Glass shader off the main thread so the first Compose frame never stalls compiling AGSL/GLSL
+        com.mochyy.mochymusic.ui.component.BuiltInLiquidGlass.warmUp(applicationScope)
+        // Clean up leftover transfer folders off the main thread
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { com.mochyy.mochymusic.playback.StoragePlaces.cleanUpLeftovers(this@App) }
+        }
 
         AppLanguage.initialize(this)
         CrashHandler.install(this)
@@ -88,7 +92,6 @@ class App : Application(), SingletonImageLoader.Factory {
             Timber.plant(Timber.DebugTree())
         }
 
-        PreferencesCache.start(this, applicationScope)
         com.mochyy.mochymusic.profiles.ProfileIdentity.start(this, applicationScope)
         if (!isTelevision() && isMainProcess(this)) AppFonts.start(this, applicationScope)
         // tokens saved before the vault existed are sealed on the first start after the update
@@ -97,6 +100,9 @@ class App : Application(), SingletonImageLoader.Factory {
         com.mochyy.mochymusic.utils.AiMusicFilter.init(this)
 
         applicationScope.launch(Dispatchers.IO) {
+            // Wait until after the launch intro and initial Home render so this write transaction doesn't contend with Home's DB reads
+            com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            kotlinx.coroutines.delay(2_500L)
             try {
                 musicDatabase.query { purgeTimestampArtists() }
             } catch (e: Exception) {
@@ -140,8 +146,6 @@ class App : Application(), SingletonImageLoader.Factory {
             observeSettingsChanges()
         }
 
-        // potoken webview and innertubex both boot on demand when a song actually needs them, keeping ~80 mb of chromium and quackjs out of startup and background ram
-
         applicationScope.launch(Dispatchers.IO) {
             // only boot the background link service at process start when the user opted in and a paired tv needs it, otherwise the main activity brings the link up while on screen and tears it down wehn closed
             if (isTelevision() || !com.mochyy.mochymusic.link.phone.PhoneLinkHost.shouldStartInBackground(this@App)) return@launch
@@ -153,6 +157,7 @@ class App : Application(), SingletonImageLoader.Factory {
         applicationScope.launch(Dispatchers.IO) {
             // local songs whose cover file was cleared away get it back from the song's own file, after the intro so it doesn't share the disk with the first frames
             com.mochyy.mochymusic.ui.launch.LaunchGate.awaitIntro()
+            kotlinx.coroutines.delay(3_500L)
             runCatching { com.mochyy.mochymusic.importer.LocalArtwork.repair(this@App, musicDatabase) }
                 .onFailure { Timber.w(it, "Repairing local covers failed") }
             // once: the cover every song of an album saved for itself becomes one shared file, and huge ones shrink
@@ -215,10 +220,43 @@ class App : Application(), SingletonImageLoader.Factory {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
         }
+
+        // Reuse the initial DataStore snapshot for one-time migrations instead of launching
+        // extra cold-start coroutines and redundant disk reads on every app launch.
+        if (settings[CrossmixDefaultMovedKey] != true) {
+            applicationScope.launch(Dispatchers.IO) {
+                try {
+                    dataStore.edit { prefs ->
+                        if (prefs[CrossmixModeKey] == CrossmixMode.AUTO_CROSSFADE.name) prefs[CrossmixModeKey] = CrossmixMode.CROSSMIX.name
+                        prefs[CrossmixDefaultMovedKey] = true
+                    }
+                } catch (e: Exception) {
+                    reportException(e)
+                }
+            }
+        }
+
+        if ((settings[LyricsCacheWipeKey] ?: 0) < LyricsCacheWipeGeneration) {
+            applicationScope.launch(Dispatchers.IO) {
+                try {
+                    musicDatabase.clearFetchedLyrics(
+                        keepProviders = listOf(
+                            com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel.USER_EDITED,
+                            "Manual",
+                        ),
+                    )
+                    dataStore.edit { it[LyricsCacheWipeKey] = LyricsCacheWipeGeneration }
+                } catch (e: Exception) {
+                    reportException(e)
+                }
+            }
+        }
     }
 
     // one shared datastore collector replaces nine separate background coroutines watching the same preferences flow
     private fun observeSettingsChanges() {
+        // Consolidate all 9 preference observers into one DataStore collector so writing any
+        // single preference wakes 1 coroutine instead of 9, dispatching only keys that changed.
         applicationScope.launch(Dispatchers.IO) {
             var initialized = false
             var lastOffline: Boolean? = null
@@ -333,8 +371,9 @@ class App : Application(), SingletonImageLoader.Factory {
                 add(SvgDecoder.Factory())
                 add(com.mochyy.mochymusic.utils.ImageRetry)
             }
-            // covers ease in as they arrive; coil skips the fade for ones already in memory, so scrolling back never flickers
-            crossfade(300)
+            // Snappier fade + inexact precision so Coil reuses already-decoded covers across hero, list & mini-player
+            crossfade(200)
+            precision(coil3.size.Precision.INEXACT)
             allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
 
             memoryCache {
@@ -352,12 +391,12 @@ class App : Application(), SingletonImageLoader.Factory {
             if (cacheSize == 0) {
                 diskCachePolicy(CachePolicy.DISABLED)
             } else {
-                diskCache(
+                diskCache {
                     DiskCache.Builder()
                         .directory(cacheDir.resolve("coil"))
                         .maxSizeBytes(cacheSize * 1024 * 1024L)
                         .build()
-                )
+                }
             }
         }.build()
     }

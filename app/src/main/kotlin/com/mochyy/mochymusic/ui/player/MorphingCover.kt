@@ -5,7 +5,10 @@ package com.mochyy.mochymusic.ui.player
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,7 +27,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
@@ -66,6 +72,9 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -108,7 +117,9 @@ import androidx.compose.runtime.setValue
 import com.mochyy.mochymusic.ui.component.BlurEffectCache
 import com.mochyy.mochymusic.ui.component.DownscaledBlur
 import com.mochyy.mochymusic.ui.component.rememberCoverBlurAvailable
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedPlayGlyph
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedSkipGlyph
@@ -226,6 +237,12 @@ private class MorphEndpointsPx(
     val dpPx: Float,
     /** how far the controls under the cover were moved, px down; read while laying out */
     val coverOffset: () -> Float,
+    /** ColorOS 17 collapsed dock orb horizontal clearance (px) added to mini player left edge */
+    val dockShiftPx: () -> Float = { 0f },
+    /** Optional right-side Search Orb horizontal clearance (px) subtracted from mini player right edge */
+    val dockEndShiftPx: () -> Float = { 0f },
+    /** Collapse progress (0..1) while right-side Search Orb mode is active, so Skip fades & Play slides right */
+    val compactThreeSlot: () -> Float = { 0f },
 ) {
     /** the full-size cover's box (x, y, width, height), its region moved with the controls under it */
     fun fullArt(): FloatArray {
@@ -250,7 +267,12 @@ internal val LyricsHeaderArtSize = 60.dp
 internal val LyricsHeaderArtX = 36.dp
 internal val LyricsHeaderArtTopFromStatusBar = 28.dp
 
-private val SquaredCoverCornerRadius = 22.dp
+private val SquaredCoverCornerRadius = 26.dp
+private val ExpandedCoverRimBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.42f),
+    0.38f to Color.White.copy(alpha = 0.08f),
+    1f to Color.White.copy(alpha = 0.20f),
+)
 
 // room between two squared cards while they swipe, so one card leaves whole before the next arrives
 private val SquaredCardGap = 20.dp
@@ -260,16 +282,30 @@ private val TurntableDim = Color.Black.copy(alpha = 0.58f)
 private fun lerpF(start: Float, stop: Float, fraction: Float): Float =
     start + (stop - start) * fraction
 
-// a late-growing cover starts growing once the sheet is this far open
-private const val LateGrowFrom = 0.7f
+// Squared/card covers start expanding smoothly early in the lift instead of waiting until 70%
+private const val LateGrowFrom = 0.14f
 
-// how far the cover has grown at sheet progress p; a late one keeps its mini size until it's nearly in place
-private fun coverGrowth(p: Float, growLate: Boolean): Float =
-    if (growLate) smoothstep((p - LateGrowFrom) / (1f - LateGrowFrom)) else p
+// Fluid Apple Music shared-element cover expansion curve across the full open/collapse travel
+private fun coverGrowth(p: Float, growLate: Boolean): Float {
+    val c = p.coerceIn(0f, 1f)
+    return if (growLate) {
+        smoothstep((c - LateGrowFrom) / (1f - LateGrowFrom))
+    } else {
+        val eased = smoothstep(c)
+        lerpF(c, eased, 0.72f)
+    }
+}
 
-// how far the cover's middle has travelled; a late one eases out, so it's almost there by the time it grows
-private fun coverTravel(p: Float, growLate: Boolean): Float =
-    if (growLate) 1f - (1f - p) * (1f - p) else p
+// Parabolic ease-out travel arc so the cover lifts briskly out of the Mini-Player and lands softly
+private fun coverTravel(p: Float, growLate: Boolean): Float {
+    val c = p.coerceIn(0f, 1f)
+    val inv = 1f - c
+    return if (growLate) {
+        1f - Math.pow(inv.toDouble(), 2.1).toFloat()
+    } else {
+        1f - Math.pow(inv.toDouble(), 1.75).toFloat()
+    }
+}
 
 private fun discWeight(
     progressProvider: () -> Float,
@@ -288,11 +324,12 @@ private fun MorphEndpointsPx.artRect(p: Float, hOffset: Float, lp: Float): Float
     val travel = coverTravel(p, growLate)
     val artW = lerpF(miniArtWidthPx, fullW, grow)
     val artH = lerpF(miniArtHeightPx, fullH, grow)
+    val miniX = miniArtXPx + dockShiftPx()
     // the middle travels and the size grows round it; with both on p that's the same straight line edge-to-edge always had
-    val artX = lerpF(miniArtXPx + miniArtWidthPx / 2f, fullX + fullW / 2f, travel) - artW / 2f + hOffset
+    val artX = lerpF(miniX + miniArtWidthPx / 2f, fullX + fullW / 2f, travel) - artW / 2f + hOffset
     val artY = lerpF(miniArtYPx + miniArtHeightPx / 2f, fullY + fullH / 2f, travel) - artH / 2f
     if (lp <= 0f) return floatArrayOf(artX, artY, artW, artH)
-    val lyricsX = lerpF(miniArtXPx, lyricsArtXPx, p) + hOffset
+    val lyricsX = lerpF(miniX, lyricsArtXPx, p) + hOffset
     val lyricsY = lerpF(miniArtYPx, lyricsArtYPx, p)
     val lyricsW = lerpF(miniArtWidthPx, lyricsArtSizePx, p)
     val lyricsH = lerpF(miniArtHeightPx, lyricsArtSizePx, p)
@@ -338,30 +375,53 @@ private fun Modifier.morphLayout(
     lyricsProgressProvider: () -> Float = { 0f },
 ) = this.layout { measurable, constraints ->
     val p = progressProvider()
+    val pSmooth = smoothstep(p.coerceIn(0f, 1f))
     val hOffset = horizontalOffsetProvider()
 
     val (x, y, w, h) = when (element) {
         MorphElement.ART -> endpointsPx.artRect(p, hOffset, lyricsProgressProvider())
         MorphElement.PLAY -> {
-            val playX = lerpF(endpointsPx.miniPlayXPx, endpointsPx.fullPlayXPx, p)
-            val playY = lerpF(endpointsPx.miniPlayYPx, endpointsPx.fullPlayYPx, p)
-            floatArrayOf(playX, playY, -1f, -1f)
+            val endShift = endpointsPx.dockEndShiftPx()
+            val threeSlot = endpointsPx.compactThreeSlot()
+            // When collapsed into 3 slots (Home + Music + Search), Play glides into the Skip slot for spacious text room
+            val baseMiniPlayX = lerpF(endpointsPx.miniPlayXPx, endpointsPx.miniSkipXPx, threeSlot) - endShift
+            val playCenterX = lerpF(baseMiniPlayX + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx + 18f * endpointsPx.dpPx, pSmooth)
+            val playCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, pSmooth)
+            // Generous full-height hit target (44dp normal, 56dp in 3-slot collapsed mode) so Play/Pause is effortless to tap
+            val hitW = lerpF(44f * endpointsPx.dpPx, 56f * endpointsPx.dpPx, threeSlot)
+            val hitH = endpointsPx.miniHeightPx
+            floatArrayOf(playCenterX - hitW / 2f, playCenterY - hitH / 2f, hitW, hitH)
         }
         MorphElement.SKIP -> {
-            val skipX = lerpF(endpointsPx.miniSkipXPx, endpointsPx.fullPlayXPx + 80f, p)
-            val skipY = lerpF(endpointsPx.miniSkipYPx, endpointsPx.fullPlayYPx, p)
-            floatArrayOf(skipX, skipY, -1f, -1f)
+            val endShift = endpointsPx.dockEndShiftPx()
+            val skipCenterX = lerpF(endpointsPx.miniSkipXPx - endShift + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx + 98f * endpointsPx.dpPx, pSmooth)
+            val skipCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, pSmooth)
+            val hitW = 44f * endpointsPx.dpPx
+            val hitH = endpointsPx.miniHeightPx
+            floatArrayOf(skipCenterX - hitW / 2f, skipCenterY - hitH / 2f, hitW, hitH)
         }
         MorphElement.PREVIOUS -> {
-            val previousX = lerpF(endpointsPx.miniPrevXPx, endpointsPx.fullPlayXPx - 80f, p)
-            val previousY = lerpF(endpointsPx.miniSkipYPx, endpointsPx.fullPlayYPx, p)
-            floatArrayOf(previousX, previousY, -1f, -1f)
+            val endShift = endpointsPx.dockEndShiftPx()
+            val prevCenterX = lerpF(endpointsPx.miniPrevXPx - endShift + 18f * endpointsPx.dpPx, endpointsPx.fullPlayXPx - 62f * endpointsPx.dpPx, pSmooth)
+            val prevCenterY = lerpF(endpointsPx.miniHeightPx / 2f, endpointsPx.fullPlayYPx + 18f * endpointsPx.dpPx, pSmooth)
+            val hitW = 42f * endpointsPx.dpPx
+            val hitH = endpointsPx.miniHeightPx
+            floatArrayOf(prevCenterX - hitW / 2f, prevCenterY - hitH / 2f, hitW, hitH)
         }
         MorphElement.TEXT -> {
-            val textX = lerpF(endpointsPx.miniTextXPx, endpointsPx.fullTextXPx, p) + hOffset
-            val textY = lerpF(0f, endpointsPx.fullTextYPx + endpointsPx.coverOffset(), p)
+            val shift = endpointsPx.dockShiftPx()
+            val endShift = endpointsPx.dockEndShiftPx()
+            val threeSlot = endpointsPx.compactThreeSlot()
+            val dockCollapsed = (shift > 1f).let { if (it) (shift / (66f * endpointsPx.dpPx)).coerceIn(0f, 1f) else 0f }
+            val skipBonus = (endpointsPx.miniSkipXPx - endpointsPx.miniPlayXPx) * threeSlot
+            val likeBonus = if (com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLike) {
+                (endpointsPx.miniPlayXPx - endpointsPx.miniPrevXPx) * dockCollapsed
+            } else 0f
+            val textX = lerpF(endpointsPx.miniTextXPx + shift, endpointsPx.fullTextXPx, pSmooth) + hOffset
+            val textY = lerpF(0f, endpointsPx.fullTextYPx + endpointsPx.coverOffset(), pSmooth)
             // fixed width during the 0..0.5 fade-out avoids per-frame text relayout and 15+ unique-size offscreen render targets
-            floatArrayOf(textX, textY, endpointsPx.miniTextWidthPx, endpointsPx.miniHeightPx)
+            val miniWidth = (endpointsPx.miniTextWidthPx - shift - endShift + skipBonus + likeBonus).coerceAtLeast(48f)
+            floatArrayOf(textX, textY, miniWidth, endpointsPx.miniHeightPx)
         }
         MorphElement.BACKDROP -> {
 
@@ -432,6 +492,7 @@ fun MorphingCover(
     ambient: AmbientColors? = null,
     // the new flagship's cover frosts into the backdrop by itself, so nothing is mirrored under it
     frostedCover: Boolean = false,
+    controlsHiddenProvider: () -> Float = { 0f },
 ) {
     val playerConnection = LocalPlayerConnection.current
     val density = LocalDensity.current
@@ -477,7 +538,7 @@ fun MorphingCover(
     val mirrorsOff = ambientBackdrop && !frostedCover
     val feedsAmbient = ambient != null && !alternateStyle
     if (feedsAmbient && ambient != null) {
-        FollowPicture(ambient, trackInfo.thumbnailUrl)
+        FollowPicture(ambient, trackInfo.thumbnailUrl, trackId = trackInfo.mediaId)
         LaunchedEffect(isVideoActive) { if (!isVideoActive) ambient.endLive() }
     }
     val currentOnVideoShowing by androidx.compose.runtime.rememberUpdatedState(onVideoShowingChange)
@@ -486,18 +547,43 @@ fun MorphingCover(
     val pillFrame = com.mochyy.mochymusic.ui.component.LocalMiniPillFrame.current
     // the wide bar's pill shrinks on a short screen, and the mini player's cover and buttons with it
     val miniScale = pillFrame.height / com.mochyy.mochymusic.constants.MiniPlayerHeight
-    val targetMiniArtWidth = if (isVideoActive) (48.dp * miniScale * 16f / 9f) else 48.dp * miniScale
-    val animatedMiniArtWidth by animateDpAsState(
-        targetValue = targetMiniArtWidth,
-        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
-        label = "miniArtWidth"
-    )
+    // Always keep the Mini-Player thumbnail a compact 44dp circle (even on video tracks) so text never gets squeezed
+    val miniArtSquare = 44.dp * miniScale
 
-    val endpoints = remember(maxWidth, maxHeight, statusBarTop, coverStyle, animatedMiniArtWidth, pillFrame) {
+    val miniShowLike = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLike
+    val miniSpinCover = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniSpinCover
+
+    // Smoothly rotates the circular Mini-Player cover like a tiny record while playing, collapsed, and STARTED
+    val miniSpinAngle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val currentProgressProvider by androidx.compose.runtime.rememberUpdatedState(progressProvider)
+    val spinLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(isPlaying, miniSpinCover, isVideoActive, spinLifecycle) {
+        if (!isPlaying || !miniSpinCover || isVideoActive) return@LaunchedEffect
+        spinLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            androidx.compose.runtime.snapshotFlow { currentProgressProvider() < 0.08f }
+                .collectLatest { collapsed ->
+                    if (!collapsed) return@collectLatest
+                    var lastNs = 0L
+                    while (currentProgressProvider() < 0.08f) {
+                        androidx.compose.runtime.withFrameNanos { now ->
+                            if (lastNs != 0L) {
+                                val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                                miniSpinAngle.floatValue = (miniSpinAngle.floatValue + dtSec * 32f) % 360f
+                            }
+                            lastNs = now
+                        }
+                        // Sleep ~30ms between ticks so 120Hz displays aren't woken 4x per spin step
+                        kotlinx.coroutines.delay(30L)
+                    }
+                }
+        }
+    }
+
+    val endpoints = remember(maxWidth, maxHeight, statusBarTop, coverStyle, miniArtSquare, pillFrame, miniShowLike) {
         val miniHeight = pillFrame.height
-        val miniArtWidth = animatedMiniArtWidth
-        val miniArtHeight = 48.dp * miniScale
-        // 8dp in from the pill's edge like its top and bottom, so the cover lines up with the nav bar's frist tab highlight
+        val miniArtWidth = miniArtSquare
+        val miniArtHeight = miniArtSquare
+        // 8dp concentric inset around the 44dp circular cover inside the 60dp pill (radius 30dp = 22dp + 8dp)
         val miniArtX = pillFrame.start + 8.dp
         val miniArtY = (miniHeight - miniArtHeight) / 2
 
@@ -509,9 +595,9 @@ fun MorphingCover(
         val miniPlayY = (miniHeight - miniPlaySize) / 2
         val miniPrevX = miniPlayX - 8.dp - miniSkipSize
 
-        val miniTextX = miniArtX + miniArtWidth + 12.dp
-        val firstButtonX = if (pillFrame.withPrevious) miniPrevX else miniPlayX
-        val miniTextWidth = (firstButtonX - 10.dp - miniTextX).coerceAtLeast(0.dp)
+        val miniTextX = miniArtX + miniArtWidth + 10.dp
+        val firstButtonX = if (pillFrame.withPrevious || miniShowLike) miniPrevX else miniPlayX
+        val miniTextWidth = (firstButtonX - 8.dp - miniTextX).coerceAtLeast(0.dp)
 
         val artBox = coverArtBox(coverStyle, maxWidth, maxHeight, statusBarTop)
 
@@ -547,7 +633,10 @@ fun MorphingCover(
     }
 
     val currentCoverOffset by androidx.compose.runtime.rememberUpdatedState(coverOffsetProvider)
-    val endpointsPx = remember(endpoints, density) {
+    val dockCollapse = com.mochyy.mochymusic.ui.component.LocalDockCollapseProgress.current
+    val showCollapsedSearch = com.mochyy.mochymusic.ui.component.LocalDockCollapsedSearchEnabled.current
+    val dockOrbClearancePx = with(density) { com.mochyy.mochymusic.ui.component.DockOrbClearance.toPx() }
+    val endpointsPx = remember(endpoints, density, pillFrame, dockCollapse, showCollapsedSearch, dockOrbClearancePx) {
         with(density) {
             MorphEndpointsPx(
                 miniArtWidthPx = endpoints.miniArtWidth.toPx(),
@@ -581,6 +670,9 @@ fun MorphingCover(
                 statusTopPx = statusBarTop.toPx(),
                 dpPx = density.density,
                 coverOffset = { currentCoverOffset() },
+                dockShiftPx = { if (pillFrame.merged) 0f else dockOrbClearancePx * com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) },
+                dockEndShiftPx = { if (pillFrame.merged || !showCollapsedSearch) 0f else dockOrbClearancePx * com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) },
+                compactThreeSlot = { if (pillFrame.merged || !showCollapsedSearch) 0f else com.mochyy.mochymusic.ui.component.miniPlayerInsetCollapseT(dockCollapse().coerceIn(0f, 1f)) },
             )
         }
     }
@@ -680,13 +772,24 @@ fun MorphingCover(
     // the mini player's press tilt is the sheet's own now, so it tilts the pill's outline with what's in it and eases out into the open
     Box(
         modifier = modifier
-            .glassRoot(glassState, isActive = { !alternateStyle && progressProvider() > 0.001f && (!editMode || glassActiveInEdit()) })
+            // Only record glassRoot when player is opening/open so collapsed Mini-Player animations
+            // draw directly to the screen at native 60/120Hz without stale offscreen RenderNode caching
+            .glassRoot(glassState, isActive = { !alternateStyle && progressProvider() > 0.02f && (!editMode || glassActiveInEdit()) })
     ) {
 
         SheetPillGlass(
             progressProvider = progressProvider,
             endpointsPx = endpointsPx,
             pureBlack = pureBlack,
+        )
+
+        MiniM3TonalWave(
+            progressProvider = progressProvider,
+            dockShiftPx = endpointsPx.dockShiftPx,
+            dockEndShiftPx = endpointsPx.dockEndShiftPx,
+            fullWidthPx = endpointsPx.fullWidthPx,
+            pillFrame = pillFrame,
+            isPlaying = isPlaying,
         )
 
         // a look's own mini player draws in the pill in place of mochy's words and buttons; the cover stays mochy's, so it still grows into the player
@@ -701,19 +804,22 @@ fun MorphingCover(
         }
 
         val isEdgeToEdge = coverStyle == PlayerCoverStyle.EDGE_TO_EDGE
-        // a record player stays put when paused: the record stops, the arm says where it is
+        // a record player stays put when paused: the record stops, the arm stays where it is
+        // standard full-player album art bounces 1.0f (playing) <-> 0.88f (paused) with ArtworkBounceSpring
         val targetPauseScale = when {
             coverStyle == PlayerCoverStyle.TURNTABLE -> 1.0f
-            isPlaying -> if (isEdgeToEdge) 1.05f else 1.0f
-            else -> if (isEdgeToEdge) 1.0f else 0.94f
+            isPlaying -> if (isEdgeToEdge) 1.05f else com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale
+            else -> if (isEdgeToEdge) 1.0f else com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale
         }
-        val animatedPauseScale by animateFloatAsState(
+        val animatedPauseScaleState = animateFloatAsState(
             targetValue = targetPauseScale,
-            animationSpec = tween(400, easing = FastOutSlowInEasing),
+            animationSpec = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.floatSpec(
+                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkBounceSpring,
+            ),
             label = "pauseScale"
         )
         // the moving cover's blurred copy and mirror are drawn behind it zoomed the same, so they meet the sharp one exactly
-        val coverMagnify = remember { { animatedPauseScale } }
+        val coverMagnify = remember(animatedPauseScaleState) { { animatedPauseScaleState.value } }
 
         SheetBackdrop(
             progressProvider = progressProvider,
@@ -767,7 +873,7 @@ fun MorphingCover(
                 animationSpec = tween(650, easing = FastOutSlowInEasing),
                 label = "reflectionKept",
             )
-            val magnify = remember { { animatedPauseScale } }
+            val magnify = remember(animatedPauseScaleState) { { animatedPauseScaleState.value } }
             Box(
                 modifier = Modifier.reflectionLayout(
                     progressProvider = progressProvider,
@@ -826,10 +932,32 @@ fun MorphingCover(
                     .then(studioArtModifier)
                     .graphicsLayer {
                         val p = progressProvider()
-                        if (alternateStyle) alpha = (1f - p / 0.4f).coerceIn(0f, 1f)
+                        val lp = lyricsProgressProvider()
+                        val hidden = controlsHiddenProvider() * lp
+                        if (alternateStyle) {
+                            alpha = (1f - p / 0.4f).coerceIn(0f, 1f)
+                        } else if (hidden > 0.001f) {
+                            alpha = (1f - hidden).coerceIn(0f, 1f)
+                            translationY = -18.dp.toPx() * hidden
+                        }
 
-                        scaleX = animatedPauseScale
-                        scaleY = animatedPauseScale
+                        val pauseScale = lerpF(1f, animatedPauseScaleState.value, p)
+                        scaleX = pauseScale
+                        scaleY = pauseScale
+                        if (!isDiscStyle && !isEdgeToEdge && !alternateStyle && p > 0.05f) {
+                            val liftT = ((animatedPauseScaleState.value - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale) /
+                                (com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPlayingScale - com.mochyy.mochymusic.ui.utils.MochyMotionTokens.ArtworkPausedScale))
+                                .coerceIn(0f, 1.2f)
+                            shadowElevation = (14.dp + 24.dp * liftT).toPx() * p
+                            ambientShadowColor = Color.Black.copy(alpha = 0.58f)
+                            spotShadowColor = Color.Black.copy(alpha = 0.72f)
+                        }
+                        val spinWeight = if (miniSpinCover && !isVideoActive) (1f - p / 0.14f).coerceIn(0f, 1f) else 0f
+                        if (spinWeight > 0.001f) {
+                            val rawAngle = miniSpinAngle.floatValue
+                            val normAngle = if (rawAngle > 180f) rawAngle - 360f else rawAngle
+                            rotationZ = normAngle * spinWeight
+                        }
                         // a colour filter on a resizing layer allocates a unique exact-size offscreen fbo every frame of the spring, so apply it here only when settled and fold it into coverMorphFade's bucketed saveLayer while flying
                         val settled = p <= 0.001f || p >= 0.999f
                         val clipped = !isDiscStyle ||
@@ -850,10 +978,33 @@ fun MorphingCover(
                         } else {
                             0.dp
                         }
-                        // the corners round with the size, so a cover still travelling small keeps its thumbnail corners
-                        val base = lerp(ThumbnailCornerRadius, expandedRadius, coverGrowth(p, endpointsPx.growLate))
+                        // Super-round circular thumbnail concentric with the full-pill Mini-Player capsule (22dp radius + 8dp inset = 30dp)
+                        val miniThumbRadius = maxOf(ThumbnailCornerRadius, 22.dp)
+                        val base = lerp(miniThumbRadius, expandedRadius, coverGrowth(p, endpointsPx.growLate))
                         artShape.radius = lerp(base, LyricsHeaderCornerRadius, lyricsProgressProvider())
                         shape = artShape
+                    }
+                    .drawWithCache {
+                        val strokePx = 1.dp.toPx()
+                        val half = strokePx / 2f
+                        val rimStroke = Stroke(strokePx)
+                        onDrawWithContent {
+                            drawContent()
+                            if (coverStyle == PlayerCoverStyle.SQUARED && !isDiscStyle && !isEdgeToEdge && !alternateStyle) {
+                                val rimAlpha = (progressProvider() * (1f - lyricsProgressProvider())).coerceIn(0f, 1f)
+                                if (rimAlpha > 0.05f) {
+                                    val r = (artShape.radius.toPx() - half).coerceAtLeast(0f)
+                                    drawRoundRect(
+                                        brush = ExpandedCoverRimBrush,
+                                        topLeft = Offset(half, half),
+                                        size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+                                        cornerRadius = CornerRadius(r, r),
+                                        style = rimStroke,
+                                        alpha = rimAlpha,
+                                    )
+                                }
+                            }
+                        }
                     }
                     .pointerInput(Unit) {
                         val velocityTracker = VelocityTracker()
@@ -1160,83 +1311,120 @@ fun MorphingCover(
                 progressProvider = progressProvider,
                 horizontalOffsetProvider = horizontalOffsetProvider,
                 endpointsPx = endpointsPx,
+                dockCollapse = dockCollapse,
             )
 
+            MiniWavyProgressBar(
+                progressProvider = progressProvider,
+                pillFrame = pillFrame,
+                isPlaying = isPlaying,
+            )
+
+            val showPlaySlot by remember(progressProvider) { derivedStateOf { progressProvider() < 0.5f } }
+
             if (pillFrame.withPrevious) {
-                MiniPreviousButton(progressProvider = progressProvider, endpointsPx = endpointsPx, size = miniPlaySize)
+                if (showPlaySlot) {
+                    MiniPreviousButton(progressProvider = progressProvider, endpointsPx = endpointsPx, size = miniPlaySize)
+                }
+            } else if (miniShowLike) {
+                val showLikeSlot by remember(progressProvider, dockCollapse) {
+                    derivedStateOf { progressProvider() < 0.45f && dockCollapse() < 0.45f }
+                }
+                if (showLikeSlot) {
+                    MiniLikeButton(
+                        progressProvider = progressProvider,
+                        endpointsPx = endpointsPx,
+                        size = miniPlaySize,
+                        dockCollapse = dockCollapse,
+                    )
+                }
             }
 
-            Box(
-                modifier = Modifier
-                    .morphLayout(
-                        progressProvider = progressProvider,
-                        horizontalOffsetProvider = { 0f },
-                        endpointsPx = endpointsPx,
-                        element = MorphElement.PLAY,
-                    )
-                    .requiredSize(miniPlaySize)
-                    .graphicsLayer {
-                        val p = progressProvider()
-                        val playScale = 1f + (p * 1.0f)
-                        scaleX = playScale
-                        scaleY = playScale
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                        alpha = (1f - (p / 0.5f)).coerceIn(0f, 1f)
-                    }
-            ) {
-                MiniPlayerButton(onClick = { playerConnection?.togglePlayPause() }) {
-                    val tint = MaterialTheme.colorScheme.onSurface
-                    // replay pops in for a finished song; play and pause swap with the flagship's squash
-                    AnimatedContent(
-                        targetState = playbackState == Player.STATE_ENDED,
-                        transitionSpec = { MiniIconSwap },
-                        contentAlignment = Alignment.Center,
-                        label = "miniPlayerIcon",
-                    ) { ended ->
-                        if (ended) {
-                            Icon(painter = painterResource(R.drawable.replay), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-                        } else {
-                            AnimatedPlayGlyph(playing = isPlaying, color = tint, height = MiniPlayHeight)
+            // Skip button is ONLY composed when NOT hidden in 3-slot collapsed mode, so it NEVER overlaps or steals taps from Play/Pause
+            val showSkipSlot by remember(progressProvider, endpointsPx) {
+                derivedStateOf { progressProvider() < 0.48f && endpointsPx.compactThreeSlot() < 0.45f }
+            }
+            if (showSkipSlot) {
+                Box(
+                    modifier = Modifier
+                        .morphLayout(
+                            progressProvider = progressProvider,
+                            horizontalOffsetProvider = { 0f },
+                            endpointsPx = endpointsPx,
+                            element = MorphElement.SKIP,
+                        )
+                        .graphicsLayer {
+                            val p = progressProvider()
+                            val hideForThreeSlot = (1f - endpointsPx.compactThreeSlot() * 2.2f).coerceIn(0f, 1f)
+                            val playScale = (1f + (p * 1.0f)) * (0.7f + 0.3f * hideForThreeSlot)
+                            scaleX = playScale
+                            scaleY = playScale
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            alpha = (1f - (p / 0.5f)).coerceIn(0f, 1f) * hideForThreeSlot
                         }
+                ) {
+                    val skipScope = rememberCoroutineScope()
+                    val skipCycle = remember { SkipCycleState() }
+                    MiniPlayerButton(
+                        onClick = {
+                            skipScope.launch { skipCycle.step() }
+                            playerConnection?.let { connection ->
+                                // through the same skip as every other button (its fade, the cast), with the row gliding first so the song change can't make it stutter
+                                val row = currentCarousel
+                                if (row == null) {
+                                    connection.seekToNext()
+                                } else {
+                                    row.skipToNext(connection.player, connection.service.transport.skipDelayMs()) { connection.seekToNext() }
+                                }
+                            }
+                        },
+                    ) {
+                        AnimatedSkipGlyph(cycle = skipCycle, backwards = false, color = MaterialTheme.colorScheme.onSurface, width = MiniSkipWidth)
                     }
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .morphLayout(
-                        progressProvider = progressProvider,
-                        horizontalOffsetProvider = { 0f },
-                        endpointsPx = endpointsPx,
-                        element = MorphElement.SKIP,
-                    )
-                    .requiredSize(miniPlaySize)
-                    .graphicsLayer {
-                        val p = progressProvider()
-                        val playScale = 1f + (p * 1.0f)
-                        scaleX = playScale
-                        scaleY = playScale
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                        alpha = (1f - (p / 0.5f)).coerceIn(0f, 1f)
-                    }
-            ) {
-                val skipScope = rememberCoroutineScope()
-                val skipCycle = remember { SkipCycleState() }
-                MiniPlayerButton(
-                    onClick = {
-                        skipScope.launch { skipCycle.step() }
-                        playerConnection?.let { connection ->
-                            // through the same skip as every other button (its fade, the cast), with the row gliding first so the song change can't make it stutter
-                            val row = currentCarousel
-                            if (row == null) {
-                                connection.seekToNext()
-                            } else {
-                                row.skipToNext(connection.player, connection.service.transport.skipDelayMs()) { connection.seekToNext() }
+            // Play/Pause button placed LAST on highest zIndex with generous full-capsule-height touch hitbox
+            if (showPlaySlot) {
+                Box(
+                    modifier = Modifier
+                        .zIndex(5f)
+                        .morphLayout(
+                            progressProvider = progressProvider,
+                            horizontalOffsetProvider = { 0f },
+                            endpointsPx = endpointsPx,
+                            element = MorphElement.PLAY,
+                        )
+                        .graphicsLayer {
+                            val p = progressProvider()
+                            val playScale = 1f + (p * 1.0f)
+                            scaleX = playScale
+                            scaleY = playScale
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            alpha = (1f - (p / 0.5f)).coerceIn(0f, 1f)
+                        }
+                ) {
+                    MiniPlayerButton(onClick = { playerConnection?.togglePlayPause() }) {
+                        val tint = MaterialTheme.colorScheme.onSurface
+                        // Play <-> Pause <-> Replay morph smoothly via AnimatedContent + spring scale
+                        val iconMode = when {
+                            playbackState == Player.STATE_ENDED -> 2
+                            isPlaying -> 1
+                            else -> 0
+                        }
+                        AnimatedContent(
+                            targetState = iconMode,
+                            transitionSpec = { MiniIconSwap },
+                            contentAlignment = Alignment.Center,
+                            label = "miniPlayerIcon",
+                        ) { mode ->
+                            when (mode) {
+                                2 -> Icon(painter = painterResource(R.drawable.replay), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                                1 -> AnimatedPlayGlyph(playing = true, color = tint, height = MiniPlayHeight)
+                                else -> AnimatedPlayGlyph(playing = false, color = tint, height = MiniPlayHeight)
                             }
                         }
-                    },
-                ) {
-                    AnimatedSkipGlyph(cycle = skipCycle, backwards = false, color = MaterialTheme.colorScheme.onSurface, width = MiniSkipWidth)
+                    }
                 }
             }
         }
@@ -1257,7 +1445,6 @@ private fun MiniPreviousButton(progressProvider: () -> Float, endpointsPx: Morph
                 endpointsPx = endpointsPx,
                 element = MorphElement.PREVIOUS,
             )
-            .requiredSize(size)
             .graphicsLayer {
                 val p = progressProvider()
                 val scale = 1f + p
@@ -1280,8 +1467,8 @@ private fun MiniPreviousButton(progressProvider: () -> Float, endpointsPx: Morph
 // the round highlight behind a pressed mini player button, the nav bar's highlight colour 4dp past the 36dp button so it sits 8dp in from the pill's end like the cover
 private val MiniButtonHighlight = RoundedHighlight(
     cornerRadius = 22.dp,
-    spillX = 4.dp,
-    spillY = 4.dp,
+    spillX = 2.dp,
+    spillY = 0.dp,
     color = ChromeHighlightColor,
 )
 
@@ -1289,17 +1476,18 @@ private val MiniButtonHighlight = RoundedHighlight(
 private val MiniPlayHeight = 19.dp
 private val MiniSkipWidth = 19.dp
 
-/** Play turning into pause (and back) pops the new icon in from small as the old one shrinks away. */
-private val MiniIconSwap = (fadeIn(tween(160)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.6f)) togetherWith
-    (fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.6f))
+/** Play turning into pause (and back) morphs smoothly with a spring pop. */
+private val MiniIconSwap = (fadeIn(tween(150)) + scaleIn(spring(dampingRatio = 0.68f, stiffness = 500f), initialScale = 0.55f)) togetherWith
+    (fadeOut(tween(110)) + scaleOut(tween(140), targetScale = 0.55f))
 
-// one of the mini player's buttons: a round highlight comes up under the finger and the button squishes with it
+// one of the mini player's buttons: generous hit target, tactile haptic feedback & round highlight on tap
 @Composable
 private fun MiniPlayerButton(
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1307,7 +1495,10 @@ private fun MiniPlayerButton(
             .clickable(
                 interactionSource = interactionSource,
                 indication = MiniButtonHighlight,
-                onClick = onClick,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -1323,9 +1514,11 @@ private fun MiniSongInfo(
     progressProvider: () -> Float,
     horizontalOffsetProvider: () -> Float,
     endpointsPx: MorphEndpointsPx,
+    dockCollapse: () -> Float,
 ) {
     // the mini player's title is fully faded by halfway open, yet it was still measured at a new width and drawn through an offscreen fade layer every frame
-    val miniTextShown by remember { derivedStateOf { progressProvider() < 0.5f } }
+    val miniTextShown by remember(progressProvider) { derivedStateOf { progressProvider() < 0.5f } }
+    val isCompactDock by remember(dockCollapse) { derivedStateOf { dockCollapse() > 0.35f } }
     if (miniTextShown) Box(
         modifier = Modifier
             .morphLayout(
@@ -1343,7 +1536,7 @@ private fun MiniSongInfo(
 
                 val fade = Brush.horizontalGradient(
                     0f to Color.Black,
-                    0.82f to Color.Black,
+                    0.85f to Color.Black,
                     1f to Color.Transparent,
                 )
                 onDrawWithContent {
@@ -1355,11 +1548,25 @@ private fun MiniSongInfo(
     ) {
         // the leaving and arriving songs' lines ride the row with the cover
         if (carousel == null) {
-            MiniSongLines(trackInfo.title, trackInfo.artist, trackInfo.album, Modifier)
+            MiniSongLines(
+                title = trackInfo.title,
+                artist = trackInfo.artist,
+                album = trackInfo.album,
+                modifier = Modifier,
+                isActiveSlot = true,
+                isCompact = isCompactDock,
+            )
         } else {
             for (slot in rememberTextSlots(carousel)) {
                 key(slot.uid) {
-                    MiniSongLines(slot.title, slot.artist, slot.album, Modifier.carouselText(carousel, slot))
+                    MiniSongLines(
+                        title = slot.title,
+                        artist = slot.artist,
+                        album = slot.album,
+                        modifier = Modifier.carouselText(carousel, slot),
+                        isActiveSlot = slot.step == carousel.step,
+                        isCompact = isCompactDock,
+                    )
                 }
             }
         }
@@ -1367,33 +1574,168 @@ private fun MiniSongInfo(
 }
 
 @Composable
-private fun MiniSongLines(title: String, artist: String, album: String, modifier: Modifier) {
+private fun MiniLikeButton(
+    progressProvider: () -> Float,
+    endpointsPx: MorphEndpointsPx,
+    size: Dp,
+    dockCollapse: () -> Float,
+) {
+    val playerConnection = LocalPlayerConnection.current ?: return
+    val currentSong by playerConnection.currentSong.collectAsState(initial = null)
+    val isLiked = currentSong?.song?.liked == true
+    val heartScale by animateFloatAsState(
+        targetValue = if (isLiked) 1.08f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 420f),
+        label = "miniLikeBounce",
+    )
+    Box(
+        modifier = Modifier
+            .morphLayout(
+                progressProvider = progressProvider,
+                horizontalOffsetProvider = { 0f },
+                endpointsPx = endpointsPx,
+                element = MorphElement.PREVIOUS,
+            )
+            .graphicsLayer {
+                val p = progressProvider()
+                val collapseHide = (1f - dockCollapse().coerceIn(0f, 1f) * 2.4f).coerceIn(0f, 1f)
+                val s = (1f + p * 0.6f) * (0.72f + 0.28f * collapseHide) * heartScale
+                scaleX = s
+                scaleY = s
+                alpha = (1f - (p / 0.45f)).coerceIn(0f, 1f) * collapseHide
+            }
+    ) {
+        MiniPlayerButton(
+            onClick = {
+                if (dockCollapse() < 0.4f) playerConnection.service.toggleLike()
+            },
+        ) {
+            Icon(
+                painter = painterResource(if (isLiked) R.drawable.favorite else R.drawable.favorite_border),
+                contentDescription = "Yêu thích",
+                tint = if (isLiked) com.mochyy.mochymusic.ui.component.AppleMusicAccent else Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniSongLines(
+    title: String,
+    artist: String,
+    album: String,
+    modifier: Modifier,
+    isActiveSlot: Boolean = true,
+    isCompact: Boolean = false,
+) {
+    val showVisualizer = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowVisualizer
+    val showLyrics = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowLyrics
+    val showProgress = com.mochyy.mochymusic.ui.component.UiCustomTheme.miniShowProgress
+    // Only the active expanded slot subscribes to playback state & animates waveform entry
+    val showLiveWave = isActiveSlot && !isCompact && (
+        showVisualizer || LocalPlayerConnection.current?.isEffectivelyPlaying?.collectAsState()?.value == true
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .wrapContentHeight(Alignment.CenterVertically),
+            .wrapContentHeight(Alignment.CenterVertically)
+            .padding(bottom = if (showProgress) 5.dp else 0.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            softWrap = false,
-        )
-        val subtitle = listOf(artist, album)
-            .filter { it.isNotBlank() }
-            .joinToString(" — ")
-        if (subtitle.isNotBlank()) {
+        androidx.compose.foundation.layout.Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isActiveSlot && !isCompact) {
+                        Modifier.animateContentSize(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
+        ) {
+            if (showLiveWave) {
+                MiniWaveEqualizerBars()
+            }
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
                 maxLines = 1,
                 softWrap = false,
             )
         }
+        val subtitle = listOf(artist, album)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+        if (isActiveSlot && showLyrics) {
+            MiniLiveLyricsSubtitle(fallbackSubtitle = subtitle)
+        } else if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** Shows the currently sung synced lyric line on the Mini-Player subtitle, smoothly falling back to Artist · Album. */
+@Composable
+private fun MiniLiveLyricsSubtitle(fallbackSubtitle: String) {
+    val playerConnection = LocalPlayerConnection.current
+    val lyricsEntity = playerConnection?.currentLyrics?.collectAsState(initial = null)?.value
+    // Keep progress & offset as State holders and derive the active line via binary search so
+    // 15 Hz position ticks only recompose when the sung lyric line actually changes (~every 3–5 s).
+    val progressState = playerConnection?.uiState?.progressState?.collectAsState()
+    val lyricsOffsetState = playerConnection?.lyricsOffsetMs?.collectAsState()
+    val isPlaying = playerConnection?.isEffectivelyPlaying?.collectAsState()?.value == true
+    val raw = lyricsEntity?.lyrics
+    val parsedLines = remember(raw) {
+        if (raw.isNullOrBlank() || raw == com.mochyy.mochymusic.db.entities.LyricsEntity.LYRICS_NOT_FOUND) {
+            emptyList()
+        } else {
+            runCatching { com.mochyy.mochymusic.lyrics.LyricsUtils.parseLyricsCached(raw) }.getOrDefault(emptyList())
+        }
+    }
+    val activeLyric by remember(parsedLines, isPlaying, progressState, lyricsOffsetState) {
+        derivedStateOf {
+            if (!isPlaying || parsedLines.size < 2) return@derivedStateOf null
+            val posMs = (progressState?.value?.position ?: 0L) + (lyricsOffsetState?.value?.toLong() ?: 0L)
+            var lo = 0
+            var hi = parsedLines.lastIndex
+            var idx = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (parsedLines[mid].time <= posMs) {
+                    idx = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            if (idx >= 0) parsedLines[idx].text.trim().takeIf { it.isNotEmpty() } else null
+        }
+    }
+
+    val shownText = activeLyric ?: fallbackSubtitle
+    if (shownText.isNotBlank()) {
+        val isLyric = activeLyric != null
+        Text(
+            text = if (isLyric) "♪ $shownText" else shownText,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (isLyric) FontWeight.Medium else FontWeight.Normal,
+            color = if (isLyric) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.65f),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -1826,8 +2168,12 @@ private fun Modifier.sheetShapeLayout(
 ) = this.layout { measurable, constraints ->
     val p = progressProvider()
     val expanding = p > 0.001f
-    val left = if (expanding) 0 else kotlin.math.floor(startPx).toInt()
-    val right = if (expanding) kotlin.math.ceil(endpointsPx.fullWidthPx).toInt() else kotlin.math.ceil(endpointsPx.fullWidthPx - endPx).toInt()
+    val left = if (expanding) 0 else kotlin.math.floor(startPx + endpointsPx.dockShiftPx()).toInt()
+    val right = if (expanding) {
+        kotlin.math.ceil(endpointsPx.fullWidthPx).toInt()
+    } else {
+        kotlin.math.ceil(endpointsPx.fullWidthPx - endPx - endpointsPx.dockEndShiftPx()).toInt()
+    }
     val height = if (expanding) {
         kotlin.math.ceil(lerpF(endpointsPx.miniHeightPx, endpointsPx.fullHeightPx, PillGlassUnmountAbove)).toInt()
     } else {
@@ -1870,14 +2216,32 @@ private fun SheetPillGlass(
     val density = LocalDensity.current
     val startPx = with(density) { pillFrame.start.toPx() }
     val endPx = with(density) { pillFrame.end.toPx() }
+    // ColorOS 17 Live Alert horizontal spring pulse driven without recomposing SheetPillGlass/FrostedChromeGlass
+    val playerConnection = LocalPlayerConnection.current
+    val livePulse = remember { Animatable(1f) }
+    LaunchedEffect(playerConnection) {
+        val conn = playerConnection ?: return@LaunchedEffect
+        conn.isEffectivelyPlaying.drop(1).collectLatest { playing ->
+            if (com.mochyy.mochymusic.ui.utils.AppMotion.isReducedMotion) return@collectLatest
+            if (progressProvider() > 0.35f) return@collectLatest
+            livePulse.animateTo(if (playing) 1.028f else 0.978f, tween(90, easing = com.mochyy.mochymusic.ui.utils.MochyMotionTokens.EaseOut))
+            livePulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
+        }
+    }
     // the same frosted glass as the nav bar; the sheet's clip trims the margin it blurs past its edges
     Box(
         modifier = Modifier
             .sheetShapeLayout(progressProvider, endpointsPx, startPx, endPx)
-            .then(
-                if (merged) Modifier.graphicsLayer { alpha = smoothstep(progressProvider() / MergedGlassInBy) }
-                else Modifier
-            ),
+            .graphicsLayer {
+                val p = progressProvider()
+                val morphWeight = (1f - p * 3f).coerceIn(0f, 1f)
+                val sx = 1f + (livePulse.value - 1f) * morphWeight
+                if (sx != 1f) {
+                    scaleX = sx
+                    scaleY = 1f + (livePulse.value - 1f) * 0.45f * morphWeight
+                }
+                if (merged) alpha = smoothstep(p / MergedGlassInBy)
+            },
     ) {
         FrostedChromeGlass(
             state = glassState,
