@@ -734,6 +734,7 @@ class MainActivity : ComponentActivity() {
                     .lookScreen()
                     .background(lookPaper ?: if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface)
             ) {
+                val rootMaxWidth = maxWidth
                 val glassState = remember { GlassState().also { rootGlassState = it } }
                 val hideAppChrome = remember { mutableStateOf(false) }
                 val detailAccentColor = remember { mutableStateOf<Color?>(null) }
@@ -841,8 +842,8 @@ class MainActivity : ComponentActivity() {
                             ?.arguments?.let { "${it.getString("id")}/${it.getString("page")}" }
                     }
                 }
-                // a phone on its side or a tablet: the mini player and the tabs share one pill along the bottom
-                val wideBar = if (isWideLayout()) {
+                // a phone on its side or a tablet: the mini player and the tabs share one pill along the bottom; check actual maxWidth too so a mid-rotation frame never feeds portrait width into the wide bar
+                val wideBar = if (isWideLayout() && maxWidth >= 600.dp) {
                     com.mochyy.mochymusic.ui.component.rememberWideBar(maxWidth, maxHeight, navigationItems.size)
                 } else null
                 val miniPill = wideBar?.miniFrame ?: com.mochyy.mochymusic.ui.component.PhoneMiniPill
@@ -1280,7 +1281,11 @@ class MainActivity : ComponentActivity() {
 
                                 val navBarTotalHeight = bottomInset + navRowHeight
 
-                                if (currentRoute != "wrapped" && currentRoute != "update") {
+                                // full-screen canvas and standalone flows hide the bottom nav bar and miniplayer
+                                val hideBottomChrome = currentRoute == "wrapped" ||
+                                    currentRoute == "update" ||
+                                    currentRoute?.startsWith(com.mochyy.mochymusic.ui.screens.settings.appmanager.AppManagerRoute) == true
+                                if (!hideBottomChrome) {
 
                                     Box {
 
@@ -1496,7 +1501,7 @@ class MainActivity : ComponentActivity() {
                                         com.mochyy.mochymusic.ui.screens.settings.modules.LocalModuleNavController provides navController,
                                     ) {
                                     // the settings list stays at the left of a wide screen while its pages open beside it
-                                    val settingsPane = isWideLayout() &&
+                                    val settingsPane = isWideLayout() && rootMaxWidth >= 600.dp &&
                                         com.mochyy.mochymusic.ui.screens.settings.showsSettingsPane(backStack, currentRoute)
                                     val (disableBlur) = rememberPreference(com.mochyy.mochymusic.constants.DisableBlurKey, defaultValue = false)
                                     val rootGlassActive = remember(disableBlur, launchIntro, hideAppChrome, appContentObscured) {
@@ -1531,6 +1536,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     // on its side the search field and its history stay at the left while the categories or results change beside it
                                     if (com.mochyy.mochymusic.ui.utils.isLandscapeLayout() &&
+                                        rootMaxWidth >= 600.dp &&
                                         com.mochyy.mochymusic.ui.screens.search.showsSearchPane(currentRoute)
                                     ) {
                                         com.mochyy.mochymusic.ui.screens.search.SearchSidePane(
@@ -1648,7 +1654,7 @@ class MainActivity : ComponentActivity() {
                                 com.mochyy.mochymusic.ui.screens.devices.ControllingPill(
                                     Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(start = miniPill.start)
+                                        .padding(start = miniPill.start.coerceAtLeast(0.dp))
                                         .offset { androidx.compose.ui.unit.IntOffset(0, -steerPillLift.value.roundToPx()) },
                                 )
                             }
@@ -2198,9 +2204,9 @@ val LocalDetailAccentColor = staticCompositionLocalOf<androidx.compose.runtime.M
 // how far open the player is when its status bar starts sliding away
 private const val StatusBarLeavesAt = 0.82f
 
-// with the status bar hidden android 9 to 14 paints a notched phone's camera strip black unless the window may draw there
+// with the status bar hidden android 9 to 14 paints a notched phone's camera strip black unless the window may draw there; android 15+ enforces ALWAYS for edge-to-edge and rejects SHORT_EDGES/DEFAULT
 private fun android.view.Window.drawUnderCutout(on: Boolean) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) return
     val mode = if (on) {
         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     } else {

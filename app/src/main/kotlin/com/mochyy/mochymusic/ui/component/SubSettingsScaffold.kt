@@ -297,11 +297,11 @@ fun SubSettingsScaffold(
                     .layout { measurable, constraints ->
                         // the page's own width, not the screen's: beside the settings list the screen-wide pill spilt over the list and the icon slot sat off the page
                         val pageWidth = constraints.maxWidth.toDp()
-                        val expandedBarWidth = pageWidth - PagePadding * 2
-                        val collapsedBarX = pageWidth - PagePadding - BackButtonSize
+                        val expandedBarWidth = (pageWidth - PagePadding * 2).coerceAtLeast(BackButtonSize)
+                        val collapsedBarX = (pageWidth - PagePadding - BackButtonSize).coerceAtLeast(0.dp)
                         val p = collapse.value
-                        val width = lerpDp(expandedBarWidth, BackButtonSize, p).roundToPx()
-                        val height = lerpDp(SearchBarHeight, BackButtonSize, p).roundToPx()
+                        val width = lerpDp(expandedBarWidth, BackButtonSize, p).roundToPx().coerceAtLeast(0)
+                        val height = lerpDp(SearchBarHeight, BackButtonSize, p).roundToPx().coerceAtLeast(0)
                         val placeable = measurable.measure(Constraints.fixed(width, height))
                         layout(width, height) {
                             placeable.place(
@@ -424,16 +424,20 @@ fun SubSettingsSearchBar(
             )
 
             if (query.isNotEmpty()) {
-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(8.dp))
-                Icon(
-                    painter = painterResource(R.drawable.close),
-                    contentDescription = stringResource(R.string.settings_clear_search),
-                    tint = Color.White.copy(alpha = 0.7f),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .clickable { onQueryChange("") }
-                )
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.close),
+                        contentDescription = stringResource(R.string.settings_clear_search),
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

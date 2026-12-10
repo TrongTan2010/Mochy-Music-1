@@ -2,10 +2,13 @@
 
 package com.mochyy.mochymusic.viewmodels
 
+import com.mochyy.mochymusic.modules.graph.AppRoutes
+
 import android.content.Context
 import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.backend.ServiceIntegrationBackend
-import com.mochyy.mochymusic.backend.ServiceLinkResolver
+import com.mochyy.mochymusic.utils.dataStore
+import com.mochyy.mochymusic.utils.get
 import com.mochyy.mochymusic.db.MusicDatabase
 import com.mochyy.mochymusic.db.entities.ArtistEntity
 import com.mochyy.mochymusic.db.entities.Song
@@ -61,14 +64,29 @@ object ServiceHomeProvider {
         ServiceIds.NAVIDROME,
     )
 
-    /** returns the active signed-in ServiceIntegrationModule overriding Home & Search, or null for default catalog */
-    suspend fun activeModule(context: Context): ServiceIntegrationModule? {
-        val providerId = ServiceLinkResolver.activeProviderId(context) ?: return null
-        if (!ServiceIntegrationBackend.isSignedIn(providerId)) return null
-        return ServiceIntegrationBackend.module(providerId)
+    /** the signed-in service that fills home ahead of the catalog (fork pull-down selector or app graph's home stack) */
+    fun activeHomeModule(context: Context? = null): ServiceIntegrationModule? {
+        val ctx = context ?: ServiceIntegrationBackend.contextOrNull()
+        val chosen = if (ctx != null) {
+            runCatching {
+                ctx.dataStore.get(com.mochyy.mochymusic.constants.HomeSearchProviderKey, "")
+            }.getOrDefault("")
+        } else {
+            ""
+        }
+        if (chosen.isNotBlank()) {
+            val mod = ServiceIntegrationBackend.module(chosen)
+            if (mod != null && (chosen in DirectPlaybackServices || mod.accountState() is com.mochyy.mochymusic.module.AccountState.SignedIn)) {
+                return mod
+            }
+        }
+        return AppRoutes.homeServiceId()?.let(ServiceIntegrationBackend::module)
     }
 
-    suspend fun isActive(context: Context): Boolean = activeModule(context) != null
+    /** the signed-in service search opens on, from the app graph's search stack */
+    fun activeSearchModule(): ServiceIntegrationModule? = AppRoutes.searchServiceId()?.let(ServiceIntegrationBackend::module)
+
+    fun isHomeActive(): Boolean = activeHomeModule() != null
 
     /** converts an IntegrationTrack directly to a playable SongItem (native direct ID for playable packs, or catalog-matched for metadata services) */
     suspend fun toPlayableSongItem(
@@ -127,12 +145,14 @@ object ServiceHomeProvider {
         )
     }
 
+    /** [mod] is home's own service, or one further down the home stack whose shelves go under the main feed */
     suspend fun loadHomeFeed(
         context: Context,
         database: MusicDatabase,
         hideExplicit: Boolean,
+        mod: ServiceIntegrationModule? = activeHomeModule(),
     ): ServiceHomeFeed? {
-        val mod = activeModule(context) ?: return null
+        mod ?: return null
         val serviceId = mod.serviceId
         val serviceName = mod.info.name
         val caps = mod.integrationCapabilities
@@ -217,7 +237,7 @@ object ServiceHomeProvider {
                         if (items.size >= 4) {
                             categories += HomeCategory(
                                 id = "svc_${serviceId}_pl_${pl.id}",
-                                kind = HomeCategory.Kind.SpotifyForYou,
+                                kind = HomeCategory.Kind.ServiceShelf,
                                 title = pl.name,
                                 items = items,
                                 thumbnailUrl = pl.artworkUrl ?: items.firstOrNull()?.thumbnail,

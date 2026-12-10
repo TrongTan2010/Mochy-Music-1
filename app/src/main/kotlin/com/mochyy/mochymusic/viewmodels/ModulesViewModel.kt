@@ -408,7 +408,6 @@ class ModulesViewModel @Inject constructor(
         com.mochyy.mochymusic.backend.ServiceIntegrationBackend.notifyAccountChanged()
         return state
     }
-
     /** submits Navidrome / OpenSubsonic server credentials through the module bridge and verifies /rest/ping.view */
     suspend fun connectNavidrome(
         serverUrl: String,

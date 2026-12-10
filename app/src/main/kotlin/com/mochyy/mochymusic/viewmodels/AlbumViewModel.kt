@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import javax.inject.Inject
 
@@ -66,11 +67,17 @@ constructor(
             // a saved album can start its automix before YouTube has answered
             album?.album?.playlistId?.let { if (playlistId.value.isEmpty()) playlistId.value = it }
             album?.artists?.firstOrNull()?.id?.let(::loadMoreByArtist)
-            if (!CatalogBackend.isAvailable.value) return@launch
+            // the pack can still be starting when the page opens; giving up at once left the page loading for good
+            if (withTimeoutOrNull(10_000) { CatalogBackend.isAvailable.first { it } } == null) {
+                // still no pack: say so, so the page offers a retry instead of loading forever
+                if (album == null || database.albumWithSongs(albumId).first()?.songs.isNullOrEmpty()) loadFailed.value = true
+                return@launch
+            }
             CatalogBackend
                 .album(albumId)
                 .onSuccess {
-                    loadFailed.value = false
+                    // an answer with no songs and none saved leaves nothing to show, the page would wait on it forever
+                    loadFailed.value = it.songs.isEmpty() && database.albumWithSongs(albumId).first()?.songs.isNullOrEmpty()
                     playlistId.value = it.album.playlistId
                     if (moreByArtist.value.isEmpty()) {
                         it.album.artists?.firstOrNull()?.id?.let(::loadMoreByArtist)

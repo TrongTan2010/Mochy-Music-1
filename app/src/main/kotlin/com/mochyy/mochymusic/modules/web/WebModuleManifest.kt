@@ -43,6 +43,9 @@ internal data class WebModuleManifest(
     val glass: JsonElement? = null,
     // more players than the one, each with sub-styles of its own, and a nav bar of the look's own
     val players: JsonElement? = null,
+    // custom lock screen players, shown in the lock screen selector and hosted with Mochy's escape safeguards
+    val lockScreen: JsonElement? = null,
+    val lockScreens: JsonElement? = null,
     val bar: JsonElement? = null,
     // the look's own mini player
     val mini: JsonElement? = null,
@@ -58,7 +61,28 @@ internal data class WebModuleManifest(
     val theme: JsonElement? = null,
     // effects for the mixer: liveprog scripts in the zip, and for a module with its own code a native library (ModuleAudio.kt)
     val audio: JsonElement? = null,
+    // which shelf it sits on and a few short tags, raw json so a list where a word was expected can't sink the manifest
+    val category: JsonElement? = null,
+    val subcategory: JsonElement? = null,
+    val flairs: JsonElement? = null,
 ) {
+    /** the category as written, checked against mochy's own list later */
+    val categoryName: String? get() = (category as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** the row inside its category as written (player, theme, stream, eq…), checked against mochy's own list later */
+    val subcategoryName: String? get() = (subcategory as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** its flairs as a list or one comma line, three at most */
+    val flairNames: List<String>
+        get() {
+            val raw = when (val f = flairs) {
+                is kotlinx.serialization.json.JsonArray -> f.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                is JsonPrimitive -> f.contentOrNull?.split(',').orEmpty()
+                else -> emptyList()
+            }
+            return raw.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 24 }.distinct().take(3)
+        }
+
     @Serializable
     data class Setting(
         val key: String = "",
@@ -157,7 +181,7 @@ internal data class WebModuleManifest(
 
     // anything that changes how mochy looks or what it shows: settings, players, a font, a glass, a nav bar, a mini player, floating lyrics, app background, sheet/menu style, pages, menu rows
     val changesLook: Boolean
-        get() = look.isNotEmpty() || player != null || players != null || bar != null || mini != null || font != null || pages != null || actions != null || glass != null ||
+        get() = look.isNotEmpty() || player != null || players != null || lockScreen != null || lockScreens != null || bar != null || mini != null || font != null || pages != null || actions != null || glass != null ||
             floating != null || background != null || appBackground != null || sheet != null || menu != null || theme != null ||
             settings.any { it.changesLook }
 
@@ -187,7 +211,7 @@ internal data class WebModuleManifest(
         }
 
         private val SiteKeys = listOf("start_url", "display", "short_name", "icons")
-        private val ModuleKeys = listOf("resources", "look", "player", "players", "bar", "mini", "font", "pages", "actions", "glass", "floating", "background", "appBackground", "sheet", "menu", "theme", "audio")
+        private val ModuleKeys = listOf("resources", "look", "player", "players", "lockScreen", "lockScreens", "bar", "mini", "font", "pages", "actions", "glass", "floating", "background", "appBackground", "sheet", "menu", "theme", "audio")
 
         // people paste the manifest's own link as often as the service's, both end up as the service's base
         fun baseOf(link: String): String? {

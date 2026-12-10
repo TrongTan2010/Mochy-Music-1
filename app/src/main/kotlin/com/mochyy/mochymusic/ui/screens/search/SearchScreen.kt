@@ -86,7 +86,9 @@ import com.mochyy.mochymusic.models.toMediaMetadata
 import com.mochyy.mochymusic.playback.queues.ListQueue
 import com.mochyy.mochymusic.playback.queues.YouTubeQueue
 import com.mochyy.mochymusic.ui.component.GlassState
+import com.mochyy.mochymusic.ui.component.LocalMenuState
 import com.mochyy.mochymusic.ui.component.glassRoot
+import com.mochyy.mochymusic.ui.screens.profiles.showProfileQuickSheet
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.MoodAndGenresViewModel
 import com.mochyy.mochymusic.viewmodels.coverKey
@@ -135,9 +137,11 @@ fun SearchScreen(
     val pauseSearchHistory by rememberPreference(PauseSearchHistoryKey, defaultValue = false)
     val offlineMode by rememberPreference(com.mochyy.mochymusic.constants.OfflineModeKey, defaultValue = false)
     val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
+    // the app graph's search stack decides who search opens on; a sign in or out can change it too
+    val routePlan by com.mochyy.mochymusic.modules.graph.AppRoutes.plan.collectAsState()
+    val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
     val homeProviderPref by rememberPreference(com.mochyy.mochymusic.constants.HomeSearchProviderKey, defaultValue = "")
     val legacySpotifyPref by rememberPreference(com.mochyy.mochymusic.constants.SpotifyClientModeKey, defaultValue = false)
-    val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
     val searchSources = rememberAvailableSearchSources()
     val defaultHomeSourceId = remember(homeProviderPref, legacySpotifyPref, svcVersion) {
         val id = homeProviderPref.ifBlank { if (legacySpotifyPref) com.mochyy.mochymusic.module.ServiceIds.SPOTIFY else "" }
@@ -262,8 +266,10 @@ fun SearchScreen(
         }
     }
 
+    // only lets go of focus this page's own field holds, a page leaving after the next one opened must not close that one's keyboard
+    var fieldFocused by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
-        onDispose { focusManager.clearFocus() }
+        onDispose { if (fieldFocused) focusManager.clearFocus() }
     }
 
     val showBrowse by remember { derivedStateOf { activeProgress.value < 0.995f } }
@@ -328,7 +334,11 @@ fun SearchScreen(
             pureBlack = pureBlack,
             title = stringResource(R.string.search),
             trailing = {
-                SearchAvatar(imageUrl = profilePicStr.ifBlank { null }, onClick = { navController.navigateToTab("settings") })
+                val menuState = LocalMenuState.current
+                SearchAvatar(
+                    imageUrl = profilePicStr.ifBlank { null },
+                    onClick = { menuState.showProfileQuickSheet(navController = navController, showEditHome = false) },
+                )
             },
             below = if (hasMultipleSources) {
                 {
@@ -390,7 +400,10 @@ fun SearchScreen(
                     null
                 },
                 focusRequester = focusRequester,
-                onFocusChanged = { focused -> if (focused) active = true },
+                onFocusChanged = { focused ->
+                    fieldFocused = focused
+                    if (focused) active = true
+                },
                 readOnlyClick = if (!active) {
                     { active = true }
                 } else {

@@ -36,7 +36,7 @@ extensions.configure<ApplicationExtension> {
         val baseVersionCode = 83
         val ciRunNumber = System.getenv("CI_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 } ?: 0
         versionCode = baseVersionCode + ciRunNumber
-        versionName = "1.2.6"
+        versionName = "1.2.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -205,6 +205,12 @@ extensions.configure<ApplicationExtension> {
         getByName("fdroid") {
             java.directories.add("src/foss/kotlin")
             res.directories.add("src/foss/res")
+        }
+        listOf("release", "profileable", "fast").forEach { buildType ->
+            maybeCreate(buildType).apply {
+                java.directories.add("src/noDriveBackup/kotlin")
+                kotlin.directories.add("src/noDriveBackup/kotlin")
+            }
         }
     }
 
@@ -426,6 +432,8 @@ dependencies {
     implementation(libs.compose.ui.util)
     // tooling must not ship in release since it pulls in the inspector which keeps composition inspection tables reachable, nothing in main imports it and there are no previews so debug only costs us nothing
     debugImplementation(libs.compose.ui.tooling)
+    debugImplementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.mochyy.mochymusic:google-drive-backup")
     implementation(libs.compose.animation)
     implementation(libs.compose.reorderable)
 

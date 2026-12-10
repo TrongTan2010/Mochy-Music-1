@@ -29,12 +29,9 @@ import com.mochyy.mochymusic.ui.screens.settings.devspace.DevPlaygroundRoute
 import com.mochyy.mochymusic.ui.screens.settings.importsync.ImportSyncRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.IntegrationsRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.ScrobbleServiceRoute
-import com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordRoute
-import com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
 import com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
-import com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
 import com.mochyy.mochymusic.ui.screens.settings.storage.StorageRoute
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
@@ -59,9 +56,7 @@ val SettingsPaneRoutes = setOf(
     StorageRoute,
     SecuritySettingsRoute,
     IntegrationsRoute,
-    AppleMusicIntegrationRoute,
-    SpotifyRoute,
-    NavidromeIntegrationRoute,
+    com.mochyy.mochymusic.ui.screens.settings.integrations.IntegrationManageRoutePattern,
     DiscordRoute,
     ScrobbleServiceRoute,
     BackupRoute,
@@ -69,6 +64,7 @@ val SettingsPaneRoutes = setOf(
     ProxySettingsRoute,
     ModulesRoute,
     "module/{id}",
+    com.mochyy.mochymusic.ui.screens.settings.modules.ModuleCategoryRoutePattern,
     "cipher_settings",
     "experimental_settings",
     "playback_diagnostics",

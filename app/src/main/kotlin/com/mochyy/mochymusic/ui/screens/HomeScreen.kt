@@ -126,7 +126,10 @@ import com.mochyy.mochymusic.module.catalog.WatchEndpoint
 import com.mochyy.mochymusic.module.catalog.CatalogItem
 import com.mochyy.mochymusic.constants.HomeStyle
 import com.mochyy.mochymusic.constants.HomeStyleKey
+import com.mochyy.mochymusic.constants.HomeHiddenSectionsKey
+import com.mochyy.mochymusic.constants.HomeSectionOrderKey
 import com.mochyy.mochymusic.constants.ProfilePicUriKey
+import com.mochyy.mochymusic.ui.screens.profiles.showProfileQuickSheet
 import com.mochyy.mochymusic.constants.ThumbnailCornerRadius
 import com.mochyy.mochymusic.db.entities.Album
 import com.mochyy.mochymusic.db.entities.Artist
@@ -145,6 +148,7 @@ import com.mochyy.mochymusic.ui.component.ArtistListCard
 import com.mochyy.mochymusic.ui.component.BonesHost
 import com.mochyy.mochymusic.ui.component.coverTintBackground
 import com.mochyy.mochymusic.ui.component.HeroCarousel
+import com.mochyy.mochymusic.ui.screens.recap.showRewarpStory
 import com.mochyy.mochymusic.ui.screens.recap.showRewrapCard
 import com.mochyy.mochymusic.ui.component.SpeedDialSheet
 import com.mochyy.mochymusic.ui.screens.library.openLibraryItem
@@ -798,6 +802,8 @@ fun HomeScreen(
     val accountName by viewModel.accountName.collectAsState()
     val accountImageUrl by viewModel.accountImageUrl.collectAsState()
     val profilePicUri by rememberPreference(ProfilePicUriKey, "")
+    val homeSectionOrder by rememberPreference(HomeSectionOrderKey, "")
+    val homeHiddenSections by rememberPreference(HomeHiddenSectionsKey, "")
 
     val localProfileImageUrl = profilePicUri
         .takeIf { it.isNotBlank() }
@@ -1018,10 +1024,6 @@ fun HomeScreen(
 
     // the year's story leads the hero from the 1st of december to the 6th of january, and opens from it
     val rewrapCard = com.mochyy.mochymusic.ui.component.rememberRewrapHero()
-    var showRewrap by remember { mutableStateOf(false) }
-    if (showRewrap) {
-        com.mochyy.mochymusic.ui.screens.recap.RewarpStoryHost(onClosed = { showRewrap = false })
-    }
 
     // the speed dial's covers for the hero card, and the sheet it summons
     val speedDialCovers = remember(speedDialItems) {
@@ -1254,7 +1256,7 @@ fun HomeScreen(
                 list.add(HomeSection.HomePageSection(index, section.title))
             }
 
-            list
+            applyHomeLayout(list, homeSectionOrder, homeHiddenSections)
         }
     }
 
@@ -1459,7 +1461,7 @@ fun HomeScreen(
                                 speedDialCovers = speedDialCovers,
                                 onSummonSpeedDial = openSpeedDial,
                                 rewrap = rewrapCard,
-                                onOpenRewrap = { showRewrap = true },
+                                onOpenRewrap = { menuState.showRewarpStory() },
                                 onShareRewrap = { card -> menuState.showRewrapCard(card.bundle) },
                                 modifier = Modifier.launchRise(order = 1),
                             )
@@ -1674,7 +1676,7 @@ fun HomeScreen(
                                             HomeCategory.Kind.YourGenre -> stringResource(R.string.home_because_you_listen_to)
                                             HomeCategory.Kind.NewGenre -> stringResource(R.string.home_try_something_new)
                                             HomeCategory.Kind.NewFromArtists -> null
-                                            HomeCategory.Kind.SpotifyForYou -> stringResource(R.string.home_spotify_for_you)
+                                            HomeCategory.Kind.ServiceShelf -> stringResource(R.string.home_service_for_you)
                                         },
                                         title = title,
                                         thumbnail = category.thumbnailUrl?.let { thumbnailUrl ->
@@ -1809,13 +1811,18 @@ fun HomeScreen(
                                         },
                                         onClick = sectionData.endpoint?.let { endpoint ->
                                             {
-                                                when {
-                                                    endpoint.browseId == "FEmusic_moods_and_genres" ->
-                                                        navController.navigate("mood_and_genres")
-                                                    endpoint.params != null ->
-                                                        navController.navigate("youtube_browse/${endpoint.browseId}?params=${endpoint.params}")
-                                                    else ->
-                                                        navController.navigate("browse/${endpoint.browseId}")
+                                                val browseId = endpoint.browseId?.takeIf { it.isNotBlank() }
+                                                if (browseId != null) {
+                                                    when {
+                                                        browseId == "FEmusic_moods_and_genres" ->
+                                                            navController.navigate("mood_and_genres")
+                                                        endpoint.params != null ->
+                                                            navController.navigate(
+                                                                "youtube_browse/${android.net.Uri.encode(browseId)}?params=${android.net.Uri.encode(endpoint.params)}"
+                                                            )
+                                                        else ->
+                                                            navController.navigate("browse/${android.net.Uri.encode(browseId)}")
+                                                    }
                                                 }
                                             }
                                         },
@@ -2224,12 +2231,10 @@ private fun HomePullDownSourceBar(
                                     setLegacySpotify(chip.id == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY)
                                 } else {
                                     val route = when (chip.id) {
-                                        com.mochyy.mochymusic.module.ServiceIds.SPOTIFY ->
-                                            com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute
-                                        com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC ->
-                                            com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute
+                                        com.mochyy.mochymusic.module.ServiceIds.SPOTIFY,
+                                        com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC,
                                         com.mochyy.mochymusic.module.ServiceIds.NAVIDROME ->
-                                            com.mochyy.mochymusic.ui.screens.settings.integrations.navidrome.NavidromeIntegrationRoute
+                                            com.mochyy.mochymusic.ui.screens.settings.integrations.integrationManageRoute(chip.id)
                                         com.mochyy.mochymusic.module.ServiceIds.SOUNDCLOUD ->
                                             com.mochyy.mochymusic.ui.screens.settings.integrations.soundcloud.SoundCloudIntegrationRoute
                                         else -> com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute

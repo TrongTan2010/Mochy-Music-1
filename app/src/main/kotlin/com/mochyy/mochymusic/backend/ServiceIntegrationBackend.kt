@@ -33,6 +33,8 @@ object ServiceIntegrationBackend {
         appContext = context.applicationContext
     }
 
+    fun contextOrNull(): android.content.Context? = appContext
+
     suspend fun ensureFreshSessionIfNeeded(serviceId: String) {
         if (serviceId != com.mochyy.mochymusic.module.ServiceIds.SPOTIFY) return
         val ctx = appContext ?: return

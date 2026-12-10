@@ -430,6 +430,7 @@ private fun PlayerSheet(
     }
     // a module player without an editor page of its own edits through its customise sheet, over the player
     var moduleCustomiseOpen by remember { mutableStateOf(false) }
+    var lockModuleCustomise by remember { mutableStateOf<com.mochyy.mochymusic.modules.skin.ModuleStyle?>(null) }
     // the flagship's editor on a module player: its parts as tiles, a panel for the open one
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val moduleRegistry = remember(appContext) {
@@ -970,16 +971,6 @@ private fun PlayerSheet(
             collapsedSwipe = miniSwipe,
             // the full video mode closes, opens its pane and scrolls by itself; the sheet read its swipes upright and fought its lists for them
             dragsWhenOpen = { currentPlayerStyle != PlayerStyle.VIDEO },
-            contentRevealStart = if (playerStyle.flagshipFamily && !landscapeFlagship) {
-                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PlayerSecondaryRevealStart
-            } else {
-                StyleHiddenBelow
-            },
-            contentCollapseFadeFloor = if (playerStyle.flagshipFamily && !landscapeFlagship) {
-                com.mochyy.mochymusic.ui.utils.MochyMotionTokens.PlayerSecondaryCollapseFadeFloor
-            } else {
-                0.45f
-            },
             onTouchActivity = handleState::onTouchActivity,
             pureBlack = pureBlack,
             sharedContent = {
@@ -2088,12 +2079,26 @@ private fun PlayerSheet(
                     studio.go(StudioStage.EDIT)
                 }
             },
+            onEditLockModule = { moduleStyle ->
+                val editor = moduleStyle.player.editor
+                if (editor != null) {
+                    styleActions.onOpenRoute(com.mochyy.mochymusic.ui.screens.settings.modules.modulePageRoute(moduleStyle.skin.moduleId, editor))
+                } else {
+                    lockModuleCustomise = moduleStyle
+                }
+            },
         )
         // the Poster's, the iPod's and the bedside's sheets, each over its own style
         if (playerStyle == PlayerStyle.POSTER || playerStyle == PlayerStyle.IPOD || playerStyle.isBedside) {
             com.mochyy.mochymusic.ui.player.studio.StyleSheets(studio)
         }
         if (moduleCustomiseOpen) com.mochyy.mochymusic.ui.player.menu.SkinCustomiseSheet(onDismiss = { moduleCustomiseOpen = false })
+        lockModuleCustomise?.let { target ->
+            com.mochyy.mochymusic.ui.player.menu.SkinCustomiseSheet(
+                onDismiss = { lockModuleCustomise = null },
+                targetStyle = target,
+            )
+        }
         if (playerStyle.flagshipFamily) {
             val (showBigDiscStyles) = rememberPreference(com.mochyy.mochymusic.constants.ShowBigDiscStylesKey, defaultValue = false)
             val coverStyles = remember(showBigDiscStyles, coverStyle) {
@@ -2271,7 +2276,7 @@ private fun ExpandMenuOverlay(
             val bottomPx = (screenHeightPx - chevronRect.bottom).coerceAtLeast(0f)
             with(density) { bottomPx.toDp() }
         } else {
-            (screenHeight * 0.19f) + 93.dp - controlsDrawShift
+            ((screenHeight * 0.19f) + 93.dp - controlsDrawShift).coerceAtLeast(0.dp)
         }
 
         val menuBottomDp = if (chevronRect != null) {
@@ -2284,7 +2289,7 @@ private fun ExpandMenuOverlay(
 
         // a chevron on the screen's left opens the menu the other way round, buttons up from it on its own line with names to their right
         val fromLeft = chevronRect != null && chevronRect.center.x < with(density) { screenWidth.toPx() } / 2f
-        val chevronStartDp = with(density) { (chevronRect?.left ?: 0f).toDp() }
+        val chevronStartDp = with(density) { (chevronRect?.left ?: 0f).coerceAtLeast(0f).toDp() }
         val chevronSizeDp = with(density) { (chevronRect?.width ?: 0f).toDp() }.coerceAtLeast(34.dp)
 
         // right edge of the chevron actually tapped, the lyrics page chevron and the song info one don't share an exact x

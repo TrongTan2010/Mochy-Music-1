@@ -94,7 +94,7 @@ constructor(
                     val activeMod = if (hasOverride) {
                         overrideId?.let { ServiceIntegrationBackend.module(it) }
                     } else {
-                        ServiceHomeProvider.activeModule(context)
+                        ServiceHomeProvider.activeHomeModule(context)
                     }
                     val cacheKey = activeMod?.serviceId ?: "youtube"
 
